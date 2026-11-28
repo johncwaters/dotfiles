@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { validateGraph } from "../lib/graph.ts";
 import type { DesignSpec } from "../lib/graph.ts";
 
 test("cut refuses the deferred example and renders its challenged tickets", () => {
@@ -18,6 +19,11 @@ test("cut refuses the deferred example and renders its challenged tickets", () =
     const specPath = path.join(repoRoot, "export.json");
     const intentPath = path.join(repoRoot, "export.intent.json");
     const scriptPath = path.resolve(import.meta.dirname, "../cut.ts");
+    const priceUnit = spec.nodes.find((node) => node.id === "U2");
+    assert.ok(priceUnit?.kind === "unit");
+    Object.assign(priceUnit, { bet: { assumption: "Traders want prices in the export." } });
+    assert.ok(validateGraph(spec).some((error) => error.includes("U2.bet.signal")));
+    priceUnit.bet = { assumption: "Traders want prices in the export.", signal: "Price column exports rise.", rollback: "Turn off the deck-csv-price flag." };
     fs.writeFileSync(specPath, JSON.stringify(spec), "utf8");
     const refusedProcess = spawnSync("node", [scriptPath, specPath], { encoding: "utf8" });
     assert.equal(refusedProcess.status, 1, refusedProcess.stderr);
@@ -26,7 +32,7 @@ test("cut refuses the deferred example and renders its challenged tickets", () =
     assert.ok(refusal.errors.some((error: string) => error.includes("status") && error.includes("sliced")));
     assert.ok(refusal.errors.some((error: string) => error.includes("U2") && error.includes("Q1") && error.includes("Is price a column?")));
     assert.equal(fs.existsSync(intentPath), false);
-    spec.nodes = spec.nodes.filter((node) => node.kind !== "openQuestion");
+    spec.nodes =spec.nodes.filter((node) => node.kind !== "openQuestion");
     spec.edges = spec.edges.filter((edge) => edge.kind !== "deferredBy");
     spec.status = "challenged";
     spec.challengeStamp = "CHALLENGE: 2 kept, 0 shrunk, 0 cut";
@@ -43,6 +49,7 @@ test("cut refuses the deferred example and renders its challenged tickets", () =
     assert.deepEqual(intent.tickets.map((ticket: { id: string }) => ticket.id), ["U1", "U2"]);
     assert.deepEqual(intent.tickets[1].dependsOn, ["U1"]);
     assert.match(intent.tickets[0].objective, /^Add the CSV writer\. Decisions: Which columns\? Name, set, quantity\. Context: In the export module\. \(src\/export\/index\.ts:14\) Read first: src\/export\//);
+    assert.match(intent.tickets[1].objective, /Bet: Traders want prices in the export\. Signal: Price column exports rise\. Rollback: Turn off the deck-csv-price flag\.$/);
     assert.ok(intent.tickets.every((ticket: { criteria: string[] }) => !ticket.criteria.some((criterion) => criterion.startsWith("Add the"))));
     assert.match(intent.tickets[0].objective, /\nDesign:\nCSV writer \(src\/export\/csv\.ts\):\ntype CsvRow = [^\n]+;\nexport function writeDeckCsv\(/);
     for (const ticket of intent.tickets) {

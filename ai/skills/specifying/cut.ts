@@ -46,7 +46,8 @@ function renderIntent(spec: DesignSpec, specPath: string) {
     const objective = `${title}${title.endsWith(".") ? "" : "."}`
       + (choices.length > 0 ? ` Decisions: ${choices.join(" ")}` : "")
       + (context.length > 0 ? ` Context: ${context.join(" ")}` : "")
-      + (unit.reads.length > 0 ? ` Read first: ${unit.reads.join(", ")}` : "");
+      + (unit.reads.length > 0 ? ` Read first: ${unit.reads.join(", ")}` : "")
+      + (unit.bet ? ` Bet: ${unit.bet.assumption} Signal: ${unit.bet.signal} Rollback: ${unit.bet.rollback}` : "");
     return {
       id: unit.id,
       objective: oneLine(objective) + (designBlock === "" ? "" : `\nDesign:\n${designBlock}`),

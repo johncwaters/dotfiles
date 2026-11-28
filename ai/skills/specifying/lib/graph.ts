@@ -37,7 +37,9 @@ export type Unit = {
   serves?: number[];
   budgetWaiver?: string;
   splits?: string;
+  bet?: UnitBet;
 };
+export type UnitBet = { assumption: string; signal: string; rollback: string };
 export type Design = {
   id: `I${number}`;
   kind: "design";
@@ -105,7 +107,7 @@ const NODE_FIELDS = {
   branch: ["id", "kind", "question", "leaning", "upstream"],
   decision: ["id", "kind", "question", "answer", "why", "source", "evidence", "isConstraint", "lifecycle", "mockup"],
   openQuestion: ["id", "kind", "question", "settledBy"],
-  unit: ["id", "kind", "title", "reads", "changes", "checks", "checksWaiver", "serves", "budgetWaiver", "splits"],
+  unit: ["id", "kind", "title", "reads", "changes", "checks", "checksWaiver", "serves", "budgetWaiver", "splits", "bet"],
   design: ["id", "kind", "layer", "title", "code", "at", "states", "transitions", "board"],
 } satisfies Record<Node["kind"], string[]>;
 const NODE_ID_PATTERNS = {
@@ -143,6 +145,18 @@ function rejectUnknownFields(value: Record<string, unknown>, allowedFields: stri
 function requireString(value: unknown, subject: string, errors: string[]): void {
   if (typeof value === "string" && value.trim().length > 0) return;
   addError(errors, 1, subject, "supply a non-empty string");
+}
+
+const BET_FIELDS = ["assumption", "signal", "rollback"];
+
+function validateBet(bet: unknown, subject: string, errors: string[]): void {
+  if (typeof bet !== "object" || bet === null || Array.isArray(bet)) {
+    addError(errors, 1, subject, "supply bet as { assumption, signal, rollback }, or omit it");
+    return;
+  }
+  const betFields = bet as Record<string, unknown>;
+  rejectUnknownFields(betFields, BET_FIELDS, subject, errors);
+  for (const field of BET_FIELDS) requireString(betFields[field], `${subject}.${field}`, errors);
 }
 
 function listHexRuns(text: string): string[] {
@@ -323,7 +337,7 @@ function validateNodeShape(value: unknown, index: number, errors: string[], comm
     addError(errors, 2, subject, `use ${nodeKind === "goal" ? "G1" : `${NODE_ID_PATTERNS[nodeKind].source[1]}<positive integer>`} for a ${nodeKind} id`);
   }
   for (const field of NODE_FIELDS[nodeKind]) {
-    if (["id", "kind", "reads", "changes", "checks", "checksWaiver", "serves", "evidence", "isConstraint", "budgetWaiver", "splits", "risk", "criteria", "layer", "at", "upstream", "problem", "lifecycle", "mockup", "code", "states", "transitions", "board"].includes(field)) continue;
+    if (["id", "kind", "reads", "changes", "checks", "checksWaiver", "serves", "evidence", "isConstraint", "budgetWaiver", "splits", "bet", "risk", "criteria", "layer", "at", "upstream", "problem", "lifecycle", "mockup", "code", "states", "transitions", "board"].includes(field)) continue;
     requireString(value[field], `${subject}.${field}`, errors);
   }
   if (nodeKind === "goal") {
@@ -398,6 +412,7 @@ function validateNodeShape(value: unknown, index: number, errors: string[], comm
   if (Object.hasOwn(value, "budgetWaiver")) requireString(value.budgetWaiver, `${subject}.budgetWaiver`, errors);
   if (Object.hasOwn(value, "checksWaiver")) requireString(value.checksWaiver, `${subject}.checksWaiver`, errors);
   if (Object.hasOwn(value, "splits")) requireString(value.splits, `${subject}.splits`, errors);
+  if (Object.hasOwn(value, "bet")) validateBet(value.bet, `${subject}.bet`, errors);
   if (Object.hasOwn(value, "serves") && (!Array.isArray(value.serves) || !value.serves.every((criterionNumber: unknown) => Number.isInteger(criterionNumber) && Number(criterionNumber) >= 1))) {
     addError(errors, 1, `${subject}.serves`, "supply serves as an array of goal criterion numbers starting at 1, or omit it");
   }
