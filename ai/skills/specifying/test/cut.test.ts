@@ -35,9 +35,10 @@ test("cut refuses the deferred example and renders its challenged tickets", () =
     spec.nodes =spec.nodes.filter((node) => node.kind !== "openQuestion");
     spec.edges = spec.edges.filter((edge) => edge.kind !== "deferredBy");
     spec.status = "challenged";
-    spec.challengeStamp = "CHALLENGE: 2 kept, 0 shrunk, 0 cut";
+    spec.challengeStamp = "CHALLENGE: 2 kept, 0 shrunk, 1 cut";
     spec.challengedUnitIds = ["U1", "U2"];
     spec.challengeLedger = { lanes: ["simplify"], steps: [1, 2].map((step) => ({ step, unitIds: [`U${step}`], verdicts: [{ lane: "simplify", verdict: "KEEP", because: "the goal needs it", evidence: "src/export/index.ts:14" }], outcome: "kept" })) };
+    spec.challengeLedger.steps.push({ step: 3, unitIds: ["U3"], verdicts: [{ lane: "simplify", verdict: "CUT", because: "the goal lands without a deck preview", evidence: "src/export/index.ts:14" }], outcome: "cut" });
     spec.nodes.reverse();
     fs.writeFileSync(specPath, JSON.stringify(spec), "utf8");
     const cutProcess = spawnSync("node", [scriptPath, specPath], { encoding: "utf8" });

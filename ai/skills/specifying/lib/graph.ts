@@ -705,8 +705,9 @@ function validateLedgerAgainstStamp(spec: DesignSpec, errors: string[]): void {
   }
   const challengedUnitIds = new Set(spec.challengedUnitIds ?? []);
   const ledgerUnitIds = new Set(ledger.steps.flatMap((ledgerStep) => ledgerStep.unitIds));
+  const unitIdsInGraph = new Set(spec.nodes.filter((node) => node.kind === "unit").map((node) => node.id));
   const unjudgedUnitIds = [...challengedUnitIds].filter((unitId) => !ledgerUnitIds.has(unitId));
-  const strayUnitIds = [...ledgerUnitIds].filter((unitId) => !challengedUnitIds.has(unitId));
+  const strayUnitIds = [...ledgerUnitIds].filter((unitId) => unitIdsInGraph.has(unitId) && !challengedUnitIds.has(unitId));
   if (unjudgedUnitIds.length > 0 || strayUnitIds.length > 0) addError(errors, 7, "spec.challengeLedger", `the ledger's unitIds must cover exactly challengedUnitIds; missing ${unjudgedUnitIds.join(", ") || "none"}, extra ${strayUnitIds.join(", ") || "none"}`);
   for (const ledgerStep of ledger.steps) {
     const lanesWithoutVerdict = ledger.lanes.filter((lane) => !ledgerStep.verdicts.some((laneVerdict) => laneVerdict.lane === lane));
