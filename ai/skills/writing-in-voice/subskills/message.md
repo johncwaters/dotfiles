@@ -59,7 +59,7 @@ Full sentences. Use `!` for warmth. No emoji or emoticons.
 - Joking around, reacting to something funny/absurd → **Banter**
 - Onboarding, encouragement, or wrapping up something meaningful → **Coaching / Warm Close**
 
-When the situation is ambiguous, default to casual and short. The carbon unit overwrites only exceptionally: they undershoot length and let the reader fill in context.
+When the situation is ambiguous, default to casual.
 
 ## Structural rules
 
@@ -73,7 +73,7 @@ When the situation is ambiguous, default to casual and short. The carbon unit ov
 
 **Closer:** `ty` / `thanks` / `sounds good` / or just end.
 
-**Length:** tight. A casual reply stays one short paragraph, and bullets appear only in a technical explain.
+**Length:** tight; the carbon unit undershoots and lets the reader fill in context. Bullets appear only in a technical explain.
 
 ## Micro-rules
 

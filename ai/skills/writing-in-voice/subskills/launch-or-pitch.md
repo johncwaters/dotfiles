@@ -24,14 +24,4 @@ For a piece that has to make a reader believe in something new: a launch post, p
 
 A demo is the arc in miniature: the pain in one line, the hero action, the result on screen, the number. One idea per demo, the hero moment early, and real data. In a video or live demo, every narrated noun is on screen as it is said; in a written demo, each step shows its command or screenshot beside the sentence about it.
 
-## Check
-
-- [ ] The headline fits in one repeatable sentence.
-- [ ] The villain is an approach, named.
-- [ ] Each claim sits next to its demo or measured number.
-- [ ] Each number has a comparison.
-- [ ] The timeline is real history.
-- [ ] One analogy and one showmanship beat at most.
-- [ ] The last line is a callback or the strongest line.
-
 Sources: [The Storytelling Genius Of Steve Jobs](https://youtu.be/t34AgVI1_FE), [Macworld 2007 transcript](https://www.allaboutstevejobs.com/videos/keynotes/macworld_2007), [Stanford 2005 transcript](https://www.rev.com/blog/transcripts/steve-jobs-stanford-commencement-speech-transcript-2005).

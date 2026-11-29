@@ -9,11 +9,8 @@ Clean AI-generated code slop without drifting scope or changing its observable o
 
 ## When to Use
 
-- The carbon unit explicitly says `deslop`, `anti-slop`, or `AI slop`
-- The request is to clean up or refactor code that feels noisy, repetitive, or overly abstract
 - Follow-up implementation left duplicate logic, dead code, wrapper layers, boundary leaks, or weak regression coverage
 - A finished feature was layered on with special cases, flags, or variant copies instead of reshaping the code around it
-- The goal is simplification and cleanup, not new feature delivery
 
 ## When Not to Use
 
@@ -31,14 +28,6 @@ Clean AI-generated code slop without drifting scope or changing its observable o
 - Add new dependencies only when the carbon unit explicitly requests them.
 - Keep diffs small, reversible, and smell-focused.
 
-## Scoped File-List Usage
-
-The pass can be bounded to an explicit file list or changed-file scope when the caller already knows the safe cleanup surface (for example, the files changed in the current commit).
-
-- Good fit: `/cleaning-ai-slop src/auth/session.ts src/auth/token.ts`
-- Preserve the same regression-safe workflow even when the scope is a short file list
-- Keep a changed-file scope fixed. List broader cleanup opportunities in the report instead
-
 ## Workflow
 
 1. **Protect current behavior first**
@@ -47,7 +36,7 @@ The pass can be bounded to an explicit file list or changed-file scope when the 
    - If tests cannot come first, record the verification plan explicitly before touching code.
 
 2. **Bound the pass**
-   - Stay inside the requested files or feature area.
+   - Stay inside the requested files or feature area; a caller's file list stays fixed, and broader cleanup opportunities go in the report.
    - Order the work from safest deletion to riskier consolidation.
 
 3. **Classify the slop before editing**

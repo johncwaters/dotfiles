@@ -40,7 +40,3 @@ When the carbon unit wants the explanation on a pull request, first write the co
 ## Scripts
 
 - `scripts/check-palette.ts`: fails an SVG using a color or font outside the `drawing-whiteboards` palette and the role colors in `visual-language.json`; run in Step 2 before attaching.
-
-## Check
-
-Each issue has its own section, every box but the section title carries its role's icon or a checked picture and every contract, fix, system, and agent box carries `Purpose`, `How`, and `Why` in that order, every claim has a proof-role box with real output or quoted lines, and `whiteboard view` shows no clipped text.

@@ -20,8 +20,7 @@ This skill is reached through the `designing-ui` skill's taste step. Choose one 
 
 ### Typography
 
-- The house monospace is CommitMono, the face `fonts/install.sh` puts on every machine. Self-host it as woff2 under the SIL OFL; disclose any fallback to a system mono.
-- CommitMono licensing is settled; use the established facts: SIL OFL 1.1, (c) 2023 Eigil Nikolajsen, no Reserved Font Name, verbatim text in `fonts/OFL.txt`. Converting the dotfiles `.otf` files to woff2 (fontTools `flavor = 'woff2'` plus brotli) and bundling them in any app is allowed, provided that licence file ships beside the fonts; sell it only bundled with something else. Glimmervoid's `assets/fonts/` is the worked example.
+- The house monospace is CommitMono, the face `fonts/install.sh` puts on every machine. Self-host it as woff2 and disclose any fallback to a system mono. Its licensing is settled: SIL OFL 1.1, (c) 2023 Eigil Nikolajsen, no Reserved Font Name, verbatim text in `fonts/OFL.txt`. Converting the dotfiles `.otf` files to woff2 (fontTools `flavor = 'woff2'` plus brotli) and bundling them in any app is allowed, provided that licence file ships beside the fonts; sell it only bundled with something else. Glimmervoid's `assets/fonts/` is the worked example.
 - Hierarchy through scale and weight, at least a 1.25 ratio between steps. Monospace references get hierarchy from weight, case, and rules instead of size.
 
 ### Screens
