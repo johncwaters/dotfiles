@@ -17,14 +17,14 @@ Teammates skim these in a minute: short, sourced, and nobody tagged.
 ## Step 2: Gather facts
 
 - **Window:** from the previous sprint issue's `createdAt` to now.
-- **Work:** run `gh search prs --owner PostHog --author @me --created ">=<window start>" --limit 100 --json repository,number,title,state,url`, then the same search with `--merged-at ">=<window start>"` in place of `--created`, and merge the two lists without duplicates. Include issues the user opened in the same window.
+- **Work:** run `gh search prs --owner PostHog --author @me --created ">=<window start>" --limit 100 --json repository,number,title,state,url`, then the same search with `--merged-at ">=<window start>"` in place of `--created`, and merge the two lists without duplicates. Include issues the user opened in the same window. Run `gh search prs --owner PostHog --author @me --state open --review none --created "<=<two working days ago>" --json repository,number,title,url` too: each PR it lists becomes a linked review request under Updates, questions, and requests.
 - **Teammates:** read their comments on this issue and on the last three sprint issues, to calibrate length and tone. The team lead's comment is the length reference, or the shortest typical teammate comment if the lead has not commented.
 - **Rating:**
   - Read the user's own past ratings with the same lookup.
   - Propose one grounded in what shipped against what stalled, plus a short jokey reason in the team's style: a number plus a few jokey words.
   - If a past rating was a joke, a callback is welcome.
   - The user confirms the rating.
-- **Bets:** before stating any claim about a system, team, or vendor, search Slack for recent context after the window start, public channels first. Use `slack_search_public_and_private` only when public channels come up short, and note the source channel of any claim that relies on a private channel or DM. Verify every number with a query. A capped list result is not a count.
+- **Bets:** start from the `bet` of each unit in `~/.agents/spec-archive/*/*.built.<date>.json` dated inside the window, one line per bet saying what was learned: held or failed per its `signal`, checked through the PostHog MCP as flag state or a query, else not yet measurable. Before stating any claim about a system, team, or vendor, search Slack for recent context after the window start, public channels first. Use `slack_search_public_and_private` only when public channels come up short, and note the source channel of any claim that relies on a private channel or DM. Verify every number with a query. A capped list result is not a count.
 - **Calendar:** read the sprint week (Monday to Friday) from the Google Calendar connector. Offsites, OOO, holidays, and all-day events shape Plans and Updates. If the connector's tools are not loaded, say so once and ask the user instead.
 - **Ask the user** only for what GitHub, Slack, and the calendar cannot show: handoffs, and work that lives outside PRs.
 
