@@ -5,17 +5,6 @@ import path from "node:path";
 import { allow, blockStop, readPayload } from "./hook-io.mjs";
 import { finalTurnOf } from "./session-transcript.mjs";
 
-const PERSON_WORDS = /\b(?:humans?|persons?|people|developers?|engineers?|users?)\b(?![-_/.]\w)/gi;
-const QUOTED_OR_CODE_SPANS = [
-  /```[\s\S]*?```/g,
-  /~~~[\s\S]*?~~~/g,
-  /`[^`\n]*`/g,
-  /^\s*>.*$/gm,
-  /"[^"\n]*"/g,
-  /“[^”\n]*”/g,
-  /\bhttps?:\/\/\S+/g,
-];
-const CARBON_UNIT_MARKER = "where <output_style> requires";
 const SELF_RUN_MARKER = "commands you can run yourself";
 const TRANSCRIPT_FEEDBACK_AGENTS = new Set(["claude", "agy"]);
 
@@ -30,10 +19,6 @@ const SCRIPT_RUN = /^(?:(?:ba|z)?sh\s+)?"?((?:~|\$HOME|\/)[^\s"]*)"?(?:\s.*)?$/;
 const COMMAND_PREFIX = /^(?:(?:[A-Za-z_]\w*=\S*|env|nohup|command|time|npx|bunx|pnpm\s+dlx|yarn(?:\s+npm)?|pnpm|exec)\s+)+/;
 const HANDING_VERB_BEFORE_SPAN = /\b(?:run|type|paste|execute|enter)\s*$/i;
 const COMMAND_SEPARATOR = /\s*(?:&&|\|\||;|\|)\s*/;
-
-function proseOutsideCodeAndQuotes(message) {
-  return QUOTED_OR_CODE_SPANS.reduce((remainingText, span) => remainingText.replace(span, " "), message);
-}
 
 function hasTranscript(payload) {
   return typeof payload.transcript_path === "string" && fs.existsSync(payload.transcript_path);
@@ -122,13 +107,6 @@ async function main() {
   const turnState = await finalTurnStateOf(payload);
   const replyText = turnState.replyText;
   if (typeof replyText !== "string") allow();
-  const personWordsUsed = [...new Set(proseOutsideCodeAndQuotes(replyText).match(PERSON_WORDS) ?? [])];
-  if (personWordsUsed.length > 0 && !turnState.hasSentBack(CARBON_UNIT_MARKER)) {
-    blockStop(
-      `The reply says ${personWordsUsed.map((word) => `"${word}"`).join(", ")} where <output_style> requires "carbon unit" or "carbon units". ` +
-      "Resend the reply with that wording; code, identifiers, verbatim quotes, and user-level terms stay as they are.",
-    );
-  }
   if (turnState.hasSentBack(SELF_RUN_MARKER)) allow();
   const sessionDirectory = typeof payload.cwd === "string" ? payload.cwd : "";
   const reason = selfRunReason(replyText, sessionDirectory);

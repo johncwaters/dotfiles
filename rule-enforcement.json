@@ -1,5 +1,5 @@
 {
-  "proseCeiling": 5,
+  "proseCeiling": 6,
   "files": {
     "AGENTS.md": {
       "personal-machine-setup-linux-for-the": {
@@ -97,11 +97,8 @@
     },
     "ai/AGENTS.md": {
       "output_style": {
-        "kind": "check",
-        "by": [
-          "ai/hooks/require-carbon-unit.mjs",
-          "ai/hooks/test/require-carbon-unit.test.mjs"
-        ]
+        "kind": "prose",
+        "reason": "The carbon unit retired its Stop check, which resent whole replies over one word."
       },
       "scope": {
         "kind": "check",
