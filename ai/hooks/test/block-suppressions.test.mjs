@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runHook } from "./harness.mjs";
+import { runGrowthRule } from "./harness.mjs";
 
 function writePayload(fileName, content) {
   return { tool_name: "Write", tool_input: { file_path: `/nonexistent/${fileName}`, content } };
 }
 
 function decisionOf(payload, agentArguments = []) {
-  const hookProcess = runHook("block-suppressions.mjs", payload, {}, process.cwd(), agentArguments);
+  const hookProcess = runGrowthRule("Suppression guard", payload, {}, process.cwd(), agentArguments);
   assert.equal(hookProcess.status, 0);
   if (!hookProcess.stdout) return { decision: "allow", reason: "" };
   const output = JSON.parse(hookProcess.stdout);

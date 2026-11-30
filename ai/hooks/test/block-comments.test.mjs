@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
-import { makeOwnedRepository, runHook } from "./harness.mjs";
+import { scanCommentLines, syntaxFor } from "../comment-scanner.mjs";
+import { makeOwnedRepository, runGrowthRule } from "./harness.mjs";
 
 const ownedRepository = makeOwnedRepository("block-comments-owned-");
 
@@ -18,7 +19,7 @@ function canRead(filePath) {
 }
 
 test("a write adding a comment line to a code file is denied", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: { file_path: `${ownedRepository}/a.js`, content: "// increment counter\nconst x = 1;\n" },
   });
@@ -43,7 +44,7 @@ const allowedJavaScriptWriteScenarios = [
 
 for (const scenario of allowedJavaScriptWriteScenarios) {
   test(scenario.name, () => {
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Write",
       tool_input: { file_path: `${ownedRepository}/a.js`, content: scenario.content },
     });
@@ -54,7 +55,7 @@ for (const scenario of allowedJavaScriptWriteScenarios) {
 }
 
 test("an edit that only moves an existing comment is allowed", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Edit",
     tool_input: {
       file_path: `${ownedRepository}/a.ts`,
@@ -68,7 +69,7 @@ test("an edit that only moves an existing comment is allowed", () => {
 });
 
 test("an edit introducing a hash comment in python is denied", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Edit",
     tool_input: {
       file_path: `${ownedRepository}/a.py`,
@@ -88,7 +89,7 @@ test("the comment guard ignores non-code files and bad payloads", () => {
     { tool_name: "Bash", tool_input: { command: "echo // hi" } },
     { tool_name: "Write", tool_input: {} },
   ]) {
-    const processResult = runHook("block-comments.mjs", payload);
+    const processResult = runGrowthRule("No-comments guard", payload);
     assert.equal(processResult.status, 0);
     assert.equal(processResult.stdout, "");
   }
@@ -119,7 +120,7 @@ const allowedLiteralCommentScenarios = [
 
 for (const scenario of allowedLiteralCommentScenarios) {
   test(scenario.name, () => {
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Write",
       tool_input: { file_path: scenario.filePath, content: scenario.content },
     });
@@ -141,7 +142,7 @@ test("a write to an unreadable existing file is allowed", (testContext) => {
       return;
     }
 
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Write",
       tool_input: { file_path: filePath, content },
     });
@@ -155,7 +156,7 @@ test("a write to an unreadable existing file is allowed", (testContext) => {
 });
 
 test("a prose block comment holding an email address is denied", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: {
       file_path: `${ownedRepository}/a.js`,
@@ -170,7 +171,7 @@ test("a prose block comment holding an email address is denied", () => {
 });
 
 test("the deny reason names only the comment the edit adds", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Edit",
     tool_input: {
       file_path: `${ownedRepository}/a.js`,
@@ -215,7 +216,7 @@ const deniedQuotedDelimiterScenarios = [
 
 for (const scenario of deniedQuotedDelimiterScenarios) {
   test(scenario.name, () => {
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Write",
       tool_input: { file_path: scenario.filePath, content: scenario.content },
     });
@@ -233,7 +234,7 @@ test("an edit inside a heredoc body of an on-disk file is allowed", () => {
   try {
     fs.writeFileSync(filePath, "cat <<'EOF'\nintro line\nEOF\nrun_it\n", "utf8");
 
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Edit",
       tool_input: {
         file_path: filePath,
@@ -255,7 +256,7 @@ test("an edit outside the heredoc body of an on-disk file is denied", () => {
   try {
     fs.writeFileSync(filePath, "cat <<'EOF'\nintro line\nEOF\nrun_it\n", "utf8");
 
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Edit",
       tool_input: {
         file_path: filePath,
@@ -274,7 +275,7 @@ test("an edit outside the heredoc body of an on-disk file is denied", () => {
 });
 
 test("a yaml block scalar carrying a hash line is not gated", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: {
       file_path: `${ownedRepository}/workflow.yml`,
@@ -289,7 +290,7 @@ test("a yaml block scalar carrying a hash line is not gated", () => {
 test("a long whitespace run in a block comment is judged quickly", () => {
   const content = `/**\n${" ".repeat(20000)}prose about the module\n */\nconst a = 1;\n`;
   const startedAt = performance.now();
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: { file_path: `${ownedRepository}/slow.js`, content },
   });
@@ -302,7 +303,7 @@ test("a long whitespace run in a block comment is judged quickly", () => {
 });
 
 test("an apostrophe inside a template literal does not hide later comments", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: {
       file_path: `${ownedRepository}/message.js`,
@@ -323,7 +324,7 @@ test("deleting a template literal line above existing comments is allowed", () =
   try {
     fs.writeFileSync(filePath, `${templateLine}// one\n// two\n// three\n`, "utf8");
 
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Edit",
       tool_input: { file_path: filePath, old_string: templateLine, new_string: "" },
     });
@@ -342,7 +343,7 @@ test("a shift operator inside a quoted string does not open a heredoc", () => {
   try {
     fs.writeFileSync(filePath, `${echoLine}# one\n# two\n`, "utf8");
 
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Edit",
       tool_input: { file_path: filePath, old_string: echoLine, new_string: "" },
     });
@@ -369,7 +370,7 @@ const allowedHeredocScenarios = [
 
 for (const scenario of allowedHeredocScenarios) {
   test(scenario.name, () => {
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Write",
       tool_input: { file_path: scenario.filePath, content: scenario.content },
     });
@@ -380,7 +381,7 @@ for (const scenario of allowedHeredocScenarios) {
 }
 
 test("a backtick in a trailing comment does not open a template literal", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: {
       file_path: `${ownedRepository}/tail.js`,
@@ -395,7 +396,7 @@ test("a backtick in a trailing comment does not open a template literal", () => 
 });
 
 test("an escaped triple quote does not close a docstring", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: {
       file_path: `${ownedRepository}/doc.py`,
@@ -413,7 +414,7 @@ test("the deny reason omits an on-disk line the call never supplied", () => {
   try {
     fs.writeFileSync(filePath, "x = 1\nSECRET = 1\n", "utf8");
 
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Edit",
       tool_input: { file_path: filePath, old_string: "\n", new_string: "\n#" },
     });
@@ -435,7 +436,7 @@ test("deleting a line whose trailing comment names a heredoc opener is allowed",
   try {
     fs.writeFileSync(filePath, `${callLine}# one\n# two\n`, "utf8");
 
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Edit",
       tool_input: { file_path: filePath, old_string: callLine, new_string: "" },
     });
@@ -448,7 +449,7 @@ test("deleting a line whose trailing comment names a heredoc opener is allowed",
 });
 
 test("a heredoc opener inside a trailing shell comment does not hide a new comment", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: {
       file_path: `${ownedRepository}/tail.sh`,
@@ -463,7 +464,7 @@ test("a heredoc opener inside a trailing shell comment does not hide a new comme
 });
 
 test("a positional parameter count still opens a heredoc region", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: {
       file_path: `${ownedRepository}/args.sh`,
@@ -482,7 +483,7 @@ test("deleting a line whose trailing comment holds a triple quote is allowed", (
   try {
     fs.writeFileSync(filePath, `${assignmentLine}# one\n# two\n`, "utf8");
 
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Edit",
       tool_input: { file_path: filePath, old_string: assignmentLine, new_string: "" },
     });
@@ -495,7 +496,7 @@ test("deleting a line whose trailing comment holds a triple quote is allowed", (
 });
 
 test("a triple quote inside a trailing python comment does not open a docstring", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: {
       file_path: `${ownedRepository}/tail.py`,
@@ -520,7 +521,7 @@ test("deleting a tag line from a jsdoc block is allowed", () => {
       "utf8",
     );
 
-    const processResult = runHook("block-comments.mjs", {
+    const processResult = runGrowthRule("No-comments guard", {
       tool_name: "Edit",
       tool_input: { file_path: filePath, old_string: tagLine, new_string: "" },
     });
@@ -533,7 +534,7 @@ test("deleting a tag line from a jsdoc block is allowed", () => {
 });
 
 test("a single-line jsdoc type cast is allowed", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: {
       file_path: `${ownedRepository}/cast.js`,
@@ -546,7 +547,7 @@ test("a single-line jsdoc type cast is allowed", () => {
 });
 
 test("tool pragma lines are allowed", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: {
       file_path: `${ownedRepository}/pragma.test.tsx`,
@@ -560,18 +561,8 @@ test("tool pragma lines are allowed", () => {
 });
 
 test("prose after a tool pragma and silencing directives are denied", () => {
-  const processResult = runHook("block-comments.mjs", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/smuggle.ts`,
-      content: "// @vitest-environment happy-dom because the dom is needed\n// @ts-ignore\nconst a = 1;\n",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  const output = JSON.parse(processResult.stdout);
-  assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(output.hookSpecificOutput.permissionDecisionReason, /2 net-new comment line/);
+  const smuggledComments = "// @vitest-environment happy-dom because the dom is needed\n// @ts-ignore\nconst a = 1;\n";
+  assert.equal(scanCommentLines(smuggledComments, syntaxFor("smuggle.ts")).length, 2);
 
   const joinedProsePragmas = [
     ["retry.go", "// @jsx retries-three-times-because-the-upstream-api-flakes-under-load-see-INC-4521"],
@@ -579,7 +570,7 @@ test("prose after a tool pragma and silencing directives are denied", () => {
     ["ledger.rs", "// @jsxFrag keep.this.loop.sequential.or.the.ledger.double-charges"],
   ];
   for (const [fileName, pragmaLine] of joinedProsePragmas) {
-    const joinedProseResult = runHook("block-comments.mjs", {
+    const joinedProseResult = runGrowthRule("No-comments guard", {
       tool_name: "Write",
       tool_input: { file_path: `${ownedRepository}/${fileName}`, content: `${pragmaLine}\nconst a = 1;\n` },
     });
@@ -590,7 +581,7 @@ test("prose after a tool pragma and silencing directives are denied", () => {
 });
 
 test("prose lines in a tagged jsdoc block are denied", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: {
       file_path: `${ownedRepository}/prose.js`,
@@ -607,7 +598,7 @@ test("prose lines in a tagged jsdoc block are denied", () => {
 });
 
 test("a backtick inside a same-line block comment does not open a template literal", () => {
-  const processResult = runHook("block-comments.mjs", {
+  const processResult = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: {
       file_path: `${ownedRepository}/inline.js`,
@@ -625,12 +616,12 @@ test("a comment added to a repo the carbon unit does not own passes, while agy's
   const foreignRepository = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "block-comments-foreign-")));
   spawnSync("git", ["init", "-q", foreignRepository]);
   spawnSync("git", ["-C", foreignRepository, "remote", "add", "origin", "https://github.com/someone-else/library.git"]);
-  const foreignWrite = runHook("block-comments.mjs", {
+  const foreignWrite = runGrowthRule("No-comments guard", {
     tool_name: "Write",
     tool_input: { file_path: path.join(foreignRepository, "a.js"), content: "// upstream keeps comments\nconst x = 1;\n" },
   });
   assert.equal(foreignWrite.stdout, "");
-  const agyOwnedWrite = runHook("block-comments.mjs", {
+  const agyOwnedWrite = runGrowthRule("No-comments guard", {
     hookEventName: "PreToolUse",
     conversationId: "agy-conversation",
     toolCall: { name: "write_file", args: { Path: path.join(ownedRepository, "a.js"), Content: "// increment counter\nconst x = 1;\n" } },

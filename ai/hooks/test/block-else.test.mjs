@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { runHook } from "./harness.mjs";
+import { HOOKS_DIRECTORY, runGrowthRule } from "./harness.mjs";
 
 const branch = "if (ready) { start(); } else { stop(); }";
 
@@ -85,7 +86,7 @@ const deniedScenarios = [
 
 for (const scenario of deniedScenarios) {
   test(scenario.name, () => {
-    const hookProcess = runHook("block-else.mjs", scenario.payload);
+    const hookProcess = runGrowthRule("No-else guard", scenario.payload);
     assert.equal(hookProcess.status, 0);
     assert.equal(hookProcess.stderr, "");
     const decision = JSON.parse(hookProcess.stdout).hookSpecificOutput;
@@ -117,7 +118,7 @@ const allowedWrites = [
 
 for (const scenario of allowedWrites) {
   test(scenario.name, () => {
-    const hookProcess = runHook("block-else.mjs", writePayload(scenario.extension, scenario.content));
+    const hookProcess = runGrowthRule("No-else guard", writePayload(scenario.extension, scenario.content));
     assert.equal(hookProcess.status, 0);
     assert.equal(hookProcess.stdout, "");
     assert.equal(hookProcess.stderr, "");
@@ -125,7 +126,7 @@ for (const scenario of allowedWrites) {
 }
 
 test("a conditional else nested inside an exempt Python loop still counts", () => {
-  const hookProcess = runHook("block-else.mjs", writePayload(".py", "for item in items:\n    if ready:\n        consume(item)\n    else:\n        stop()\nelse:\n    finish()"));
+  const hookProcess = runGrowthRule("No-else guard", writePayload(".py", "for item in items:\n    if ready:\n        consume(item)\n    else:\n        stop()\nelse:\n    finish()"));
   const decision = JSON.parse(hookProcess.stdout).hookSpecificOutput;
   assert.equal(decision.permissionDecision, "deny");
   assert.match(decision.permissionDecisionReason, /adds 1 net-new else/);
@@ -165,7 +166,7 @@ const allowedPayloads = [
 
 test("preserved branches, malformed calls, deleted files, and exempt patches allow silently", () => {
   for (const payload of allowedPayloads) {
-    const hookProcess = runHook("block-else.mjs", payload);
+    const hookProcess = runGrowthRule("No-else guard", payload);
     assert.equal(hookProcess.status, 0, JSON.stringify(payload));
     assert.equal(hookProcess.stdout, "", JSON.stringify(payload));
     assert.equal(hookProcess.stderr, "", JSON.stringify(payload));
@@ -174,7 +175,7 @@ test("preserved branches, malformed calls, deleted files, and exempt patches all
 
 test("non-statement languages bypass the guard", () => {
   for (const extension of [".hs", ".nix", ".elm", ".sql", ".css", ".scss", ".md", ".json", ".yaml", ".proto", ".sol", ".txt", ""]) {
-    const hookProcess = runHook("block-else.mjs", writePayload(extension, "else elif elsif"));
+    const hookProcess = runGrowthRule("No-else guard", writePayload(extension, "else elif elsif"));
     assert.equal(hookProcess.status, 0);
     assert.equal(hookProcess.stdout, "", extension);
   }
@@ -197,7 +198,7 @@ for (const scenario of replayScenarios) {
     try {
       if (scenario.isDirectory) fs.mkdirSync(filePath);
       if (!scenario.isDirectory) fs.writeFileSync(filePath, scenario.baseline);
-      const hookProcess = runHook("block-else.mjs", {
+      const hookProcess = runGrowthRule("No-else guard", {
         tool_name: scenario.toolName ?? "Edit",
         tool_input: { file_path: filePath, ...scenario.edit },
       });
@@ -218,7 +219,7 @@ for (const scenario of replayScenarios) {
 
 
 test("an agy replace_file_content adding an else is denied in agy's reply shape", () => {
-  const hookProcess = runHook("block-else.mjs", {
+  const hookProcess = runGrowthRule("No-else guard", {
     hookEventName: "PreToolUse",
     conversationId: "agy-conversation",
     toolCall: {
@@ -230,4 +231,14 @@ test("an agy replace_file_content adding an else is denied in agy's reply shape"
   const decision = JSON.parse(hookProcess.stdout);
   assert.equal(decision.decision, "deny");
   assert.ok(decision.reason.includes(branch));
+});
+
+test("a naming scan that outlives the hook timeout leaves the else denial standing", () => {
+  const content = `${branch}\n${"const a=1,".repeat(40000)}z=1;\n`;
+  const hookProcess = spawnSync("node", [path.join(HOOKS_DIRECTORY, "edit-judge.mjs")], {
+    input: JSON.stringify(writePayload(".js", content)),
+    encoding: "utf8",
+    timeout: 10000,
+  });
+  assert.match(hookProcess.stdout, /No-else guard/);
 });

@@ -150,34 +150,34 @@
       "code_style_no_else": {
         "kind": "check",
         "by": [
-          "ai/hooks/block-else.mjs",
+          "ai/hooks/edit-judge.mjs",
           "ai/hooks/ratchet.mjs"
         ]
       },
       "code_style_no_use_effect": {
         "kind": "check",
         "by": [
-          "ai/hooks/block-use-effect.mjs",
+          "ai/hooks/edit-judge.mjs",
           "ai/hooks/ratchet.mjs"
         ]
       },
       "code_style_comments": {
         "kind": "check",
         "by": [
-          "ai/hooks/block-comments.mjs",
+          "ai/hooks/edit-judge.mjs",
           "ai/hooks/ratchet.mjs"
         ]
       },
       "code_style_naming": {
         "kind": "check",
         "by": [
-          "ai/hooks/block-vague-names.mjs"
+          "ai/hooks/edit-judge.mjs"
         ]
       },
       "ui_button_labels": {
         "kind": "check",
         "by": [
-          "ai/hooks/block-button-labels.mjs",
+          "ai/hooks/edit-judge.mjs",
           "ai/hooks/test/block-button-labels.test.mjs"
         ]
       },
@@ -186,7 +186,7 @@
         "by": [
           "ai/hooks/validate-spec.mjs",
           "ai/hooks/guard-workflow.mjs",
-          "ai/hooks/block-suppressions.mjs"
+          "ai/hooks/edit-judge.mjs"
         ]
       },
       "docs_must_be_enforceable": {

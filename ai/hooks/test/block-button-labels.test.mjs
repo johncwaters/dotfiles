@@ -3,14 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { runHook } from "./harness.mjs";
+import { runGrowthRule } from "./harness.mjs";
 
 function writePayload(extension, content) {
   return { tool_name: "Write", tool_input: { file_path: `/nonexistent/form${extension}`, content } };
 }
 
 function decisionFor(payload) {
-  const hookProcess = runHook("block-button-labels.mjs", payload);
+  const hookProcess = runGrowthRule("Button-label guard", payload);
   if (hookProcess.stdout === "") return { decision: "allow", reason: "" };
   const output = JSON.parse(hookProcess.stdout).hookSpecificOutput;
   return { decision: output.permissionDecision, reason: output.permissionDecisionReason };

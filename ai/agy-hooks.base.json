@@ -16,37 +16,7 @@
           },
           {
             "type": "command",
-            "command": "node \"{{HOME}}/.claude/hooks/block-else.mjs\" --agent=agy",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node \"{{HOME}}/.claude/hooks/block-use-effect.mjs\" --agent=agy",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node \"{{HOME}}/.claude/hooks/block-button-labels.mjs\" --agent=agy",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node \"{{HOME}}/.claude/hooks/block-fixed-sleep.mjs\" --agent=agy",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node \"{{HOME}}/.claude/hooks/block-suppressions.mjs\" --agent=agy",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node \"{{HOME}}/.claude/hooks/block-comments.mjs\" --agent=agy",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node \"{{HOME}}/.claude/hooks/block-vague-names.mjs\" --agent=agy",
+            "command": "node \"{{HOME}}/.claude/hooks/edit-judge.mjs\" --agent=agy",
             "timeout": 10
           },
           {

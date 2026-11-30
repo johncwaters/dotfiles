@@ -3,12 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { makeOwnedRepository, runHook } from "./harness.mjs";
+import { makeOwnedRepository, runGrowthRule } from "./harness.mjs";
 
 const ownedRepository = makeOwnedRepository("block-vague-names-owned-");
 
 function decisionOf(filePath, content) {
-  const hookProcess = runHook("block-vague-names.mjs", { tool_name: "Write", tool_input: { file_path: filePath, content } });
+  const hookProcess = runGrowthRule("Naming guard", { tool_name: "Write", tool_input: { file_path: filePath, content } });
   assert.equal(hookProcess.status, 0);
   if (!hookProcess.stdout) return { decision: "allow", reason: "" };
   const { permissionDecision, permissionDecisionReason } = JSON.parse(hookProcess.stdout).hookSpecificOutput;
@@ -57,7 +57,7 @@ test("domain names, loop counters, destructuring, strings and keyword arguments 
 });
 
 test("a vague name kept by an edit, or added in a repo the carbon unit does not own, passes", () => {
-  const keptName = runHook("block-vague-names.mjs", {
+  const keptName = runGrowthRule("Naming guard", {
     tool_name: "Edit",
     tool_input: { file_path: path.join(ownedRepository, "missing.ts"), old_string: "const data = load(a);", new_string: "const data = load(b);" },
   });
@@ -67,7 +67,7 @@ test("a vague name kept by an edit, or added in a repo the carbon unit does not 
 });
 
 test("an agy write adding a vague name to an owned repo is denied in agy's reply shape", () => {
-  const agyWrite = runHook("block-vague-names.mjs", {
+  const agyWrite = runGrowthRule("Naming guard", {
     hookEventName: "PreToolUse",
     conversationId: "agy-conversation",
     toolCall: { name: "write_file", args: { Path: path.join(ownedRepository, "load.ts"), Content: "const tmp = 1;" } },

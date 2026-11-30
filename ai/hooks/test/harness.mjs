@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { GROWTH_RULES } from "../growth-rules.mjs";
 import { commitFile, makeRepo } from "../../skills/landing/test/helpers.ts";
 
 export { cleanup as removeAll } from "../../skills/landing/test/helpers.ts";
@@ -47,4 +48,26 @@ export function codexPatchCall(callId, patch) {
 
 export function agyStep(stepIndex, type, content, toolCalls = [], status = "DONE") {
   return { step_index: stepIndex, source: type === "USER_INPUT" ? "USER_EXPLICIT" : "MODEL", type, status, content, tool_calls: toolCalls };
+}
+
+function assertRuleWasReached(ruleTitle, denialReason) {
+  const askedIndex = GROWTH_RULES.findIndex((rule) => rule.title === ruleTitle);
+  const isStoppedBefore = GROWTH_RULES[askedIndex].isOwnedOnly
+    && GROWTH_RULES.slice(0, askedIndex).some((rule) => denialReason.includes(`${rule.title} blocked`));
+  if (isStoppedBefore) throw new Error(`an earlier rule denied before ${ruleTitle} ran: ${denialReason}`);
+}
+
+export function runGrowthRule(ruleTitle, payload, env, cwd, hookArguments) {
+  const hookProcess = runHook("edit-judge.mjs", payload, env, cwd, hookArguments);
+  if (!hookProcess.stdout) return hookProcess;
+  const decision = JSON.parse(hookProcess.stdout);
+  const decisionHolder = decision.hookSpecificOutput ?? decision;
+  const reasonKey = decision.hookSpecificOutput ? "permissionDecisionReason" : "reason";
+  const ruleDenial = decisionHolder[reasonKey].split("\n\n").find((denial) => denial.startsWith(ruleTitle));
+  if (!ruleDenial) {
+    assertRuleWasReached(ruleTitle, decisionHolder[reasonKey]);
+    return { ...hookProcess, stdout: "" };
+  }
+  decisionHolder[reasonKey] = ruleDenial;
+  return { ...hookProcess, stdout: JSON.stringify(decision) };
 }

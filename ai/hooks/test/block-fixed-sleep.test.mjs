@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { runHook } from "./harness.mjs";
+import { runGrowthRule } from "./harness.mjs";
 
 const sleep = "await new Promise((resolve) => setTimeout(resolve, 50));";
 const assertion = "assert.equal(runCount, 1);";
@@ -28,7 +28,7 @@ const deniedScenarios = [
 
 for (const scenario of deniedScenarios) {
   test(scenario.name, () => {
-    const hookProcess = runHook("block-fixed-sleep.mjs", scenario.payload);
+    const hookProcess = runGrowthRule("No-fixed-sleep guard", scenario.payload);
     const decision = JSON.parse(hookProcess.stdout).hookSpecificOutput;
     assert.equal(decision.permissionDecision, "deny");
     assert.ok(decision.permissionDecisionReason.includes(scenario.sample));
@@ -48,7 +48,7 @@ const allowedWrites = [
 
 for (const scenario of allowedWrites) {
   test(scenario.name, () => {
-    const hookProcess = runHook("block-fixed-sleep.mjs", writePayload(scenario.filePath, scenario.content));
+    const hookProcess = runGrowthRule("No-fixed-sleep guard", writePayload(scenario.filePath, scenario.content));
     assert.equal(hookProcess.stdout, "");
     assert.equal(hookProcess.status, 0);
   });
@@ -58,7 +58,7 @@ test("an edit to a test file with existing sleeps passes when it adds none", () 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "block-fixed-sleep-"));
   const filePath = path.join(directory, "flow.test.ts");
   fs.writeFileSync(filePath, `${sleep}\n${assertion}\nconst label = "hi";\n`);
-  const hookProcess = runHook("block-fixed-sleep.mjs", {
+  const hookProcess = runGrowthRule("No-fixed-sleep guard", {
     tool_name: "Edit",
     tool_input: { file_path: filePath, old_string: 'const label = "hi";', new_string: 'const label = "hello";' },
   });

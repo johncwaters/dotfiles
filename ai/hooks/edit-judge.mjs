@@ -1,8 +1,10 @@
 import fs from "node:fs";
+import path from "node:path";
 import { replayEdits } from "./edit-replay.mjs";
 import { commentLinesOnlyInAfter } from "./comment-scanner.mjs";
 import { fileChangesOf } from "./agent-payload.mjs";
-import { allow, readPayload } from "./hook-io.mjs";
+import { growthReasonLines, GROWTH_RULES, isRuleInScope } from "./growth-rules.mjs";
+import { allow, denyPreToolUse, readPayload } from "./hook-io.mjs";
 
 function readBaseline(filePath) {
   try {
@@ -88,29 +90,47 @@ function judgeChange(change, syntax, scanLines) {
   return judgeEdits(toolInput, syntax, scanLines) ?? judgeFragments(editsOf(toolInput), syntax, scanLines);
 }
 
-function runGrowthGuard({ syntaxFor, scanLines, deny, isPathInScope = () => true }) {
+function ruleDenial(rule, changes) {
+  let addedCount = 0;
+  let firstGrowingPath = "";
+  const samples = [];
+  for (const change of changes) {
+    if (!isJudgeableChange(change)) continue;
+    const filePath = change.tool_input.file_path;
+    const syntax = rule.syntaxFor(filePath);
+    if (!syntax) continue;
+    const judgement = judgeChange(change, syntax, rule.scanLines);
+    if (!judgement || judgement.added <= 0 || !isRuleInScope(rule, filePath)) continue;
+    addedCount += judgement.added;
+    firstGrowingPath ||= filePath;
+    samples.push(...samplesSuppliedByCall(change.tool_input, judgement.samples));
+  }
+  if (addedCount === 0 || (rule.needsSample && samples.length === 0)) return [];
+  return [[`${rule.title} blocked this write to ${path.basename(firstGrowingPath)}.`, ...growthReasonLines(rule, addedCount, samples)].join("\n")];
+}
+
+function ruleDenialOrNone(rule, changes) {
   try {
-    const payload = readPayload();
-    if (!payload || typeof payload !== "object") allow();
-    let added = 0;
-    let firstGrowingPath = "";
-    const samples = [];
-    for (const change of fileChangesOf(payload)) {
-      if (!isJudgeableChange(change)) continue;
-      const syntax = syntaxFor(change.tool_input.file_path);
-      if (!syntax) continue;
-      const judgement = judgeChange(change, syntax, scanLines);
-      if (!judgement || judgement.added <= 0) continue;
-      if (!isPathInScope(change.tool_input.file_path)) continue;
-      added += judgement.added;
-      firstGrowingPath ||= change.tool_input.file_path;
-      samples.push(...samplesSuppliedByCall(change.tool_input, judgement.samples));
-    }
-    if (added > 0) deny(firstGrowingPath, added, samples);
-    allow();
+    return ruleDenial(rule, changes);
   } catch {
-    allow();
+    return [];
   }
 }
 
-export { judgeWrite, judgeEdits, judgeFragments, samplesSuppliedByCall, runGrowthGuard };
+function denyGrowth(rules, changes) {
+  const denials = rules.flatMap((rule) => ruleDenialOrNone(rule, changes));
+  if (denials.length > 0) denyPreToolUse(denials.join("\n\n"));
+}
+
+try {
+  const payload = readPayload();
+  if (!payload || typeof payload !== "object") allow();
+  const changes = fileChangesOf(payload);
+  const spawnlessRules = GROWTH_RULES.filter((rule) => !rule.isOwnedOnly);
+  const ownedOnlyRules = GROWTH_RULES.filter((rule) => rule.isOwnedOnly);
+  denyGrowth(spawnlessRules, changes);
+  for (const ownedOnlyRule of ownedOnlyRules) denyGrowth([ownedOnlyRule], changes);
+  allow();
+} catch {
+  allow();
+}
