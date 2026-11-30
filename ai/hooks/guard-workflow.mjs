@@ -48,7 +48,7 @@ const VOICE_REASON =
 const AGENT_FOOTER_TEXT = "Not written by a human";
 const AGENT_FOOTER_LINE = "<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>";
 const FOOTER_REASON =
-  `A GitHub comment, review, or review-thread reply an agent posts ends with the Glimmervoid footer, so readers know an agent wrote it. Append this line to the body, then post: ${AGENT_FOOTER_LINE}`;
+  `A pull request comment, review, or review-thread reply an agent posts ends with the Glimmervoid footer, so readers know an agent wrote it. Append this line to the body, then post: ${AGENT_FOOTER_LINE}`;
 const GH_COMMENT_API_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/\d+(?:\/events)?)?(?:\?|$)/;
 const GH_COMMENT_MUTATION = /\b(?:add|submit|update)\w*(?:Comment|Review)\w*/;
 const GH_BODY_WRITE_METHODS = new Set(["POST", "PATCH", "PUT"]);
@@ -562,9 +562,9 @@ function ghCallPostsComment(argumentText, cwd) {
   const positionalWords = ghPositionalWords(words);
   const [command = "", action = ""] = positionalWords;
   const hasBodyFlag = words.some((word) => /^(?:-b|--body|--body-file|-F)(?:=|$)/.test(word) || /^-b\S/.test(word));
-  if ((command === "pr" || command === "issue") && action === "comment") return true;
+  if (command === "pr" && action === "comment") return true;
   if (command === "pr" && action === "review") return hasBodyFlag;
-  if ((command === "pr" || command === "issue") && (action === "close" || action === "reopen")) return words.some((word) => /^(?:-c|--comment)(?:=|$)/.test(word));
+  if (command === "pr" && (action === "close" || action === "reopen")) return words.some((word) => /^(?:-c|--comment)(?:=|$)/.test(word));
   if (command !== "api" || !GH_BODY_WRITE_METHODS.has(ghApiMethodOf(words))) return false;
   const apiWords = positionalWords.slice(1);
   if (!apiWords.includes("graphql")) return apiWords.some((word) => GH_COMMENT_API_PATH.test(word));
