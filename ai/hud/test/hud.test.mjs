@@ -102,6 +102,17 @@ test("the auto-compact window environment variable takes precedence over setting
   assert.match(output, /ctx:240k\/200k/);
 });
 
+test("a per-model auto-compact window applies to that model only", () => {
+  const settings = { autoCompactWindow: 300000, modelSettings: { "claude-fable-5-2": { autoCompactWindow: 382000 } } };
+  const fablePayload = { ...opusPayloadAt240kTokens, model: { id: "claude-fable-5-2[1m]", display_name: "Fable" } };
+  const bedrockPayload = { ...fablePayload, model: { id: "us.anthropic.claude-fable-5-2-v1:0", display_name: "Fable" } };
+  const autoSettings = { ...settings, modelSettings: { "claude-fable-5-2": { autoCompactWindow: "auto" } } };
+  assert.match(renderStatusLine(undefined, { payload: fablePayload, settings }), /ctx:240k\/382k/);
+  assert.match(renderStatusLine(undefined, { payload: bedrockPayload, settings }), /ctx:240k\/382k/);
+  assert.match(renderStatusLine(undefined, { payload: fablePayload, settings: autoSettings }), /ctx:240k\/1M/);
+  assert.match(renderStatusLine(undefined, { payload: opusPayloadAt240kTokens, settings }), /ctx:240k\/300k/);
+});
+
 test("context derives tokens from used_percentage when current_usage is null", () => {
   const payloadBeforeFirstApiCall = {
     ...opusPayloadAt240kTokens,

@@ -81,19 +81,28 @@ function contextTokensInUse(contextWindow) {
   return Math.round((contextWindow.used_percentage / 100) * contextWindow.context_window_size);
 }
 
-function configuredAutoCompactWindow() {
+const MIN_AUTO_COMPACT_WINDOW_TOKENS = 100_000;
+
+function canonicalModelName(modelId) {
+  return modelId.match(/claude-[a-z]+(?:-\d{1,2}(?!\d))+/)?.[0];
+}
+
+function configuredAutoCompactWindow(modelId) {
   const fromEnvironment = Number.parseInt(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW || "", 10);
   if (fromEnvironment > 0) return fromEnvironment;
   try {
     const settings = JSON.parse(readFileSync(join(homedir(), ".claude", "settings.json"), "utf8"));
+    const windowForModel = settings.modelSettings?.[canonicalModelName(modelId)]?.autoCompactWindow;
+    if (windowForModel === "auto") return null;
+    if (windowForModel >= MIN_AUTO_COMPACT_WINDOW_TOKENS) return windowForModel;
     return typeof settings.autoCompactWindow === "number" ? settings.autoCompactWindow : null;
   } catch {
     return null;
   }
 }
 
-function autoCompactWindow(contextWindowSize) {
-  const configuredWindow = configuredAutoCompactWindow();
+function autoCompactWindow(contextWindowSize, modelId) {
+  const configuredWindow = configuredAutoCompactWindow(modelId);
   if (!configuredWindow) return contextWindowSize;
   if (typeof contextWindowSize !== "number") return configuredWindow;
   return Math.min(configuredWindow, contextWindowSize);
@@ -109,9 +118,10 @@ function contextPart(payload) {
   const contextWindow = payload.context_window || {};
   const tokensInUse = contextTokensInUse(contextWindow);
   if (tokensInUse === null) return null;
-  const compactWindow = autoCompactWindow(contextWindow.context_window_size);
+  const modelId = payload.model?.id || "";
+  const compactWindow = autoCompactWindow(contextWindow.context_window_size, modelId);
   const segment = `${DIM}ctx:${RESET}${contextTokensLabel(tokensInUse, compactWindow)}`;
-  const isOpus55 = ((payload.model && payload.model.id) || "").startsWith("claude-opus-5-5");
+  const isOpus55 = modelId.startsWith("claude-opus-5-5");
   if (!isOpus55) return segment;
   const cacheReadUsdPerCall = (tokensInUse / 1e6) * OPUS_5_5_CACHE_READ_USD_PER_MILLION;
   return `${segment} ${DIM}~$${cacheReadUsdPerCall.toFixed(2)}/call${RESET}`;
