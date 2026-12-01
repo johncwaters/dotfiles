@@ -130,7 +130,8 @@
         "kind": "check",
         "by": [
           "ai/hooks/guard-workflow.mjs",
-          "ai/skills/landing/land.ts"
+          "ai/skills/landing/land.ts",
+          "ai/skills/landing/lib/stamp.ts"
         ]
       },
       "tests": {

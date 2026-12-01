@@ -1106,3 +1106,33 @@ test("a review gate refuses to stamp a changed or deleted stylesheet, however it
   assert.equal(waived.code, 0, waived.stderr);
   assert.deepEqual(waived.result.unverifiedFindings, [{ severity: "LOW", file: "app.css", summary: "UI change not rendered: token rename only, no rendered change" }]);
 });
+
+test("a review stamp needs a suite that passed on exactly the stamped tree, or records the waiver", () => {
+  const repo = makeRepo();
+  try {
+    commitFile(repo, "app.txt", "one\n");
+    writeFile(repo, "app.txt", "two\n");
+    const unproven = spawnSync("node", [path.join(SKILL_DIR, "stamp.ts"), "write", "--gate", "gating-reviews", "--paths", "app.txt"], {
+      cwd: repo, encoding: "utf8", env: { ...process.env, REVIEW_GATES_DIR: reviewGatesDirectory(repo) },
+    });
+    assert.equal(unproven.status, 33, unproven.stderr);
+    assert.equal(stamp(repo, ["app.txt"], {}, ["--suite", "echo broken; exit 3"]).code, 33);
+    assert.equal(stamp(repo, ["app.txt"], {}, ["--suite", "exit 3 | tail -5"]).code, 33);
+    assert.equal(stamp(repo, ["app.txt"], { preexistingFailures: ["flaky"] }, ["--suite", "kill -9 $$"]).code, 33);
+    for (const unpinnable of ["*.txt", path.join(repo, "app.txt")]) assert.match(stamp(repo, [unpinnable]).stderr, /name each path relative/);
+    const editedDuringSuite = stamp(repo, ["app.txt"], {}, ["--suite", "echo three > app.txt"]);
+    assert.equal(editedDuringSuite.code, 33);
+    assert.match(editedDuringSuite.stderr, /tree moved/);
+    assert.equal(stamp(repo, ["app.txt"], {}, ["--suite", "git commit -qam sneaked"]).code, 33);
+    writeFile(repo, "app.txt", "four\n");
+
+    const passed = stamp(repo, ["app.txt"], {}, ["--suite", "grep -q four app.txt && echo noise"]);
+    assert.deepEqual(passed.result.suite, { command: "grep -q four app.txt && echo noise", exitCode: 0 }, passed.stderr);
+    const preexisting = stamp(repo, ["app.txt"], { preexistingFailures: ["flaky"] }, ["--suite", "exit 3"]);
+    assert.deepEqual(preexisting.result.suite, { command: "exit 3", exitCode: 3 }, preexisting.stderr);
+    const waived = stamp(repo, ["app.txt"], {}, ["--no-suite", "docs only"]);
+    assert.deepEqual(waived.result.unverifiedFindings, [{ severity: "LOW", file: "app.txt", summary: "suite not run: docs only" }], waived.stderr);
+  } finally {
+    cleanup(repo);
+  }
+});

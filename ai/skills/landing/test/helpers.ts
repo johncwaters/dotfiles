@@ -206,9 +206,10 @@ export function stamp(repo: string, paths: string[], findings: Record<string, un
   const stampPaths = paths.length > 0 ? paths : changedPaths(repo);
   const findingsFile = path.join(gitOutput(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), "stamp-findings.json");
   fs.writeFileSync(findingsFile, JSON.stringify(findings));
+  const suiteArgs = evidenceArgs.some((argument) => argument === "--suite" || argument === "--no-suite") ? [] : ["--suite", "true"];
   const proc = spawnSync(
     "node",
-    [path.join(SKILL_DIR, "stamp.ts"), "write", "--gate", "gating-reviews", "--paths", ...stampPaths, "--findings", findingsFile, ...evidenceArgs],
+    [path.join(SKILL_DIR, "stamp.ts"), "write", "--gate", "gating-reviews", "--paths", ...stampPaths, "--findings", findingsFile, ...suiteArgs, ...evidenceArgs],
     { cwd: repo, encoding: "utf8", env: {
         ...process.env,
         REVIEW_GATES_DIR: reviewGatesDirectory(repo),

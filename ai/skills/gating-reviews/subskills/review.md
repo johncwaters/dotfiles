@@ -27,24 +27,22 @@ that proof in place of a confirming review.
    - `ACTIONABLE` at MEDIUM or higher: fix exactly those by [Fix](fix.md). LOW findings
      and `NIT`s are listed in the commit report and left alone.
    - No `ACTIONABLE` finding at MEDIUM or higher: go to **Stamp the tree**.
-3. Report each fixed finding's outcome, then run the test suite that covers the changed
-   files, since the fixes postdate the review:
+3. Report each fixed finding's outcome:
    - `FIXED`: one line in the commit report.
    - `UNVERIFIED`: the finding goes in the stamp's `unverifiedFindings`.
    - `DECLINED`: a proof that shows no defect refutes the finding; one that still shows
      it leaves a live defect. Either goes in the commit report.
-   - A failing suite is yours to fix at the root cause before the commit. Re-run every
-     `FIXED` finding's proof after that edit, since it postdates them; the review is not
-     run again for it.
+   - A failing suite is yours to fix at the root cause. Re-run every `FIXED` finding's
+     proof after that edit; the review is not run again for it.
    - A failing test is pre-existing only when an `origin/<mainline>` worktree on the
      checkout's dependencies fails it with the same error. Proceed without blocking or
      asking the carbon unit: name it in the stamp's `preexistingFailures`.
 
-**Stamp the tree** last, after every fix and the suite, skipped review included:
-`node "$HOME/.claude/skills/landing/stamp.ts" write --gate gating-reviews --paths <preflight paths> --findings <file> [--review-file <REVIEW_FILE>]`
+**Stamp the tree** last, after every fix, skipped review included, in the background; it runs the covering suite itself, since fixes postdate the review:
+`node "$HOME/.claude/skills/landing/stamp.ts" write --gate gating-reviews --paths <preflight paths> --findings <file> [--review-file <REVIEW_FILE>] --suite "<command>"`
 with `{liveFindings, unverifiedFindings, preexistingFailures, truncatedLanes, droppedUnproven}`
 in a file saved with Write, each finding `{severity, file, summary}`. A live or `UNVERIFIED` MEDIUM+ on any branch
-stamp makes `land.ts --promote` return `PROMOTE_WITHHELD`. Exit 30 to 32 prints its fix; UI evidence is a zero-shift `layout-shift.mjs --report` from `/designing-ui`.
+stamp makes `land.ts --promote` return `PROMOTE_WITHHELD`. Exit 30 to 33 prints its fix; UI evidence is a zero-shift `layout-shift.mjs --report` from `/designing-ui`.
 
 A `TRUNCATED` line naming a lane goes in the commit report, since nothing sweeps for the
 overflow that lane dropped, and so does a nonzero `Dropped unproven` count from the review
@@ -53,7 +51,7 @@ summary, since those rows bypassed triage.
 **A merge you resolve by hand invalidates the review of the branch it lands on.** A clean
 merge is not a safe merge: integration can change a helper in one file while the reviewed
 change adds its caller in another. Where [recovery](../../landing/subskills/recovery.md) says **re-review**, it means
-steps 1 to 3 of this review, run fresh on the merged tree.
+steps 1 to 3 of this review, then the covering suite, run fresh on the merged tree.
 
 One carve-out, and only one: merging `origin/<branch>` into the same local branch needs no
 re-review, because whatever is on the remote was reviewed by whoever landed it. Every other
