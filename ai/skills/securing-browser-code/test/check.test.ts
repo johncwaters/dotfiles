@@ -159,7 +159,7 @@ test("Stripe, Clerk, Supabase, and Convex secrets fail when committed or given a
 });
 
 test("a site that serves no CSP header gets a live note even when the repo declares an enforced policy, without changing the exit code", async (context) => {
-  const site = spawn(process.execPath, ["-e", `require("node:http").createServer((request, response) => response.end("<p>hi</p>")).listen(0, "127.0.0.1", function () { console.log(this.address().port); });`]);
+  const site = spawn(process.execPath, ["-e", `require("node:http").createServer((request, response) => response.end("<p>hi</p>")).listen(0, "127.0.0.1", function () { console.log(String(this.address().port)); });`]);
   context.after(() => site.kill());
   const [portLine] = await once(site.stdout, "data");
   const repoDirectory = createRepo({
