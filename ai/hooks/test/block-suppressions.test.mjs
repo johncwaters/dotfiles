@@ -28,6 +28,9 @@ test("net-new lint, type and test suppressions are denied in every language the 
     ["parse.test.js", "test(\"parses\", { skip: true }, () => {});"],
     ["parse.test.ts", "it.skip.each([1])(\"parses\", () => {});"],
     ["deploy.sh", "# shellcheck disable=SC2086"],
+    ["parse.ts", "try { parse(input); } catch {}"],
+    ["parse.ts", "try { fetch(\"https://api.acme.dev\"); } catch ({ message = fallback() }) {}"],
+    ["parse.js", "try {\n  parse(input);\n}\ncatch (error) {\n  // ignored\n}"],
   ];
   for (const [fileName, content] of silencedWrites) {
     const { decision, reason } = decisionOf(writePayload(fileName, content));
@@ -45,6 +48,10 @@ test("suppressions inside strings, linked to an upstream issue, or already in th
     ["parse.ts", "it.only(\"outside a test file\");"],
     ["parse.test.js", "test(\"parses\", { skip: false }, () => {});"],
     ["parse.md", "// @ts-ignore"],
+    ["parse.ts", "class Fake {\n  then() {}\n  catch() {}\n}"],
+    ["parse.ts", "try { parse(input); } catch { return null; }"],
+    ["parse.ts", "const sample = \"try { parse(input); } catch {}\";"],
+    ["parse.ts", "try { parse(input); } catch {} // https://github.com/acme/parser/issues/12 remove once 2.0 ships"],
   ];
   for (const [fileName, content] of allowedWrites) {
     assert.equal(decisionOf(writePayload(fileName, content)).decision, "allow", content);

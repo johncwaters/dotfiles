@@ -649,7 +649,8 @@ const ISSUE_LINK_RE = /https?:\/\/\S+/;
 function suppressionSyntaxFor(filePath) {
   const syntax = syntaxFor(filePath);
   if (!syntax) return null;
-  return { ...syntax, isTestFile: SUPPRESSION_TEST_PATH_RE.test(String(filePath)) };
+  const canSwallowErrors = EFFECT_HOOK_EXTENSIONS.has(path.extname(String(filePath)).toLowerCase());
+  return { ...syntax, canSwallowErrors, isTestFile: SUPPRESSION_TEST_PATH_RE.test(String(filePath)) };
 }
 
 function* linesOutsideStringsOf(content, syntax) {
@@ -668,6 +669,66 @@ function* linesOutsideStringsOf(content, syntax) {
   }
 }
 
+const CATCH_OPENER_RE = /\s*\bcatch\b\s*/y;
+const MAX_CATCH_BINDING_LENGTH = 500;
+const EMPTY_BLOCK_RE = /\s*\{\s*\}/y;
+
+function matchEndAt(pattern, code, offset) {
+  pattern.lastIndex = offset;
+  return pattern.test(code) ? pattern.lastIndex : null;
+}
+
+function bindingEndAt(code, offset) {
+  if (code[offset] !== "(") return offset;
+  let depth = 0;
+  const scanEnd = Math.min(code.length, offset + MAX_CATCH_BINDING_LENGTH);
+  for (let index = offset; index < scanEnd; index++) {
+    if (code[index] === "(") depth++;
+    if (code[index] === ")") depth--;
+    if (depth === 0) return index + 1;
+  }
+  return null;
+}
+
+function catchOffsetOfEmptyHandler(code, tryBlockEnd) {
+  const openerEnd = matchEndAt(CATCH_OPENER_RE, code, tryBlockEnd);
+  const bindingEnd = openerEnd === null ? null : bindingEndAt(code, openerEnd);
+  const isEmpty = bindingEnd !== null && matchEndAt(EMPTY_BLOCK_RE, code, bindingEnd) !== null;
+  return isEmpty ? code.indexOf("catch", tryBlockEnd) : null;
+}
+
+function emptyCatchOffsetsOf(code) {
+  const openBlocks = [];
+  const found = [];
+  for (const { 0: token, index } of code.matchAll(/(?<![\w$.])try\s*\{|\{|\}/g)) {
+    if (token !== "}") {
+      openBlocks.push(token !== "{");
+      continue;
+    }
+    const catchOffset = openBlocks.pop() ? catchOffsetOfEmptyHandler(code, index + 1) : null;
+    if (catchOffset !== null) found.push(catchOffset);
+  }
+  return found;
+}
+
+function emptyCatchLinesOf(content, syntax) {
+  if (!syntax.canSwallowErrors || !content.includes("catch")) return [];
+  const codeLines = [...codeLinesOf(content, syntax)];
+  const linkedLines = new Set([...linesOutsideStringsOf(content, syntax)].filter(({ text }) => ISSUE_LINK_RE.test(text)).map(({ line }) => line));
+  const found = [];
+  let lineIndex = 0;
+  let lineStart = 0;
+  for (const catchOffset of emptyCatchOffsetsOf(codeLines.map(({ code }) => code).join("\n"))) {
+    while (catchOffset > lineStart + codeLines[lineIndex].code.length) {
+      lineStart += codeLines[lineIndex].code.length + 1;
+      lineIndex++;
+    }
+    const { line } = codeLines[lineIndex];
+    if (!linkedLines.has(line)) found.push(line.trim());
+  }
+  return found;
+}
+
 function scanSuppressionLines(content, syntax) {
   const found = [];
   for (const { line, text } of linesOutsideStringsOf(content, syntax)) {
@@ -675,7 +736,7 @@ function scanSuppressionLines(content, syntax) {
     const focusedTestCount = syntax.isTestFile ? (text.match(FOCUSED_OR_SKIPPED_TEST_RE) ?? []).length : 0;
     for (let i = 0; i < directiveCount + focusedTestCount; i++) found.push(line.trim());
   }
-  return found;
+  return [...found, ...emptyCatchLinesOf(String(content), syntax)];
 }
 
 export {

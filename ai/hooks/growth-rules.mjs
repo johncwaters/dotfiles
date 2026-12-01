@@ -67,9 +67,9 @@ export const GROWTH_RULES = [
     title: "Suppression guard",
     syntaxFor: suppressionSyntaxFor,
     scanLines: scanSuppressionLines,
-    why: (addedCount) => `it adds ${addedCount} net-new check suppression(s) or focused or skipped test(s)`,
+    why: (addedCount) => `it adds ${addedCount} net-new check suppression(s), empty catch block(s), or focused or skipped test(s)`,
     fixLines: [
-      "Fix: find the root cause of the lint, type, or test failure and fix it instead of silencing the check.",
+      "Fix: find the root cause of the lint, type, or test failure and fix it instead of silencing the check; handle, report, or rethrow a caught error.",
       "A workaround a real upstream blocker forces passes when the suppression's own line links the upstream issue (an http(s) URL) and names the removal trigger.",
     ],
   },
