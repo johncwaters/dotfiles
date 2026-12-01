@@ -1107,58 +1107,12 @@ test("a review gate refuses to stamp a changed or deleted stylesheet, however it
   assert.deepEqual(waived.result.unverifiedFindings, [{ severity: "LOW", file: "app.css", summary: "UI change not rendered: token rename only, no rendered change" }]);
 });
 
-test("a review stamp needs a suite that passed on exactly the stamped tree, or records the waiver", () => {
+test("a review stamp refuses a path its tree would drop", () => {
   const repo = makeRepo();
   try {
     commitFile(repo, "app.txt", "one\n");
     writeFile(repo, "app.txt", "two\n");
-    const unproven = spawnSync("node", [path.join(SKILL_DIR, "stamp.ts"), "write", "--gate", "gating-reviews", "--paths", "app.txt"], {
-      cwd: repo, encoding: "utf8", env: { ...process.env, REVIEW_GATES_DIR: reviewGatesDirectory(repo) },
-    });
-    assert.equal(unproven.status, 33, unproven.stderr);
-    assert.equal(stamp(repo, ["app.txt"], {}, ["--suite", "echo broken; exit 3"]).code, 33);
-    assert.equal(stamp(repo, ["app.txt"], {}, ["--suite", "exit 3 | tail -5"]).code, 33);
-    assert.equal(stamp(repo, ["app.txt"], { preexistingFailures: ["flaky"] }, ["--suite", "kill -9 $$"]).code, 33);
     for (const unpinnable of ["*.txt", path.join(repo, "app.txt")]) assert.match(stamp(repo, [unpinnable]).stderr, /name each path relative/);
-    const editedDuringSuite = stamp(repo, ["app.txt"], {}, ["--suite", "echo three > app.txt"]);
-    assert.equal(editedDuringSuite.code, 33);
-    assert.match(editedDuringSuite.stderr, /tree moved/);
-    assert.equal(stamp(repo, ["app.txt"], {}, ["--suite", "git commit -qam sneaked"]).code, 33);
-    writeFile(repo, "app.txt", "four\n");
-
-    const passed = stamp(repo, ["app.txt"], {}, ["--suite", "grep -q four app.txt && echo noise"]);
-    assert.deepEqual(passed.result.suite, { command: "grep -q four app.txt && echo noise", exitCode: 0 }, passed.stderr);
-    const preexisting = stamp(repo, ["app.txt"], { preexistingFailures: ["flaky"] }, ["--suite", "exit 3"]);
-    assert.deepEqual(preexisting.result.suite, { command: "exit 3", exitCode: 3 }, preexisting.stderr);
-    const waived = stamp(repo, ["app.txt"], {}, ["--no-suite", "docs only"]);
-    assert.deepEqual(waived.result.unverifiedFindings, [{ severity: "LOW", file: "app.txt", summary: "suite not run: docs only" }], waived.stderr);
-
-    const stampByPrePush = (directory: string, stampPath: string) => spawnSync("node", [path.join(SKILL_DIR, "stamp.ts"), "write", "--gate", "gating-reviews", "--paths", stampPath, "--suite", "pre-push"], {
-      cwd: directory, encoding: "utf8", env: { ...process.env, REVIEW_GATES_DIR: reviewGatesDirectory(repo) },
-    });
-    const hookFile = path.join(repo, ".githooks", "pre-push");
-    fs.mkdirSync(path.join(repo, "nested"));
-    writeFile(repo, "nested/kept.txt", "kept\n");
-    fs.mkdirSync(path.dirname(hookFile));
-    writeExecutable(hookFile, "#!/bin/sh\nexit 1\n");
-    runGit(repo, ["config", "core.hooksPath", ".githooks"]);
-    runGit(repo, ["remote", "add", "origin", path.join(repo, "..", "absent-origin")]);
-    assert.equal(stampByPrePush(repo, "app.txt").status, 33);
-    runGit(repo, ["add", "."]);
-    runGit(repo, ["commit", "-qm", "track the hook"]);
-    writeFile(repo, "nested/kept.txt", "changed\n");
-    const deferred = stampByPrePush(path.join(repo, "nested"), "kept.txt");
-    assert.deepEqual(JSON.parse(deferred.stdout || "{}").suite, { prePush: ".githooks/pre-push" }, deferred.stderr);
-    runGit(repo, ["config", "core.fileMode", "false"]);
-    fs.chmodSync(hookFile, 0o644);
-    assert.equal(stampByPrePush(repo, "nested/kept.txt").status, 33);
-    fs.chmodSync(hookFile, 0o755);
-    fs.appendFileSync(hookFile, "exit 0\n");
-    assert.equal(stampByPrePush(repo, "nested/kept.txt").status, 33);
-    runGit(repo, ["commit", "-qam", "edit the hook"]);
-    runGit(repo, ["remote", "remove", "origin"]);
-    writeFile(repo, "nested/kept.txt", "again\n");
-    assert.equal(stampByPrePush(repo, "nested/kept.txt").status, 33);
   } finally {
     cleanup(repo);
   }

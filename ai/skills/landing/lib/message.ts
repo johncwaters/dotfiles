@@ -138,21 +138,17 @@ export function normalizeMessage(message: string): string {
   return `${message.replace(/\r\n/g, "\n").replace(/\n+$/, "")}\n`;
 }
 
-export type LandingFacts = { isProven: boolean; changedFileCount: number };
-
 function scopeRiskOf(changedFileCount: number): string {
   if (changedFileCount <= MAX_NARROW_FILES) return "narrow";
   return changedFileCount <= MAX_MODERATE_FILES ? "moderate" : "broad";
 }
 
-export function withGeneratedTrailers(message: string, { isProven, changedFileCount }: LandingFacts): string {
+export function withGeneratedScopeRisk(message: string, changedFileCount: number): string {
   const normalized = normalizeMessage(message);
   const lines = normalized.trimEnd().split("\n");
   if (lines.slice(1).every((line) => line.trim() === "")) return normalized;
   const statedTrailers = trailerBlockLines(lines);
-  const generatedTrailers = [`Confidence: ${isProven ? "high" : "medium"}`, `Scope-risk: ${scopeRiskOf(changedFileCount)}`];
-  const missingTrailers = generatedTrailers.filter((generated) => !statedTrailers.some((stated) => stated.startsWith(generated.slice(0, generated.indexOf(" ")))));
-  if (missingTrailers.length === 0) return normalized;
-  const addedLines = statedTrailers.length === 0 ? ["", ...missingTrailers] : missingTrailers;
-  return `${[...lines, ...addedLines].join("\n")}\n`;
+  if (statedTrailers.some((stated) => stated.startsWith("Scope-risk:"))) return normalized;
+  const separator = statedTrailers.length === 0 ? [""] : [];
+  return `${[...lines, ...separator, `Scope-risk: ${scopeRiskOf(changedFileCount)}`].join("\n")}\n`;
 }

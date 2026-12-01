@@ -12,7 +12,7 @@ import {
 import { isCoherenceOnly, startJournalFollower, tracksCoherence } from "./lib/journal-follower.ts";
 import { resolveChangelogConflicts } from "./lib/changelog-merge.ts";
 import { isTreeContained } from "./lib/merge-proof.ts";
-import { normalizeMessage, validateMessage, withGeneratedTrailers } from "./lib/message.ts";
+import { normalizeMessage, validateMessage, withGeneratedScopeRisk } from "./lib/message.ts";
 import {
   branchForbidden,
   committed,
@@ -466,13 +466,7 @@ class Landing {
   private commitMessageOf(message: string): string {
     const stamp = this.landedStamp;
     if (stamp === null || !isReviewGate(stamp.gate)) return normalizeMessage(message);
-    const { suite } = stamp;
-    const hasSuitePassed = suite !== undefined && "exitCode" in suite && suite.exitCode === 0;
-    const openConcerns = [stamp.liveFindings, stamp.unverifiedFindings, stamp.preexistingFailures, stamp.truncatedLanes].flat();
-    return withGeneratedTrailers(message, {
-      isProven: hasSuitePassed && openConcerns.length === 0,
-      changedFileCount: this.git.diffNameOnly({ cached: true }).length,
-    });
+    return withGeneratedScopeRisk(message, this.git.diffNameOnly({ cached: true }).length);
   }
 
   private recordReviewedCommit(committedHash: string): void {

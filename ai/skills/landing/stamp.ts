@@ -11,9 +11,6 @@ import {
   type ReviewRecord,
   STAMP_GATES,
   type StampFindings,
-  type SuiteEvidence,
-  SuiteEvidenceMissing,
-  suiteEvidenceFromFlags,
   UiEvidenceMissing,
   uiEvidenceFromFlags,
   type UiEvidence,
@@ -31,8 +28,7 @@ import { readResolvedPolicy } from "./lib/visibility.ts";
 const BROWSER_CODE_FAILED_EXIT_CODE = 30;
 const UI_EVIDENCE_MISSING_EXIT_CODE = 31;
 const GROWTH_FOUND_EXIT_CODE = 32;
-const SUITE_EVIDENCE_MISSING_EXIT_CODE = 33;
-const USAGE = `usage: stamp.ts write --gate <${STAMP_GATES.join("|")}> (--paths | --only) <path>... [--findings <file>] [--review-file <file>] [--suite <command> | --no-suite <reason>] [--ui-evidence <layout-shift report> [--no-failure-states <reason>] | --no-ui-evidence <reason>] | verify | resolutions | clear | pin`;
+const USAGE = `usage: stamp.ts write --gate <${STAMP_GATES.join("|")}> (--paths | --only) <path>... [--findings <file>] [--review-file <file>] [--ui-evidence <layout-shift report> [--no-failure-states <reason>] | --no-ui-evidence <reason>] | verify | resolutions | clear | pin`;
 
 function releaseBaseRef(git: Git): string | null {
   const { mainline } = readResolvedPolicy(git);
@@ -47,15 +43,13 @@ function fail(reason: string): never {
   process.exit(2);
 }
 
-type WriteArguments = { gate: string; paths: string[]; findingsFile: string | null; reviewFile: string | null; refusesOtherChanges: boolean; uiEvidence: UiEvidence; suiteEvidence: SuiteEvidence };
+type WriteArguments = { gate: string; paths: string[]; findingsFile: string | null; reviewFile: string | null; refusesOtherChanges: boolean; uiEvidence: UiEvidence };
 
 function parseWriteArguments(argv: string[]): WriteArguments {
   const parsed = { gate: "", paths: [] as string[], findingsFile: null as string | null, reviewFile: null as string | null, refusesOtherChanges: false };
   let reportFile: string | undefined;
   let waiverReason: string | undefined;
   let failureWaiver: string | undefined;
-  let suiteCommand: string | undefined;
-  let suiteWaiver: string | undefined;
   let collectingPaths = false;
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index] ?? "";
@@ -64,14 +58,6 @@ function parseWriteArguments(argv: string[]): WriteArguments {
       if (argument === "--ui-evidence") reportFile = value;
       if (argument === "--no-ui-evidence") waiverReason = value;
       if (argument === "--no-failure-states") failureWaiver = value;
-      index += 1;
-      collectingPaths = false;
-      continue;
-    }
-    if (argument === "--suite" || argument === "--no-suite") {
-      const value = argv[index + 1] ?? "";
-      if (argument === "--suite") suiteCommand = value;
-      if (argument === "--no-suite") suiteWaiver = value;
       index += 1;
       collectingPaths = false;
       continue;
@@ -113,15 +99,11 @@ function parseWriteArguments(argv: string[]): WriteArguments {
   if (typeof uiEvidence === "string") {
     fail(uiEvidence);
   }
-  const suiteEvidence = suiteEvidenceFromFlags(suiteCommand, suiteWaiver);
-  if (typeof suiteEvidence === "string") {
-    fail(suiteEvidence);
-  }
-  return { ...parsed, uiEvidence, suiteEvidence };
+  return { ...parsed, uiEvidence };
 }
 
 function writeCommand(git: Git, argv: string[]): void {
-  const { gate, paths, findingsFile, reviewFile, refusesOtherChanges, uiEvidence, suiteEvidence } = parseWriteArguments(argv);
+  const { gate, paths, findingsFile, reviewFile, refusesOtherChanges, uiEvidence } = parseWriteArguments(argv);
   if (!isStampGate(gate)) {
     fail(`--gate must be one of ${STAMP_GATES.join(", ")}`);
   }
@@ -139,20 +121,16 @@ function writeCommand(git: Git, argv: string[]): void {
   }
   const findings: StampFindings = findingsFile === null ? EMPTY_FINDINGS : parseStampFindings(JSON.parse(fs.readFileSync(findingsFile, "utf8")));
   const reviewRecord = reviewFile === null ? undefined : parseReviewFile(fs.readFileSync(reviewFile, "utf8"));
-  process.stdout.write(`${JSON.stringify(writeStampOrExit(git, gate, paths, findings, uiEvidence, reviewRecord, suiteEvidence))}\n`);
+  process.stdout.write(`${JSON.stringify(writeStampOrExit(git, gate, paths, findings, uiEvidence, reviewRecord))}\n`);
 }
 
-function writeStampOrExit(git: Git, gate: StampGate, paths: string[], findings: StampFindings, uiEvidence: UiEvidence, reviewRecord: ReviewRecord | undefined, suiteEvidence: SuiteEvidence): StampRow {
+function writeStampOrExit(git: Git, gate: StampGate, paths: string[], findings: StampFindings, uiEvidence: UiEvidence, reviewRecord: ReviewRecord | undefined): StampRow {
   try {
-    return writeStamp(git, gate, paths, findings, uiEvidence, reviewRecord, suiteEvidence);
+    return writeStamp(git, gate, paths, findings, uiEvidence, reviewRecord);
   } catch (error) {
     if (error instanceof UiEvidenceMissing) {
       process.stderr.write(`UI_EVIDENCE_MISSING: serve the changed UI, run node ~/.claude/skills/designing-ui/scripts/layout-shift.mjs --url <url> --steps <steps.json> --report $(mktemp -d)/ui.json with an {"offline": true} or {"failRequests": "<url glob>", "status": 503} step ending the walk on the failure UI, until it exits 0, then pass --ui-evidence <that report> (plus --no-failure-states <reason> when no failure applies), or --no-ui-evidence <reason>\n${error.message}\n`);
       process.exit(UI_EVIDENCE_MISSING_EXIT_CODE);
-    }
-    if (error instanceof SuiteEvidenceMissing) {
-      process.stderr.write(`SUITE_EVIDENCE_MISSING: pass --suite <the command that runs the covering suite>, run in the background and on an untouched tree, --suite pre-push when that tracked hook runs it, or --no-suite <reason>; a failure that predates the change goes in preexistingFailures\n${error.message}\n`);
-      process.exit(SUITE_EVIDENCE_MISSING_EXIT_CODE);
     }
     if (error instanceof GrowthFound) {
       process.stderr.write(`GROWTH_FOUND: remove each added violation, then stamp again; a comment the operator wrote passes once the operator commits it\n${error.reasons.join("\n\n")}\n`);

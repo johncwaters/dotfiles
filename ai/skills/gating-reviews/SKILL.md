@@ -25,7 +25,7 @@ A stamp row over preflight's `paths`, carrying the findings left live or unverif
 
 ## Commits
 
-For `commits`, run `node "$HOME/.claude/skills/landing/stamp.ts" resolutions` and invoke `/reviewing-code` per `resolutions` row with `files`: base `base`, head `commit`, over `files`. For `unmatched`, use `<oldest unmatched>^` and `HEAD`; review a merge as `<merge>^1..<merge>` over the files `git show --remerge-diff --name-only <merge>` lists. Act on findings by [Review](subskills/review.md) step 2: a fix lands through [Steps](#steps). Nothing left to fix: run the covering suite unless `pre-push` does, then `stamp.ts clear`, which records the branch as landed, and rerun `land.ts` with no message and the withheld landing's flags.
+For `commits`, run `node "$HOME/.claude/skills/landing/stamp.ts" resolutions` and invoke `/reviewing-code` per `resolutions` row with `files`: base `base`, head `commit`, over `files`. For `unmatched`, use `<oldest unmatched>^` and `HEAD`; review a merge as `<merge>^1..<merge>` over the files `git show --remerge-diff --name-only <merge>` lists. Act on findings by [Review](subskills/review.md) step 2: a fix lands through [Steps](#steps). Nothing left to fix: run the covering suite, then `stamp.ts clear`, which records the branch as landed, and rerun `land.ts` with no message and the withheld landing's flags.
 
 ## Preflight
 

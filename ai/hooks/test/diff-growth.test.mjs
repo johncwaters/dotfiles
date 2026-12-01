@@ -31,7 +31,7 @@ function writeInto(repository, relativePath, content) {
 }
 
 function stamp(repository, gate = "gating-reviews") {
-  return spawnSync("node", [path.join(SKILL_DIR, "stamp.ts"), "write", "--gate", gate, "--paths", ".", "--suite", "true"], {
+  return spawnSync("node", [path.join(SKILL_DIR, "stamp.ts"), "write", "--gate", gate, "--paths", "."], {
     cwd: repository, encoding: "utf8", env: { ...process.env, REVIEW_GATES_DIR: path.join(repository, ".git", "gates") },
   });
 }

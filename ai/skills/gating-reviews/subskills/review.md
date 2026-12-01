@@ -27,7 +27,7 @@ that proof in place of a confirming review.
    - `ACTIONABLE` at MEDIUM or higher: fix exactly those by [Fix](fix.md). LOW findings
      and `NIT`s are listed in the commit report and left alone.
    - No `ACTIONABLE` finding at MEDIUM or higher: go to **Stamp the tree**.
-3. Report each fixed finding's outcome:
+3. Report each fixed finding's outcome, then run the covering suite if any was fixed:
    - `FIXED`: one line in the commit report.
    - `UNVERIFIED`: the finding goes in the stamp's `unverifiedFindings`.
    - `DECLINED`: a proof that shows no defect refutes the finding; one that still shows
@@ -38,11 +38,11 @@ that proof in place of a confirming review.
      checkout's dependencies fails it with the same error. Proceed without blocking or
      asking the carbon unit: name it in the stamp's `preexistingFailures`.
 
-**Stamp the tree** last, after every fix, skipped review included, in the background; it runs the suite, `--suite pre-push` if that hook does:
-`node "$HOME/.claude/skills/landing/stamp.ts" write --gate gating-reviews --paths <preflight paths> --findings <file> [--review-file <REVIEW_FILE>] --suite "<command>"`
+**Stamp the tree** last, after every fix, skipped review included:
+`node "$HOME/.claude/skills/landing/stamp.ts" write --gate gating-reviews --paths <preflight paths> --findings <file> [--review-file <REVIEW_FILE>]`
 with `{liveFindings, unverifiedFindings, preexistingFailures, truncatedLanes, droppedUnproven}`
 in a file saved with Write, each finding `{severity, file, summary}`. A live or `UNVERIFIED` MEDIUM+ on any branch
-stamp makes `land.ts --promote` return `PROMOTE_WITHHELD`. Exit 30 to 33 prints its fix; UI evidence is a zero-shift `layout-shift.mjs --report` from `/designing-ui`.
+stamp makes `land.ts --promote` return `PROMOTE_WITHHELD`. Exit 30 to 32 prints its fix; UI evidence is a zero-shift `layout-shift.mjs --report` from `/designing-ui`.
 
 A `TRUNCATED` line naming a lane goes in the commit report, since nothing sweeps for the
 overflow that lane dropped, and so does a nonzero `Dropped unproven` count from the review

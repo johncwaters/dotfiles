@@ -35,7 +35,7 @@ the warning names which. Run `land.ts` without `--promote`; an invalid policy al
 
 Write a conventional-commit message; `node "$HOME/.claude/skills/landing/preflight.ts" --check-message <file>`
 names each rule it breaks without committing, so send `land.ts` only the final
-message; it adds a missing `Confidence` and `Scope-risk`. Map the Step 1 stamp yourself: `unverifiedFindings` go in `Not-tested`;
+message; it adds a missing `Scope-risk`. Map the Step 1 stamp yourself: `unverifiedFindings` go in `Not-tested`;
 `preexistingFailures` in `Constraint`; each live MEDIUM+ in the body. `Ticket: <spec-slug>/<ticket-id>`
 goes only on the commit that lands one ticket of an intent, where a resumed build reads it to find the
 tickets left.
@@ -103,7 +103,7 @@ Exit code carries the outcome; the JSON carries the detail and a typed `next`. A
 `proceed` continues to the next step; `done` reports; `runGate` runs `gate`, then lands again, except that with `commits` (oldest first) it passes them to the gate, which reruns `land.ts --promote` itself; `rerun` reruns `script` with the same flags once `after` is done;
 `fixAndRerun` fixes each of `items`, then reruns; `resolveConflicts` follows
 [Conflict resolution](subskills/recovery.md#conflict-resolution); `relay` passes `report` on verbatim, then continues the caller's flow; `stop` relays `report`. Report one line with the outcome, short hash,
-subject, and stamped `suite`, then one per fix.
+and subject, then one per fix.
 
 Report safety-push failures from `warnings`; the outcome stays unchanged.
 

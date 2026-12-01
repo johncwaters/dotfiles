@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeMessage, validateMessage, withGeneratedTrailers } from "../lib/message.ts";
+import { normalizeMessage, validateMessage, withGeneratedScopeRisk } from "../lib/message.ts";
 
 const EM_DASH = String.fromCodePoint(0x2014);
 
@@ -45,13 +45,12 @@ test("a missing blank line after the header is rejected", () => {
   assert.ok(errors.some((error) => error.includes("must be blank")));
 });
 
-test("a missing Confidence or Scope-risk is generated into the trailer block and a stated one is kept", () => {
-  const proven = { isProven: true, changedFileCount: 8 };
+test("a missing Scope-risk is generated into the trailer block and a stated one is kept", () => {
   const partial = "feat: add a thing\n\nBody.\n\nConstraint: keep the ABI stable\nConfidence: low";
   assert.deepEqual(validateMessage(partial), []);
-  assert.equal(withGeneratedTrailers(partial, proven), `${partial}\nScope-risk: moderate\n`);
-  assert.equal(withGeneratedTrailers("feat: add\n\nBody.", { isProven: false, changedFileCount: 1 }), "feat: add\n\nBody.\n\nConfidence: medium\nScope-risk: narrow\n");
-  assert.equal(withGeneratedTrailers("chore: bump", proven), "chore: bump\n");
+  assert.equal(withGeneratedScopeRisk(partial, 8), `${partial}\nScope-risk: moderate\n`);
+  assert.equal(withGeneratedScopeRisk("feat: add\n\nBody.", 1), "feat: add\n\nBody.\n\nScope-risk: narrow\n");
+  assert.equal(withGeneratedScopeRisk("chore: bump", 8), "chore: bump\n");
 });
 
 test("an unknown trailer label is rejected", () => {

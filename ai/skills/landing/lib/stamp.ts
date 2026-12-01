@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -40,12 +39,7 @@ export type StampRow = StampFindings & Partial<ReviewRecord> & {
   paths: string[];
   prefix?: string;
   uiEvidence?: string;
-  suite?: SuiteRun;
 };
-
-export type SuiteRun = { command: string; exitCode: number } | { prePush: string };
-
-export type SuiteEvidence = { kind: "run"; command: string } | { kind: "waived"; reason: string } | { kind: "none" };
 
 export type UiEvidence = { kind: "report"; file: string; failureWaiver?: string } | { kind: "waived"; reason: string } | { kind: "none" };
 
@@ -194,13 +188,6 @@ export function uiEvidenceFromFlags(reportFile: string | undefined, waiverReason
   return { kind: "none" };
 }
 
-export function suiteEvidenceFromFlags(command: string | undefined, waiverReason: string | undefined): SuiteEvidence | string {
-  if (command !== undefined && waiverReason !== undefined) return "pass --suite or --no-suite, not both";
-  if (command !== undefined) return command.trim() === "" ? "--suite needs the suite command" : { kind: "run", command: command.trim() };
-  if (waiverReason !== undefined) return waiverReason.trim() === "" ? "--no-suite needs a reason" : { kind: "waived", reason: waiverReason.trim() };
-  return { kind: "none" };
-}
-
 function isPinnablePath(git: Git, stampPath: string): boolean {
   if (fs.existsSync(path.join(git.repo, stampPath))) return true;
   const trackedPaths = git.run(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", stampPath]).stdout.split("\0");
@@ -210,41 +197,6 @@ function isPinnablePath(git: Git, stampPath: string): boolean {
 function refuseUnresolvedPaths(git: Git, paths: string[]): void {
   const unresolvedPaths = paths.filter((stampPath) => !isPinnablePath(git, stampPath));
   if (unresolvedPaths.length > 0) throw new Error(`no file, folder, or tracked path is named ${unresolvedPaths.join(", ")}; name each path relative to the working directory, not a pattern`);
-}
-
-function trackedPrePushHook(git: Git): string | null {
-  const repoRoot = git.run(["rev-parse", "--show-toplevel"]).stdout.trim();
-  const hookLookup = git.run(["rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push"], { cwd: repoRoot });
-  if (hookLookup.code !== 0 || !git.listRemotes().includes("origin")) return null;
-  const hookPath = path.relative(repoRoot, hookLookup.stdout.trim());
-  const absoluteHookPath = path.join(repoRoot, hookPath);
-  const hookStat = fs.lstatSync(absoluteHookPath, { throwIfNoEntry: false });
-  if (!hookStat?.isFile() || (hookStat.mode & 0o111) === 0) return null;
-  const onDiskBlob = git.run(["hash-object", "--", absoluteHookPath]).stdout.trim();
-  return git.treeEntriesByPath("HEAD", [hookPath]).get(hookPath) === `100755 ${onDiskBlob}` ? hookPath : null;
-}
-
-function suiteOutcome(git: Git, paths: string[], pinnedTree: string, preexistingFailures: string[], suiteEvidence: SuiteEvidence): { suite?: SuiteRun; suiteWaivers: StampFinding[] } {
-  if (suiteEvidence.kind === "none") throw new SuiteEvidenceMissing("no --suite command was named");
-  if (suiteEvidence.kind === "waived") return { suiteWaivers: [{ severity: "LOW", file: paths[0] ?? "", summary: `suite not run: ${suiteEvidence.reason}` }] };
-  if (suiteEvidence.command === "pre-push") {
-    const prePush = trackedPrePushHook(git);
-    if (prePush === null) throw new SuiteEvidenceMissing("no executable pre-push hook tracked at HEAD and unchanged on disk guards origin");
-    return { suite: { prePush }, suiteWaivers: [] };
-  }
-  const headBeforeSuite = git.revParseHead();
-  const suiteRun = spawnSync("bash", ["-o", "pipefail", "-c", suiteEvidence.command], { cwd: git.repo, stdio: ["ignore", 2, 2] });
-  const exitCode = suiteRun.status;
-  if (exitCode === null) {
-    throw new SuiteEvidenceMissing(`${suiteEvidence.command} gave no exit code: ${suiteRun.error?.message ?? `killed by ${suiteRun.signal}`}`);
-  }
-  if (pinScopedTree(git, paths) !== pinnedTree || git.revParseHead() !== headBeforeSuite) {
-    throw new SuiteEvidenceMissing(`the stamped tree moved while ${suiteEvidence.command} ran`);
-  }
-  if (exitCode !== 0 && preexistingFailures.every((failure) => failure.trim() === "")) {
-    throw new SuiteEvidenceMissing(`${suiteEvidence.command} exited ${exitCode} and preexistingFailures names no failure`);
-  }
-  return { suite: { command: suiteEvidence.command, exitCode }, suiteWaivers: [] };
 }
 
 function changedPathsMatching(git: Git, pathspecs: string[]): string[] {
@@ -410,13 +362,6 @@ export class UiEvidenceMissing extends Error {
   }
 }
 
-export class SuiteEvidenceMissing extends Error {
-  constructor(reason: string) {
-    super(reason);
-    this.name = "SuiteEvidenceMissing";
-  }
-}
-
 export class GrowthFound extends Error {
   readonly reasons: string[];
 
@@ -477,7 +422,7 @@ export function recordReviewedCommit(git: Git, commit: string, stamp: StampRow):
   fs.appendFileSync(ledgerFile, `${JSON.stringify(row)}\n`);
 }
 
-export function writeStamp(git: Git, gate: StampGate, paths: string[], findings: StampFindings, uiEvidence: UiEvidence = { kind: "none" }, reviewRecord?: ReviewRecord, suiteEvidence: SuiteEvidence = { kind: "none" }): StampRow {
+export function writeStamp(git: Git, gate: StampGate, paths: string[], findings: StampFindings, uiEvidence: UiEvidence = { kind: "none" }, reviewRecord?: ReviewRecord): StampRow {
   const tree = pinScopedTree(git, paths);
   if (tree === null) {
     throw new Error(`could not pin the tree over ${paths.join(", ")}`);
@@ -491,10 +436,9 @@ export function writeStamp(git: Git, gate: StampGate, paths: string[], findings:
   if (failureLines.length > 0 && blocksBrowserCodeFailures(ownership())) {
     throw new BrowserCodeFailed(failureLines);
   }
-  const { suite, suiteWaivers } = isReviewGate(gate) ? suiteOutcome(git, paths, tree, findings.preexistingFailures, suiteEvidence) : { suiteWaivers: [] };
   const preexistingFailures = [...findings.preexistingFailures, ...browserCodeNotes([...failureLines, ...liveNotes])];
   const prefix = git.run(["rev-parse", "--show-prefix"]).stdout.trim();
-  const unverifiedFindings = [...findings.unverifiedFindings, ...waiverFindings, ...suiteWaivers];
+  const unverifiedFindings = [...findings.unverifiedFindings, ...waiverFindings];
   const row: StampRow = {
     v: 1,
     at: new Date().toISOString(),
@@ -507,7 +451,6 @@ export function writeStamp(git: Git, gate: StampGate, paths: string[], findings:
     unverifiedFindings,
     preexistingFailures,
     ...(recordedEvidence === undefined ? {} : { uiEvidence: recordedEvidence }),
-    ...(suite === undefined ? {} : { suite }),
     ...reviewRecord,
   };
   const ledgerFile = stampLedgerPath(git);

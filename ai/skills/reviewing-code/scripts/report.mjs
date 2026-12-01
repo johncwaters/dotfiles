@@ -126,10 +126,10 @@ function mainlineOf(repoPath) {
 }
 
 function mainlineCommits(repoPath, mainlineRef) {
-  const log = runGit(repoPath, ['log', '--no-merges', '--format=%H%x1f%ct%x1f%s%x1f%(trailers:key=Confidence,valueonly,separator=%x2C)%x1e', mainlineRef, '--'])
+  const log = runGit(repoPath, ['log', '--no-merges', '--format=%H%x1f%ct%x1f%s%x1f%(trailers:key=Scope-risk,valueonly,separator=%x2C)%x1e', mainlineRef, '--'])
   return log.split('\x1e').map((record) => record.trim()).filter(Boolean).map((record) => {
-    const [sha, committedAt, subject, confidence] = record.split('\x1f')
-    return { sha, committedAtSeconds: Number(committedAt), subject, isGated: Boolean(confidence?.trim()) }
+    const [sha, committedAt, subject, scopeRisk] = record.split('\x1f')
+    return { sha, committedAtSeconds: Number(committedAt), subject, isGated: Boolean(scopeRisk?.trim()) }
   })
 }
 
