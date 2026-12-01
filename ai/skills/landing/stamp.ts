@@ -3,6 +3,7 @@ import {
   BrowserCodeFailed,
   changedPathsOutside,
   EMPTY_FINDINGS,
+  GrowthFound,
   isStampGate,
   parseReviewFile,
   parseStampFindings,
@@ -25,6 +26,7 @@ import { readResolvedPolicy } from "./lib/visibility.ts";
 
 const BROWSER_CODE_FAILED_EXIT_CODE = 30;
 const UI_EVIDENCE_MISSING_EXIT_CODE = 31;
+const GROWTH_FOUND_EXIT_CODE = 32;
 const USAGE = `usage: stamp.ts write --gate <${STAMP_GATES.join("|")}> (--paths | --only) <path>... [--findings <file>] [--review-file <file>] [--ui-evidence <layout-shift report> [--no-failure-states <reason>] | --no-ui-evidence <reason>] | verify | clear | pin`;
 
 function releaseBaseRef(git: Git): string | null {
@@ -128,6 +130,10 @@ function writeStampOrExit(git: Git, gate: StampGate, paths: string[], findings: 
     if (error instanceof UiEvidenceMissing) {
       process.stderr.write(`UI_EVIDENCE_MISSING: serve the changed UI, run node ~/.claude/skills/designing-ui/scripts/layout-shift.mjs --url <url> --steps <steps.json> --report $(mktemp -d)/ui.json with an {"offline": true} or {"failRequests": "<url glob>", "status": 503} step ending the walk on the failure UI, until it exits 0, then pass --ui-evidence <that report> (plus --no-failure-states <reason> when no failure applies), or --no-ui-evidence <reason>\n${error.message}\n`);
       process.exit(UI_EVIDENCE_MISSING_EXIT_CODE);
+    }
+    if (error instanceof GrowthFound) {
+      process.stderr.write(`GROWTH_FOUND: remove each added violation, then stamp again; a comment the operator wrote passes once the operator commits it\n${error.reasons.join("\n\n")}\n`);
+      process.exit(GROWTH_FOUND_EXIT_CODE);
     }
     if (!(error instanceof BrowserCodeFailed)) throw error;
     process.stderr.write(`BROWSER_CODE_FAILED: fix each failure as new work, then review again\n${error.failureLines.join("\n")}\n`);

@@ -327,7 +327,7 @@ function ownershipLineFor(workingDirectory) {
   if (!sessionOwnership) return "";
   const foreignRule = "no repo-level enforcement, lint adoption, comment purge, or refactor of existing code beyond the task there; your code_style rules still bind every line you write.";
   if (sessionOwnership.ownership === "owned") {
-    return "Repo ownership: owned by the carbon unit. Repo-level enforcement (ratchet baselines, comment audits, retro-driven checks) and refactors of existing code are on here.";
+    return "Repo ownership: owned by the carbon unit. Repo-level enforcement (growth checks, comment audits, retro-driven checks) and refactors of existing code are on here.";
   }
   if (sessionOwnership.ownedPaths.length === 0) {
     return `Repo ownership: foreign, owned by another team: ${foreignRule}`;

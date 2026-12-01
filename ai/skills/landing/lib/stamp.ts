@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { grownRules } from "../../../hooks/diff-growth.mjs";
 import { auditBrowserCode, formatFailure } from "../../securing-browser-code/lib/audit.ts";
 import type { Git } from "./git.ts";
 import { readGithubRemote, resolveAfterCommit } from "./visibility.ts";
@@ -350,6 +351,23 @@ export class UiEvidenceMissing extends Error {
   }
 }
 
+export class GrowthFound extends Error {
+  readonly reasons: string[];
+
+  constructor(reasons: string[]) {
+    super(`the reviewed diff grows a rule:\n${reasons.join("\n")}`);
+    this.name = "GrowthFound";
+    this.reasons = reasons;
+  }
+}
+
+function refuseGrowth(git: Git, pinnedTree: string): void {
+  const repoRoot = git.run(["rev-parse", "--show-toplevel"]).stdout.trim();
+  const headTree = git.isHeadUnborn() ? git.run(["hash-object", "-t", "tree", os.devNull]).stdout.trim() : "HEAD";
+  const grown = grownRules(repoRoot, headTree, pinnedTree);
+  if (grown.length > 0) throw new GrowthFound(grown.map(({ reason }) => reason));
+}
+
 export function parseReviewFile(reviewText: string): ReviewRecord {
   const lanes = reviewText.match(/^LANES: (.+)$/m)?.[1]?.split(",").map((lane) => lane.trim()).filter(Boolean) ?? [];
   const reviewedFindings = reviewText.split("\n").flatMap((line) => {
@@ -399,6 +417,7 @@ export function writeStamp(git: Git, gate: StampGate, paths: string[], findings:
     throw new Error(`could not pin the tree over ${paths.join(", ")}`);
   }
   const { recordedEvidence, waiverFindings } = isReviewGate(gate) ? uiEvidenceOutcome(git, paths, uiEvidence) : { waiverFindings: [] };
+  if (isReviewGate(gate)) refuseGrowth(git, tree);
   let resolvedOwnership: Ownership | undefined;
   const ownership = () => (resolvedOwnership ??= resolveOwnership(git));
   const { failureLines, liveNotes } = isReviewGate(gate) ? browserCodeAudit(git, ownership) : { failureLines: [], liveNotes: [] };

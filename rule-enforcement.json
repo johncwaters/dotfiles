@@ -151,21 +151,21 @@
         "kind": "check",
         "by": [
           "ai/hooks/edit-judge.mjs",
-          "ai/hooks/ratchet.mjs"
+          "ai/hooks/diff-growth.mjs"
         ]
       },
       "code_style_no_use_effect": {
         "kind": "check",
         "by": [
           "ai/hooks/edit-judge.mjs",
-          "ai/hooks/ratchet.mjs"
+          "ai/hooks/diff-growth.mjs"
         ]
       },
       "code_style_comments": {
         "kind": "check",
         "by": [
           "ai/hooks/edit-judge.mjs",
-          "ai/hooks/ratchet.mjs"
+          "ai/hooks/diff-growth.mjs"
         ]
       },
       "code_style_naming": {
