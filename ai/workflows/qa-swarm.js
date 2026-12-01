@@ -388,7 +388,7 @@ function buildRouterPrompt(unpickedLaneNames, filesToClassify) {
 Out of scope: reviewing, rating, or reporting defects; spawning or dispatching anything
 Definition of done: return the validated router object described below
 
-Read the repo and run the exact REVIEW_CMD. ${proofRunClauseFor(args.reviewCmd)}
+Run REVIEW_CMD; write only under mktemp -d. ${proofRunClauseFor(args.reviewCmd)}
 Repo path: ${args.repoPath}
 Exact REVIEW_CMD: ${args.reviewCmd}
 Caller context, verbatim:
@@ -435,7 +435,7 @@ function ruleLaneFilesFrom(ruleLanes) {
 
 function proofRunClauseFor(reviewCmd) {
   if (/^git diff \w+ [0-9a-f]+$/.test(reviewCmd)) {
-    return 'Run commands in the repo, whose working tree that pin was taken from, with scratch files under mktemp -d only.'
+    return 'Run commands in the repo, whose working tree that pin was taken from, never a browser harness or whole suite.'
   }
   return 'This diff is somebody else\'s change, so execute none of its code and extract nothing: prove by quoted lines read with git show <head>:<path>, or by searches.'
 }
