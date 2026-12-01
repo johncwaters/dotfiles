@@ -625,4 +625,25 @@ for (const problem of problems) console.error(problem);
 process.exit(problems.length > 0 ? 1 : 0);
 NODE
 
+suitesReachedBy() {
+  printf '%s\t%s\n' "$@" | bash "$repoRoot/test/select-suites.sh"
+}
+
+everySuite="$(bash "$repoRoot/test/select-suites.sh" < /dev/null)"
+topicSuiteCount="$(find "$repoRoot" -mindepth 2 -maxdepth 2 -name test.sh | wc -l)"
+check "every suite runs when nothing says what changed" \
+  test "$(wc -l <<< "$everySuite")" -eq "$((topicSuiteCount + 4))"
+for unplacedPath in script/lib/link.sh profiles/work/profile.json test/harness.sh bin/dot retired-topic/install.sh .gitignore; do
+  check "a change to $unplacedPath beside a skill edit runs every suite" \
+    test "$(suitesReachedBy M ai/skills/landing/SKILL.md M "$unplacedPath")" = "$everySuite"
+done
+check "an edited skill runs the behavior suite without the sandboxed installs" \
+  bash -c 'grep -qx ai/test/behavior.sh <<< "$1" && ! grep -qx ai/test.sh <<< "$1"' _ "$(suitesReachedBy M ai/skills/landing/SKILL.md)"
+for installerChange in "A ai/skills/landing/new.ts" "D ai/skills/landing/SKILL.md" "M ai/skills/composing-social-images/package-lock.json" "M ai/hooks/validate-file.mjs"; do
+  check "$installerChange runs the sandboxed installs" \
+    grep -qx ai/test.sh <<< "$(suitesReachedBy M ai/skills/landing/SKILL.md "${installerChange% *}" "${installerChange#* }")"
+done
+check "a glimmervoid settings change reaches devbox, which reads them" \
+  grep -qx devbox/test.sh <<< "$(suitesReachedBy M glimmervoid/settings.json)"
+
 reportTopicResults "repo wiring"
