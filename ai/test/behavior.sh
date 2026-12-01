@@ -6,7 +6,7 @@ topicDir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 repoRoot="$(cd -- "$topicDir/.." && pwd)"
 source "$repoRoot/test/harness.sh"
 
-for skillWithDependenciesDirectory in "$topicDir/skills/auditing-brand" "$topicDir/skills/designing-ui"; do
+for skillWithDependenciesDirectory in "$topicDir/skills/animating" "$topicDir/skills/auditing-brand" "$topicDir/skills/designing-ui"; do
   if [[ ! -d "$skillWithDependenciesDirectory/node_modules" ]]; then
     (cd -- "$skillWithDependenciesDirectory" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund > /dev/null)
   fi
