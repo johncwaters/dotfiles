@@ -38,7 +38,7 @@ that proof in place of a confirming review.
      checkout's dependencies fails it with the same error. Proceed without blocking or
      asking the carbon unit: name it in the stamp's `preexistingFailures`.
 
-**Stamp the tree** last, after every fix, skipped review included, in the background; it runs the covering suite itself, since fixes postdate the review:
+**Stamp the tree** last, after every fix, skipped review included, in the background; it runs the suite, `--suite pre-push` if that hook does:
 `node "$HOME/.claude/skills/landing/stamp.ts" write --gate gating-reviews --paths <preflight paths> --findings <file> [--review-file <REVIEW_FILE>] --suite "<command>"`
 with `{liveFindings, unverifiedFindings, preexistingFailures, truncatedLanes, droppedUnproven}`
 in a file saved with Write, each finding `{severity, file, summary}`. A live or `UNVERIFIED` MEDIUM+ on any branch

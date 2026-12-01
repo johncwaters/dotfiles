@@ -22,6 +22,7 @@ import {
   verifyStamp,
   writeStamp,
 } from "./lib/stamp.ts";
+import { resolutionsOf } from "./lib/resolutions.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,7 +32,7 @@ const BROWSER_CODE_FAILED_EXIT_CODE = 30;
 const UI_EVIDENCE_MISSING_EXIT_CODE = 31;
 const GROWTH_FOUND_EXIT_CODE = 32;
 const SUITE_EVIDENCE_MISSING_EXIT_CODE = 33;
-const USAGE = `usage: stamp.ts write --gate <${STAMP_GATES.join("|")}> (--paths | --only) <path>... [--findings <file>] [--review-file <file>] [--suite <command> | --no-suite <reason>] [--ui-evidence <layout-shift report> [--no-failure-states <reason>] | --no-ui-evidence <reason>] | verify | clear | pin`;
+const USAGE = `usage: stamp.ts write --gate <${STAMP_GATES.join("|")}> (--paths | --only) <path>... [--findings <file>] [--review-file <file>] [--suite <command> | --no-suite <reason>] [--ui-evidence <layout-shift report> [--no-failure-states <reason>] | --no-ui-evidence <reason>] | verify | resolutions | clear | pin`;
 
 function releaseBaseRef(git: Git): string | null {
   const { mainline } = readResolvedPolicy(git);
@@ -150,7 +151,7 @@ function writeStampOrExit(git: Git, gate: StampGate, paths: string[], findings: 
       process.exit(UI_EVIDENCE_MISSING_EXIT_CODE);
     }
     if (error instanceof SuiteEvidenceMissing) {
-      process.stderr.write(`SUITE_EVIDENCE_MISSING: pass --suite <the command that runs the covering suite>, run in the background and on an untouched tree, or --no-suite <reason>; a failure that predates the change goes in preexistingFailures\n${error.message}\n`);
+      process.stderr.write(`SUITE_EVIDENCE_MISSING: pass --suite <the command that runs the covering suite>, run in the background and on an untouched tree, --suite pre-push when that tracked hook runs it, or --no-suite <reason>; a failure that predates the change goes in preexistingFailures\n${error.message}\n`);
       process.exit(SUITE_EVIDENCE_MISSING_EXIT_CODE);
     }
     if (error instanceof GrowthFound) {
@@ -174,6 +175,10 @@ if (command === "verify") {
   const { profile, policy, remoteVisibility, warnings } = readResolvedPolicy(git);
   process.stdout.write(`${JSON.stringify({ ...verification, ...(profile ? { profile } : {}), ...(policy ? { policy } : {}), remoteVisibility, warnings })}\n`);
   process.exit(verification.matches ? 0 : 1);
+}
+if (command === "resolutions") {
+  process.stdout.write(`${JSON.stringify(resolutionsOf(git, releaseBaseRef(git)))}\n`);
+  process.exit(0);
 }
 if (command === "clear") {
   releaseBranch(git, releaseBaseRef(git));

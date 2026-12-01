@@ -14,6 +14,8 @@ const JS_FUNCTION_RE = new RegExp(String.raw`\bfunction\b\s*\*?\s*(${IDENTIFIER}
 const JS_METHOD_RE = new RegExp(String.raw`^\s*(?:(?:async|static|public|private|protected|get|set)\s+)*(${IDENTIFIER})\s*(?:<[^()]*>)?\s*\(([^()]*)\)\s*(?::[^{=]*)?\{`, "g");
 const JS_ARROW_PARAMETERS_RE = new RegExp(String.raw`\(([^()]*)\)\s*(?::\s*[^=()]+?)?\s*=>`, "g");
 const JS_BARE_ARROW_PARAMETER_RE = new RegExp(String.raw`(?:^|[^\w$.)])(${IDENTIFIER})\s*=>`, "g");
+const JS_TEST_CALL_RE = /(?<![\w$.])(?:test|t\.test)\(/g;
+const JS_TEST_CONTEXT_AT_RE = /,\s*(?:async\s*)?(?:\(\s*t(?:\s*:\s*[\w$.]+)?\s*\)|t)\s*=>/y;
 const JS_CATCH_RE = new RegExp(String.raw`\bcatch\s*\(\s*(${IDENTIFIER})\s*\)`, "g");
 const JS_LOOP_COUNTER_RE = /\bfor\s*\(\s*(?:let|var)\s+([ij])\b/g;
 
@@ -92,6 +94,26 @@ function* statementsOf(content, syntax) {
   if (pendingLines.length > 0) yield pendingLines;
 }
 
+function testContextAfter(code, callStart) {
+  let depth = 1;
+  for (let index = callStart; index < code.length && depth > 0; index++) {
+    if ("([{".includes(code[index])) depth++;
+    if (")]}".includes(code[index])) depth--;
+    JS_TEST_CONTEXT_AT_RE.lastIndex = index;
+    if (depth === 1 && JS_TEST_CONTEXT_AT_RE.test(code)) return { start: index, end: JS_TEST_CONTEXT_AT_RE.lastIndex };
+  }
+  return null;
+}
+
+function withoutTestContexts(code) {
+  let remaining = code;
+  for (const call of [...code.matchAll(JS_TEST_CALL_RE)].reverse()) {
+    const context = testContextAfter(remaining, call.index + call[0].length);
+    if (context) remaining = `${remaining.slice(0, context.start)}, () =>${remaining.slice(context.end)}`;
+  }
+  return remaining;
+}
+
 function* capturedNames(code, pattern, toNames) {
   for (const match of code.matchAll(pattern)) yield* toNames(match);
 }
@@ -135,7 +157,8 @@ function scanVagueNameLines(content, syntax) {
   const isPython = syntax.namingLanguage === "python";
   const found = [];
   for (const statementLines of statementsOf(content, syntax)) {
-    const code = statementLines.map((codeLine) => codeLine.code.trim()).join(" ");
+    const statement = statementLines.map((codeLine) => codeLine.code.trim()).join(" ");
+    const code = isPython ? statement : withoutTestContexts(statement);
     const bindings = isPython ? pythonBindingsOf(code) : javascriptBindingsOf(code);
     const loopCounters = new Set([...code.matchAll(isPython ? PYTHON_LOOP_COUNTER_RE : JS_LOOP_COUNTER_RE)].map((match) => match[1]));
     for (const name of bindings) {

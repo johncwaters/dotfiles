@@ -1132,6 +1132,83 @@ test("a review stamp needs a suite that passed on exactly the stamped tree, or r
     assert.deepEqual(preexisting.result.suite, { command: "exit 3", exitCode: 3 }, preexisting.stderr);
     const waived = stamp(repo, ["app.txt"], {}, ["--no-suite", "docs only"]);
     assert.deepEqual(waived.result.unverifiedFindings, [{ severity: "LOW", file: "app.txt", summary: "suite not run: docs only" }], waived.stderr);
+
+    const stampByPrePush = (directory: string, stampPath: string) => spawnSync("node", [path.join(SKILL_DIR, "stamp.ts"), "write", "--gate", "gating-reviews", "--paths", stampPath, "--suite", "pre-push"], {
+      cwd: directory, encoding: "utf8", env: { ...process.env, REVIEW_GATES_DIR: reviewGatesDirectory(repo) },
+    });
+    const hookFile = path.join(repo, ".githooks", "pre-push");
+    fs.mkdirSync(path.join(repo, "nested"));
+    writeFile(repo, "nested/kept.txt", "kept\n");
+    fs.mkdirSync(path.dirname(hookFile));
+    writeExecutable(hookFile, "#!/bin/sh\nexit 1\n");
+    runGit(repo, ["config", "core.hooksPath", ".githooks"]);
+    runGit(repo, ["remote", "add", "origin", path.join(repo, "..", "absent-origin")]);
+    assert.equal(stampByPrePush(repo, "app.txt").status, 33);
+    runGit(repo, ["add", "."]);
+    runGit(repo, ["commit", "-qm", "track the hook"]);
+    writeFile(repo, "nested/kept.txt", "changed\n");
+    const deferred = stampByPrePush(path.join(repo, "nested"), "kept.txt");
+    assert.deepEqual(JSON.parse(deferred.stdout || "{}").suite, { prePush: ".githooks/pre-push" }, deferred.stderr);
+    runGit(repo, ["config", "core.fileMode", "false"]);
+    fs.chmodSync(hookFile, 0o644);
+    assert.equal(stampByPrePush(repo, "nested/kept.txt").status, 33);
+    fs.chmodSync(hookFile, 0o755);
+    fs.appendFileSync(hookFile, "exit 0\n");
+    assert.equal(stampByPrePush(repo, "nested/kept.txt").status, 33);
+    runGit(repo, ["commit", "-qam", "edit the hook"]);
+    runGit(repo, ["remote", "remove", "origin"]);
+    writeFile(repo, "nested/kept.txt", "again\n");
+    assert.equal(stampByPrePush(repo, "nested/kept.txt").status, 33);
+  } finally {
+    cleanup(repo);
+  }
+});
+
+test("a conflict resolved by hand yields only what differs from git's replay of the landed commit", () => {
+  const repo = makeRepo();
+  const resolutionsOfBranch = () => {
+    const run = spawnSync("node", [path.join(SKILL_DIR, "stamp.ts"), "resolutions"], {
+      cwd: repo, encoding: "utf8", env: { ...process.env, REVIEW_GATES_DIR: reviewGatesDirectory(repo), CLAUDE_COMMIT_POLICY_ROOT: makePolicyRoot("test", { mainline: "main" }) },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    return JSON.parse(run.stdout);
+  };
+  try {
+    commitFile(repo, "shared.txt", "base\n");
+    commitFile(repo, "kept.txt", "kept\n");
+    runGit(repo, ["checkout", "-q", "-b", "feature"]);
+    writeFile(repo, "shared.txt", "feature\n");
+    writeFile(repo, "added.txt", "reviewed\n");
+    assert.equal(land(repo, ["--no-push"], VALID_MESSAGE).result.outcome, "COMMITTED");
+    assert.deepEqual(resolutionsOfBranch(), { resolutions: [], unmatched: [] });
+    runGit(repo, ["checkout", "-q", "main"]);
+    commitFile(repo, "shared.txt", "mainline\n", "mainline edit");
+    runGit(repo, ["checkout", "-q", "feature"]);
+    assert.notEqual(tryGit(repo, ["rebase", "-q", "main"]), 0);
+    writeFile(repo, "shared.txt", "mainline and feature\n");
+    writeFile(repo, "kept.txt", "slipped in\n");
+    runGit(repo, ["add", "."]);
+    runGit(repo, ["-c", "core.editor=true", "rebase", "--continue"]);
+    commitFile(repo, "unseen.txt", "by hand\n", "by hand");
+
+    const { resolutions, unmatched } = resolutionsOfBranch();
+    assert.deepEqual(unmatched, [gitOutput(repo, ["rev-parse", "HEAD"])]);
+    assert.deepEqual(resolutions.map(({ commit, files }: { commit: string; files: string[] }) => ({ commit, files })), [
+      { commit: gitOutput(repo, ["rev-parse", "HEAD^"]), files: ["kept.txt", "shared.txt"] },
+    ]);
+    assert.match(gitOutput(repo, ["diff", `${resolutions[0].base}..${resolutions[0].commit}`]), /\+slipped in/);
+
+    runGit(repo, ["checkout", "-q", "-b", "binary", "main"]);
+    writeFile(repo, "kept.txt", "feature\0binary\n");
+    assert.equal(land(repo, ["--no-push"], VALID_MESSAGE).result.outcome, "COMMITTED");
+    runGit(repo, ["checkout", "-q", "main"]);
+    runGit(repo, ["rm", "-q", "kept.txt"]);
+    runGit(repo, ["commit", "-qm", "delete kept"]);
+    runGit(repo, ["checkout", "-q", "binary"]);
+    assert.notEqual(tryGit(repo, ["rebase", "-q", "main"]), 0);
+    runGit(repo, ["add", "."]);
+    runGit(repo, ["-c", "core.editor=true", "rebase", "--continue"]);
+    assert.deepEqual(resolutionsOfBranch(), { resolutions: [], unmatched: [gitOutput(repo, ["rev-parse", "HEAD"])] });
   } finally {
     cleanup(repo);
   }

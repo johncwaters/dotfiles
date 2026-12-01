@@ -34,8 +34,8 @@ the warning names which. Run `land.ts` without `--promote`; an invalid policy al
 ## Step 2: write the message
 
 Write a conventional-commit message; `node "$HOME/.claude/skills/landing/preflight.ts" --check-message <file>`
-names each format and trailer rule it breaks without committing, so send `land.ts` only the final
-message. It does not check the Step 1 stamp mapping, so apply it yourself: `unverifiedFindings` go in `Not-tested`, which keeps `Confidence` below `high`;
+names each rule it breaks without committing, so send `land.ts` only the final
+message; it adds a missing `Confidence` and `Scope-risk`. Map the Step 1 stamp yourself: `unverifiedFindings` go in `Not-tested`;
 `preexistingFailures` in `Constraint`; each live MEDIUM+ in the body. `Ticket: <spec-slug>/<ticket-id>`
 goes only on the commit that lands one ticket of an intent, where a resumed build reads it to find the
 tickets left.

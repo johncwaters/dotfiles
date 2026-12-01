@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeMessage, validateMessage } from "../lib/message.ts";
+import { normalizeMessage, validateMessage, withGeneratedTrailers } from "../lib/message.ts";
 
 const EM_DASH = String.fromCodePoint(0x2014);
 
@@ -45,10 +45,13 @@ test("a missing blank line after the header is rejected", () => {
   assert.ok(errors.some((error) => error.includes("must be blank")));
 });
 
-test("trailers without Confidence and Scope-risk are rejected", () => {
-  const errors = validateMessage("feat: add a thing\n\nBody.\n\nConstraint: keep the ABI stable");
-  assert.ok(errors.some((error) => error.includes("Confidence trailer is required")));
-  assert.ok(errors.some((error) => error.includes("Scope-risk trailer is required")));
+test("a missing Confidence or Scope-risk is generated into the trailer block and a stated one is kept", () => {
+  const proven = { isProven: true, changedFileCount: 8 };
+  const partial = "feat: add a thing\n\nBody.\n\nConstraint: keep the ABI stable\nConfidence: low";
+  assert.deepEqual(validateMessage(partial), []);
+  assert.equal(withGeneratedTrailers(partial, proven), `${partial}\nScope-risk: moderate\n`);
+  assert.equal(withGeneratedTrailers("feat: add\n\nBody.", { isProven: false, changedFileCount: 1 }), "feat: add\n\nBody.\n\nConfidence: medium\nScope-risk: narrow\n");
+  assert.equal(withGeneratedTrailers("chore: bump", proven), "chore: bump\n");
 });
 
 test("an unknown trailer label is rejected", () => {
@@ -83,7 +86,6 @@ test("normalizeMessage collapses trailing newlines to exactly one", () => {
 test("a malformed line inside a trailer block is an error, not prose", () => {
   const errors = validateMessage("feat: add a thing\n\nBody.\n\nConfidence: high\nScope-risk:");
   assert.ok(errors.some((error) => error.includes("trailer line must be")));
-  assert.ok(errors.some((error) => error.includes("Scope-risk trailer is required")));
 });
 
 test("a misspelled trailer beside a real one is still rejected", () => {

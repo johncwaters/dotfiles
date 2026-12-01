@@ -43,7 +43,7 @@ export type StampRow = StampFindings & Partial<ReviewRecord> & {
   suite?: SuiteRun;
 };
 
-export type SuiteRun = { command: string; exitCode: number };
+export type SuiteRun = { command: string; exitCode: number } | { prePush: string };
 
 export type SuiteEvidence = { kind: "run"; command: string } | { kind: "waived"; reason: string } | { kind: "none" };
 
@@ -117,7 +117,7 @@ export function parseStampFindings(raw: unknown): StampFindings {
   return findings;
 }
 
-function isReviewGate(gate: string): boolean {
+export function isReviewGate(gate: string): boolean {
   return (REVIEW_GATES as readonly string[]).includes(gate);
 }
 
@@ -212,9 +212,26 @@ function refuseUnresolvedPaths(git: Git, paths: string[]): void {
   if (unresolvedPaths.length > 0) throw new Error(`no file, folder, or tracked path is named ${unresolvedPaths.join(", ")}; name each path relative to the working directory, not a pattern`);
 }
 
+function trackedPrePushHook(git: Git): string | null {
+  const repoRoot = git.run(["rev-parse", "--show-toplevel"]).stdout.trim();
+  const hookLookup = git.run(["rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push"], { cwd: repoRoot });
+  if (hookLookup.code !== 0 || !git.listRemotes().includes("origin")) return null;
+  const hookPath = path.relative(repoRoot, hookLookup.stdout.trim());
+  const absoluteHookPath = path.join(repoRoot, hookPath);
+  const hookStat = fs.lstatSync(absoluteHookPath, { throwIfNoEntry: false });
+  if (!hookStat?.isFile() || (hookStat.mode & 0o111) === 0) return null;
+  const onDiskBlob = git.run(["hash-object", "--", absoluteHookPath]).stdout.trim();
+  return git.treeEntriesByPath("HEAD", [hookPath]).get(hookPath) === `100755 ${onDiskBlob}` ? hookPath : null;
+}
+
 function suiteOutcome(git: Git, paths: string[], pinnedTree: string, preexistingFailures: string[], suiteEvidence: SuiteEvidence): { suite?: SuiteRun; suiteWaivers: StampFinding[] } {
   if (suiteEvidence.kind === "none") throw new SuiteEvidenceMissing("no --suite command was named");
   if (suiteEvidence.kind === "waived") return { suiteWaivers: [{ severity: "LOW", file: paths[0] ?? "", summary: `suite not run: ${suiteEvidence.reason}` }] };
+  if (suiteEvidence.command === "pre-push") {
+    const prePush = trackedPrePushHook(git);
+    if (prePush === null) throw new SuiteEvidenceMissing("no executable pre-push hook tracked at HEAD and unchanged on disk guards origin");
+    return { suite: { prePush }, suiteWaivers: [] };
+  }
   const headBeforeSuite = git.revParseHead();
   const suiteRun = spawnSync("bash", ["-o", "pipefail", "-c", suiteEvidence.command], { cwd: git.repo, stdio: ["ignore", 2, 2] });
   const exitCode = suiteRun.status;
@@ -330,7 +347,7 @@ export function recordLandedCommit(git: Git, commit: string): void {
   fs.appendFileSync(landedFile, `${patchId}\n`);
 }
 
-function readLandedEntries(git: Git): Set<string> {
+export function readLandedEntries(git: Git): Set<string> {
   const landedFile = landedLedgerPath(git);
   return new Set(fs.existsSync(landedFile) ? fs.readFileSync(landedFile, "utf8").split("\n").filter(Boolean) : []);
 }
