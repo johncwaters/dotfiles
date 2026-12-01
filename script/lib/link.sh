@@ -2,10 +2,6 @@
 
 lastBackupPath=""
 
-aliasTargetFor() {
-  printf '%s/%s\n' "$dotfilesAlias" "$1"
-}
-
 symlinkTargetOf() {
   readlink -- "$1" 2>/dev/null || true
 }
@@ -46,9 +42,9 @@ symlinkPointsIntoThisRepo() {
 linkIsCurrent() {
   local repoRelativeSource="$1"
   local destination="$2"
-  local wantedTarget="${3:-$(aliasTargetFor "$repoRelativeSource")}"
+  local wantedTarget="${3:-$dotfilesAlias/$repoRelativeSource}"
   [[ -L "$destination" ]] || return 1
-  [[ "$(symlinkTargetOf "$destination")" == "$wantedTarget" ]]
+  [[ "$(readlink -- "$destination" 2>/dev/null)" == "$wantedTarget" ]]
 }
 
 # The outcome goes to a variable the caller names, so two links in one process cannot read each other's result.
@@ -114,7 +110,7 @@ linkEntry() {
   local repoRelativeSource="$2"
   local destination="$3"
   local outcomeVariableName="${4:-}"
-  local wantedTarget="${5:-$(aliasTargetFor "$repoRelativeSource")}"
+  local wantedTarget="${5:-$dotfilesAlias/$repoRelativeSource}"
   local sourcePath="$dotfilesRepo/$repoRelativeSource"
   recordLinkOutcome "$outcomeVariableName" current
   lastBackupPath=""

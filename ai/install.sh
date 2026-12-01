@@ -74,8 +74,8 @@ removeRetiredEntryLinks() {
   shopt -s dotglob nullglob
   for installedEntryPath in "$installedEntriesDirectory"/*; do
     [[ -L "$installedEntryPath" ]] || continue
-    entryName="$(basename -- "$installedEntryPath")"
-    linkedEntryTarget="$(symlinkTargetOf "$installedEntryPath")"
+    entryName="${installedEntryPath##*/}"
+    linkedEntryTarget="$(readlink -- "$installedEntryPath" 2>/dev/null || true)"
     case "$linkedEntryTarget" in
       "$dotfilesAlias/ai/$entryKind/"* | "$dotfilesRepo/ai/$entryKind/"*)
         [[ "$retiredLinkScope" == shared ]] || continue
@@ -108,7 +108,7 @@ linkSharedEntries() {
   shopt -s nullglob
   for repoEntryPath in "$repoEntriesDirectory"/*; do
     entryIsLive "$entryKind" "$repoEntryPath" || continue
-    entryName="$(basename -- "$repoEntryPath")"
+    entryName="${repoEntryPath##*/}"
     ! isForeignEntryKept "$installedEntriesDirectory/$entryName" "$entryName" || continue
     linkEntry "$entryLabel $entryName" "${repoEntryPath#"$dotfilesRepo/"}" "$installedEntriesDirectory/$entryName"
   done
@@ -128,7 +128,7 @@ linkProfileEntries() {
     entryDirectory="$dotfilesRepo/profiles/$sourceProfile/$entryKind"
     for repoEntryPath in "$entryDirectory"/*; do
       entryIsLive "$entryKind" "$repoEntryPath" || continue
-      entryName="$(basename -- "$repoEntryPath")"
+      entryName="${repoEntryPath##*/}"
       [[ -z "${linkedEntryNames[$entryName]:-}" ]] || continue
       linkedEntryNames["$entryName"]=1
       if sharedEntryExists "$entryName"; then
@@ -277,17 +277,27 @@ renderAgyLaneAgents() {
   local agyAgentsDirectory="$agySkillsHome/agents"
   local claudeAgentPath agentName stagedPath previousNames retiredName
   local renderedNames=""
+  local renderArguments=()
+  local argumentIndex
   if ! command -v node > /dev/null 2>&1; then
     noteWarned "agy lane agents" "node not found, convergence skipped"
     return 0
   fi
   mkdir -p -- "$agyAgentsDirectory"
   for claudeAgentPath in "$dotfilesRepo/ai/agents"/*.md; do
-    agentName="$(basename -- "$claudeAgentPath" .md)"
+    agentName="${claudeAgentPath##*/}"
+    agentName="${agentName%.md}"
     renderedNames+="${renderedNames:+$'\n'}$agentName"
     clearDestinationIfNotPlainFile "agy agent $agentName" "$agyAgentsDirectory/$agentName.md" || continue
     stagedPath="$(mktemp "$agyAgentsDirectory/.dotfiles-render.XXXXXX")"
-    if ! node "$dotfilesRepo/ai/render-agy-agent.mjs" "$claudeAgentPath" "$stagedPath"; then
+    renderArguments+=("$claudeAgentPath" "$stagedPath")
+  done
+  node "$dotfilesRepo/ai/render-agy-agent.mjs" "${renderArguments[@]}" || true
+  for ((argumentIndex = 0; argumentIndex < ${#renderArguments[@]}; argumentIndex += 2)); do
+    agentName="${renderArguments[argumentIndex]##*/}"
+    agentName="${agentName%.md}"
+    stagedPath="${renderArguments[argumentIndex + 1]}"
+    if [[ ! -s "$stagedPath" ]]; then
       rm -f -- "$stagedPath"
       noteWarned "agy agent $agentName" "render failed"
       continue

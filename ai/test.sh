@@ -1209,10 +1209,11 @@ whiteboardTestFiles=("$topicDir"/skills/drawing-whiteboards/test/*.test.ts)
 hudTestFiles=("$topicDir"/hud/test/*.test.mjs)
 workSkillTestFiles=("$repoRoot"/profiles/work/skills/*/test/*.test.ts)
 shopt -u nullglob
+maxConcurrentTestFiles="$(node -p 'String(Math.max(1, Math.min(4, os.availableParallelism() - 1)))')"
 check "all behavior test groups are present" \
   test "$((${#hookTestFiles[@]} > 0 && ${#workflowTestFiles[@]} > 0 && ${#commitTestFiles[@]} > 0 && ${#retroTestFiles[@]} > 0 && ${#releaseTestFiles[@]} > 0 && ${#specTestFiles[@]} > 0 && ${#capturingUiTestFiles[@]} > 0 && ${#socialImagesTestFiles[@]} > 0 && ${#animatingTestFiles[@]} > 0 && ${#whiteboardTestFiles[@]} > 0 && ${#hudTestFiles[@]} > 0 && ${#workSkillTestFiles[@]} > 0))" -eq 1
 if ((${#hookTestFiles[@]} > 0 && ${#workflowTestFiles[@]} > 0 && ${#commitTestFiles[@]} > 0 && ${#retroTestFiles[@]} > 0 && ${#releaseTestFiles[@]} > 0 && ${#capturingUiTestFiles[@]} > 0 && ${#socialImagesTestFiles[@]} > 0 && ${#animatingTestFiles[@]} > 0 && ${#whiteboardTestFiles[@]} > 0 && ${#hudTestFiles[@]} > 0)); then
-  check "hook, workflow, landing, running-retros, releasing, capturing-ui, composing-social-images, animating, drawing-whiteboards, and hud behavior tests pass" node --test "${hookTestFiles[@]}" "${workflowTestFiles[@]}" "${commitTestFiles[@]}" "${retroTestFiles[@]}" "${releaseTestFiles[@]}" "${capturingUiTestFiles[@]}" "${socialImagesTestFiles[@]}" "${animatingTestFiles[@]}" "${whiteboardTestFiles[@]}" "${hudTestFiles[@]}"
+  check "hook, workflow, landing, running-retros, releasing, capturing-ui, composing-social-images, animating, drawing-whiteboards, and hud behavior tests pass" node --test --test-concurrency="$maxConcurrentTestFiles" "${hookTestFiles[@]}" "${workflowTestFiles[@]}" "${commitTestFiles[@]}" "${retroTestFiles[@]}" "${releaseTestFiles[@]}" "${capturingUiTestFiles[@]}" "${socialImagesTestFiles[@]}" "${animatingTestFiles[@]}" "${whiteboardTestFiles[@]}" "${hudTestFiles[@]}"
 fi
 check "auditing-brand census tests pass" node --test "$topicDir/skills/auditing-brand/test/census.test.ts"
 check "securing-browser-code check tests pass" node --test "$topicDir/skills/securing-browser-code/test/check.test.ts"
@@ -1220,7 +1221,7 @@ check "writing-in-voice draft lint tests pass" node --test "$topicDir/skills/wri
 check "designing-ui slop lint tests pass" node --test "$topicDir/skills/designing-ui/test/lint-slop.test.mjs"
 check "designing-ui layout shift tests pass" node --test "$topicDir/skills/designing-ui/test/layout-shift.test.mjs"
 if ((${#workSkillTestFiles[@]} > 0)); then
-  check "work profile skill behavior tests pass" node --test "${workSkillTestFiles[@]}"
+  check "work profile skill behavior tests pass" node --test --test-concurrency="$maxConcurrentTestFiles" "${workSkillTestFiles[@]}"
 fi
 
 if ((${#specTestFiles[@]} > 0)); then

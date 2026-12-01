@@ -57,7 +57,7 @@ mkdir -p "$sandboxTemp"
 
 linkCoreUtilities bash sh env cat sed awk grep tail head cut tr find sort uniq wc mktemp rm \
   mkdir rmdir cp mv ln readlink basename dirname chmod cksum cmp id date stat touch true false \
-  xargs od tee expr sleep printf test uname
+  xargs od tee expr printf test uname
 
 # macOS ships no timeout, and serve.sh only runs on a Linux server, so a host without one gets a pass-through.
 provideTimeout() {
@@ -69,6 +69,12 @@ provideTimeout() {
   chmod +x "$coreBin/timeout"
 }
 provideTimeout
+
+writeStub sleep <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+provideCommand sleep
 
 writeStub systemctl <<'STUB'
 #!/usr/bin/env bash
