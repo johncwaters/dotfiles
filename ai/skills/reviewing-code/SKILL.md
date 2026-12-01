@@ -54,7 +54,6 @@ Rules that decide the hard cases:
 
 - qa-swarm drops every row without a `Proof:` label, so the label's presence is settled before triage and its content is what triage reads. A proof that narrates what a caller could do, with no command output and no quoted lines, is a `NIT` below HIGH and `AMBIGUOUS` at HIGH or CRITICAL: the writer needs a run or quote to recheck the defect.
 - A finding whose `body` carries `Confidence: low` is ineligible for `ACTIONABLE`. It is `AMBIGUOUS` if it would block, `NIT` if it would not.
-- A `convergent:` finding is `ACTIONABLE` if its fix is bounded and one of its parts carries a re-runnable proof. Agreement between lanes confirms a proof; it requires one.
 - A CRITICAL or HIGH finding is ineligible for `NIT`. If it cannot be `ACTIONABLE`, it is `AMBIGUOUS`.
 - A CRITICAL finding needing an architecture call is `AMBIGUOUS`.
 

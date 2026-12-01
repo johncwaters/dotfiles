@@ -48,7 +48,6 @@ const routerSchema = {
 }
 
 const severityRankByName = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 }
-const mergeTagPrefixes = ['convergent: ', 'contested: ']
 const reviewerTagPattern = /^[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)?$/i
 const noneFormLineSource = '^[ \\t]*(?:[-*][ \\t]+)?(?:\\((?:none|no findings|nothing|empty|none found)\\)|\\[\\]|none)[ \\t]*$'
 const everyNoneFormLine = new RegExp(noneFormLineSource, 'gmi')
@@ -72,24 +71,9 @@ function normalizeFilePath(filePath) {
   return trimmedPath.replace(/^(\.\/)+/, '')
 }
 
-function withoutMergeTagPrefixes(taggedValue) {
-  let remainingValue = taggedValue.trim()
-  let strippedAPrefix = true
-  while (strippedAPrefix) {
-    strippedAPrefix = false
-    for (const mergeTagPrefix of mergeTagPrefixes) {
-      if (remainingValue.startsWith(mergeTagPrefix)) {
-        remainingValue = remainingValue.slice(mergeTagPrefix.length).trim()
-        strippedAPrefix = true
-      }
-    }
-  }
-  return remainingValue
-}
-
 function reviewerTagsFrom(reviewerValue) {
   const composedValue = String(reviewerValue == null ? '' : reviewerValue).trim()
-  return composedValue.split(/ \+ | vs |; /).map(withoutMergeTagPrefixes).filter((reviewerTag) => reviewerTag !== '')
+  return composedValue.split(/ \+ | vs |; /).map((reviewerTag) => reviewerTag.trim()).filter((reviewerTag) => reviewerTag !== '')
 }
 
 function isAcceptedFindingsHeaderTail(headerTail) {
@@ -320,66 +304,8 @@ function parseSingleBlockResponse(laneText, findingLimit = maxFindingsPerLane) {
   return { hasParseableBlock: rankedFindings.length > 0, hasUnparseableRow, findings: keptFindings, summary, hitFindingCap: rankedFindings.length >= findingLimit }
 }
 
-function truncatedLaneTagsFrom(summaryText) {
-  const truncatedMatch = summaryText.match(/truncated lanes:[ \t]*([^.\n]*)/i)
-  if (!truncatedMatch) {
-    return null
-  }
-  const declaredTagText = truncatedMatch[1].trim()
-  if (declaredTagText.toLowerCase() === 'none') {
-    return new Set()
-  }
-  return new Set(declaredTagText.split(',').map((laneTag) => laneTag.trim().toLowerCase()).filter((laneTag) => laneTag !== ''))
-}
-
 function carriesProof(parsedFinding) {
   return /(?<![a-z0-9])proof[*_]{0,3}\s*:/i.test(parsedFinding.fields.body)
-}
-
-function withJudgmentRowsFolded(judgmentText) {
-  if (typeof judgmentText !== 'string') {
-    return judgmentText
-  }
-  const splitJudgment = blockAndSummaryFrom(withHeaderColons(judgmentText))
-  if (!splitJudgment || splitJudgment.blockText === '(none)') {
-    return judgmentText
-  }
-  const foldedRows = []
-  for (const blockLine of splitJudgment.blockText.split('\n').map((line) => line.trim()).filter((line) => line !== '' && !isStrayHeaderLine(line))) {
-    if (foldedRows.length === 0 || findingRowStart.test(blockLine)) {
-      foldedRows.push(blockLine)
-      continue
-    }
-    foldedRows[foldedRows.length - 1] = `${foldedRows[foldedRows.length - 1]} ${blockLine}`
-  }
-  return `STRUCTURED_FINDINGS:\n${foldedRows.join('\n')}\n\nOVERALL_SUMMARY:\n${splitJudgment.summaryText}`
-}
-
-function findConvergenceValidationFailure(rawJudgmentText, cappedLaneNames, reviewedFileNameSet) {
-  if (typeof rawJudgmentText !== 'string') {
-    return 'no parseable block'
-  }
-  const parsedJudgment = parseLaneResponse(rawJudgmentText)
-  if (parsedJudgment.hasUnparseableRow) {
-    return 'an unparseable row'
-  }
-  if (!parsedJudgment.hasParseableBlock) {
-    return 'no parseable block'
-  }
-  if (parsedJudgment.findings.some((parsedFinding) => !reviewedFileNameSet.has(parsedFinding.fields.file))) {
-    return 'a file outside the reviewed set'
-  }
-  if (!parsedJudgment.findings.every(carriesProof)) {
-    return 'a finding whose body lost its Proof:'
-  }
-  const declaredTruncatedLaneTags = truncatedLaneTagsFrom(parsedJudgment.summary)
-  if (!declaredTruncatedLaneTags) {
-    return 'the missing `truncated lanes:` phrase'
-  }
-  if (!cappedLaneNames.every((cappedLaneName) => declaredTruncatedLaneTags.has(cappedLaneName.toLowerCase()))) {
-    return 'the missing `truncated lanes:` phrase naming every required lane'
-  }
-  return null
 }
 
 function buildRouterPrompt(unpickedLaneNames, filesToClassify) {
@@ -507,28 +433,6 @@ function formatConvergenceSummary(survivingFindingCount, convergenceFacts) {
   return `${survivingFindingCount} finding(s) survived. Lanes run: ${convergenceFacts.lanesRun}. Lanes skipped: ${convergenceFacts.lanesSkipped}. Degraded: ${convergenceFacts.degraded}. Dropped ${convergenceFacts.droppedFindingCount} finding(s) outside the reviewed-file set. Dropped below MEDIUM: ${convergenceFacts.droppedBelowMediumCount}. Dropped unproven: ${convergenceFacts.droppedUnprovenCount}. Dropped out of lane: ${convergenceFacts.droppedOutOfLaneCount}, tags: ${convergenceFacts.droppedOutOfLaneTags}. truncated lanes: ${convergenceFacts.truncatedLanes}`
 }
 
-function buildJudgmentPrompt(convergenceFacts, groupedFindings, laneSummaries, reviewedFileNames, reviewCmd) {
-  return `Scope: converge findings for reviewed files ${formatLines(reviewedFileNames)} under ${reviewCmd}
-Out of scope: findings outside that reviewed-file set, new review work, verdicts, fixes, and recommendations
-Definition of done: one final block opened by the exact line STRUCTURED_FINDINGS: followed by one paragraph opened by the exact line OVERALL_SUMMARY:, and no trailing text
-
-Grouped lane findings:
-${JSON.stringify(groupedFindings)}
-
-Lane summaries, supplied only to recognize explicit verified-safe contradictions:
-${JSON.stringify(laneSummaries)}
-
-Merge findings on the same file within 5 lines, or plainly the same concern in different words, into one finding tagged convergent: <tag> + <tag>. Keep the highest severity and name the lane that assigned it in the body. A merged body keeps every Proof: its parts carried, verbatim, since the writer re-runs it. Each finding is one line: join a merged body's parts without a line break. Convergence does not raise severity.
-
-A contradiction is one lane asserting a defect and another explicitly verifying it safe. Rule on each from its two positions alone. No ruling available: emit the asserting finding once tagged contested: <asserting lane> vs <disputing lane>, include the disputing reasoning in the body, and end the body with Confidence: low, tiebreak unavailable. A finding both merged and contested carries both tags in one field: convergent: <tag> + <tag>; contested: <asserting lane> vs <disputing lane>.
-
-Return the reviewer output format exactly. The summary is one paragraph carrying exactly this text, with the surviving finding count in place of <count>:
-
-${formatConvergenceSummary('<count>', convergenceFacts)}
-
-When zero findings survive, put the literal (none) on the line after STRUCTURED_FINDINGS:. Do not return a verdict, risk tier, fix, or recommendation.`
-}
-
 function isFindingOwnedByLane(parsedFinding, laneName) {
   return reviewerTagsFrom(parsedFinding.fields.reviewer).some((reviewerTag) => {
     const normalizedReviewerTag = reviewerTag.toLowerCase()
@@ -541,23 +445,13 @@ function retaggedToLane(parsedFinding, laneName) {
   return { raw: rawFindingLineFrom(retaggedFields), fields: retaggedFields }
 }
 
-function canConvergeMechanically(survivingFindings, laneSummaries) {
-  if (survivingFindings.length === 0) {
-    return true
-  }
-  const findingLaneNames = new Set(survivingFindings.map((survivingFinding) => survivingFinding.lane))
-  if (findingLaneNames.size !== 1) {
-    return false
-  }
-  return !laneSummaries.some((laneSummary) => /verified safe/i.test(laneSummary.summary))
-}
-
-function buildMechanicalConvergence(survivingFindings, convergenceFacts) {
+function buildMechanicalConvergence(survivingFindings, convergenceFacts, laneSummaries) {
   const rankedFindingLines = [...survivingFindings]
     .sort((leftFinding, rightFinding) => severityRankOf(leftFinding.finding) - severityRankOf(rightFinding.finding))
     .map((survivingFinding) => survivingFinding.finding.raw)
   const findingsBlock = rankedFindingLines.length > 0 ? rankedFindingLines.join('\n') : '(none)'
-  return `STRUCTURED_FINDINGS:\n${findingsBlock}\n\nOVERALL_SUMMARY:\n${formatConvergenceSummary(survivingFindings.length, convergenceFacts)}`
+  const verifiedSafeNotes = laneSummaries.filter(({ summary }) => survivingFindings.length > 0 && /verified safe/i.test(summary)).map(({ lane, summary }) => `. Verified safe by ${lane}: ${summary.replace(/\s+/g, ' ')}`).join('')
+  return `STRUCTURED_FINDINGS:\n${findingsBlock}\n\nOVERALL_SUMMARY:\n${formatConvergenceSummary(survivingFindings.length, convergenceFacts)}${verifiedSafeNotes}`
 }
 
 if (!args.reviewCmd) {
@@ -618,7 +512,6 @@ for (const laneName of laneNames) {
   parsedResponses.set(laneName, parsedResponse)
 }
 
-const findingsByFile = new Map()
 const survivingFindings = []
 let droppedFindingCount = 0
 let droppedBelowMediumCount = 0
@@ -648,37 +541,14 @@ for (const [laneName, parsedResponse] of parsedResponses) {
       droppedFindingCount += 1
       continue
     }
-    const findingsForFile = findingsByFile.get(findingFileName) || []
-    findingsForFile.push({ lane: laneName, line: keptFinding.raw })
-    findingsByFile.set(findingFileName, findingsForFile)
     survivingFindings.push({ lane: laneName, finding: keptFinding })
   }
 }
 
-const groupedFindings = [...findingsByFile].map(([file, findings]) => ({ file, findings }))
 const cappedLaneNames = [...parsedResponses].filter(([, parsedResponse]) => parsedResponse.hitFindingCap).map(([laneName]) => laneName)
 const laneSummaries = [...parsedResponses].map(([laneName, parsedResponse]) => ({ lane: laneName, summary: parsedResponse.summary }))
 const skippedLaneNames = selectableLaneNames.filter((laneName) => !laneNames.includes(laneName))
 
 phase('Converge')
 const convergenceFacts = buildConvergenceFacts(laneNames, skippedLaneNames, degradationNotes, droppedFindingCount, droppedBelowMediumCount, droppedUnprovenCount, droppedOutOfLaneCount, [...droppedOutOfLaneTags], cappedLaneNames)
-if (canConvergeMechanically(survivingFindings, laneSummaries)) {
-  const mechanicalConvergence = buildMechanicalConvergence(survivingFindings, convergenceFacts)
-  if (findConvergenceValidationFailure(mechanicalConvergence, cappedLaneNames, reviewedFileNameSet)) {
-    return 'LANE_DEATH: judgment'
-  }
-  return mechanicalConvergence
-}
-
-const judgmentPrompt = buildJudgmentPrompt(convergenceFacts, groupedFindings, laneSummaries, reviewedFileNames, args.reviewCmd)
-const convergedFindings = withJudgmentRowsFolded(await agent(judgmentPrompt, { model: 'opus', label: 'Converge findings', phase: 'Converge' }))
-const firstValidationFailure = findConvergenceValidationFailure(convergedFindings, cappedLaneNames, reviewedFileNameSet)
-if (!firstValidationFailure) {
-  return convergedFindings
-}
-const retryJudgmentPrompt = `Retry attempt id: ${resumeSafeRetryId}\n\nValidation failure reason: ${firstValidationFailure}\n\n${judgmentPrompt}`
-const retriedConvergedFindings = withJudgmentRowsFolded(await agent(retryJudgmentPrompt, { model: 'opus', label: 'Retry converge findings', phase: 'Converge' }))
-if (findConvergenceValidationFailure(retriedConvergedFindings, cappedLaneNames, reviewedFileNameSet)) {
-  return 'LANE_DEATH: judgment'
-}
-return retriedConvergedFindings
+return buildMechanicalConvergence(survivingFindings, convergenceFacts, laneSummaries)

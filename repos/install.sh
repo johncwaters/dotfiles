@@ -16,6 +16,7 @@ repoListPath="$(reposListPath)"
 operatorGitHubOwner=""
 declare -A repoDepsToolVersions=()
 repoDepsFingerprintValue=""
+repoNpmLockKeyValue=""
 
 parseGitHubOwner() {
   local cloneUrl="$1"
@@ -246,14 +247,65 @@ clearRepoDepsState() {
   depsPendingStateName="$(repoDepsPendingStateNameForPath "$1")"
   clearDotfilesState "$depsPendingStateName"
   clearDotfilesState "${depsPendingStateName%-pending}-fingerprint"
+  clearDotfilesState "${depsPendingStateName%-pending}-lock-key"
 }
 
 recordRepoDepsConverged() {
   local depsPendingStateName="$1"
   local depsFingerprint="$2"
+  local repoPath="$3"
+  local nodePackageManager="$4"
+  clearDotfilesState "${depsPendingStateName%-pending}-lock-key"
   clearDotfilesState "$depsPendingStateName"
   [[ -n "$depsFingerprint" ]] || return 0
   writeDotfilesState "${depsPendingStateName%-pending}-fingerprint" "$depsFingerprint"
+  computeNpmLockKey "$repoPath" "$nodePackageManager" || return 0
+  writeDotfilesState "${depsPendingStateName%-pending}-lock-key" "$repoNpmLockKeyValue"
+}
+
+computeNpmLockKey() {
+  local repoPath="$1"
+  local nodePackageManager="$2"
+  local lockfileName
+  repoNpmLockKeyValue=""
+  [[ "$nodePackageManager" == npm ]] || return 1
+  for lockfileName in npm-shrinkwrap.json package-lock.json; do
+    [[ -f "$repoPath/$lockfileName" ]] || continue
+    repoNpmLockKeyValue="${repoDepsToolVersions[npm]} ${repoDepsToolVersions[node]} $(
+      {
+        sed -e '1,/^  "packages"/{/^  "version":/d;}' -e '/^    "": {/,/^    }/{/^      "version":/d;}' "$repoPath/$lockfileName"
+        sed -e '/^  "version":/d' "$repoPath/package.json"
+        [[ ! -f "$repoPath/.npmrc" ]] || cat "$repoPath/.npmrc"
+      } | cksum
+    )"
+    return 0
+  done
+  return 1
+}
+
+hasInstalledLockfile() {
+  local repoPath="$1"
+  local nodePackageManager="$2"
+  local depsPendingStateName="$3"
+  local installedLockKey
+  [[ -d "$repoPath/node_modules" ]] || return 1
+  installedLockKey="$(readDotfilesState "${depsPendingStateName%-pending}-lock-key")" || return 1
+  computeNpmLockKey "$repoPath" "$nodePackageManager" && [[ "$repoNpmLockKeyValue" == "$installedLockKey" ]]
+}
+
+installPackages() {
+  local label="$1"
+  local repoPath="$2"
+  local nodePackageManager="$3"
+  local isLockfileInstalled="$4"
+  local depsPendingStateName="$5"
+  local installArguments=(install --no-save --no-audit --no-fund --loglevel=error)
+  if ((isLockfileInstalled == 0)); then
+    clearDotfilesState "${depsPendingStateName%-pending}-lock-key"
+    mapfile -t installArguments < <(installArgumentsFor "$nodePackageManager" "$repoPath")
+  fi
+  noteStarting "$label deps" "$nodePackageManager ${installArguments[0]}"
+  (cd "$repoPath" && runBatchNetworkCommand "$nodePackageManager" "${installArguments[@]}" >/dev/null)
 }
 
 installRepoDeps() {
@@ -264,7 +316,7 @@ installRepoDeps() {
   local depsFingerprint=""
   local recordedFingerprint
   local nodePackageManager
-  local installArguments=()
+  local isLockfileInstalled=0
   if [[ ! -f "$repoPath/package.json" ]]; then
     clearRepoDepsState "$repoPath"
     return 0
@@ -280,28 +332,27 @@ installRepoDeps() {
       notePresent "$label deps" "up to date"
       return 0
     fi
+    hasInstalledLockfile "$repoPath" "$nodePackageManager" "$depsPendingStateName" && isLockfileInstalled=1
   fi
   markDotfilesStatePending "$depsPendingStateName"
   if ! command -v "$nodePackageManager" >/dev/null 2>&1; then
     noteWarned "$label deps" "$nodePackageManager not on PATH"
     return 0
   fi
-  mapfile -t installArguments < <(installArgumentsFor "$nodePackageManager" "$repoPath")
-  noteStarting "$label deps" "$nodePackageManager ${installArguments[0]}"
-  if ! (cd "$repoPath" && runBatchNetworkCommand "$nodePackageManager" "${installArguments[@]}" >/dev/null); then
+  if ! installPackages "$label" "$repoPath" "$nodePackageManager" "$isLockfileInstalled" "$depsPendingStateName"; then
     noteWarned "$label deps" "$nodePackageManager install failed"
     return 0
   fi
   notePresent "$label deps" "installed"
   restoreNodePtySpawnHelpers "$label" "$repoPath"
   if [[ ! -d "$repoPath/node_modules/electron" ]]; then
-    recordRepoDepsConverged "$depsPendingStateName" "$depsFingerprint"
+    recordRepoDepsConverged "$depsPendingStateName" "$depsFingerprint" "$repoPath" "$nodePackageManager"
     return 0
   fi
   if ! installElectronBinary "$label" "$repoPath/node_modules/electron"; then
     return 0
   fi
-  recordRepoDepsConverged "$depsPendingStateName" "$depsFingerprint"
+  recordRepoDepsConverged "$depsPendingStateName" "$depsFingerprint" "$repoPath" "$nodePackageManager"
 }
 
 repoEntryWantsDeps() {

@@ -235,6 +235,27 @@ printf '{"lockfileVersion":3}\n' > "$sandbox/Projects/npmlock/package-lock.json"
 : > "$commandLog"
 runInstall "$fingerprintList" > /dev/null
 check "a changed lockfile reinstalls dependencies" logHas "npm $sandbox/Projects/npmlock ci"
+printf '{\n  "name": "npmlock",\n  "version": "1.0.0",\n  "packages": {\n    "": {\n      "version": "1.0.0"\n    }\n  }\n}\n' > "$sandbox/Projects/npmlock/package-lock.json"
+runInstall "$fingerprintList" > /dev/null
+sed 's/1\.0\.0/1.1.0/' "$sandbox/Projects/npmlock/package-lock.json" > "$sandbox/bumped-lock.json"
+cp "$sandbox/bumped-lock.json" "$sandbox/Projects/npmlock/package-lock.json"
+: > "$commandLog"
+runInstall "$fingerprintList" > /dev/null
+check "a version bump keeps the installed node_modules" logLacks "npm $sandbox/Projects/npmlock ci"
+check "a version bump still runs the install scripts" \
+  logHas "npm $sandbox/Projects/npmlock install --no-save"
+: > "$stubState/npm-install-fails"
+sed 's/1\.1\.0/1.2.0/' "$sandbox/Projects/npmlock/package-lock.json" > "$sandbox/bumped-lock.json"
+cp "$sandbox/bumped-lock.json" "$sandbox/Projects/npmlock/package-lock.json"
+runInstall "$fingerprintList" > /dev/null
+rm "$stubState/npm-install-fails"
+: > "$commandLog"
+runInstall "$fingerprintList" > /dev/null
+check "a retry after a failed build keeps the installed node_modules" logLacks "npm $sandbox/Projects/npmlock ci"
+printf '{"dependencies":{"added":"1.0.0"}}\n' > "$sandbox/Projects/npmlock/package.json"
+: > "$commandLog"
+runInstall "$fingerprintList" > /dev/null
+check "a dependency added without its lockfile entry still goes through npm ci" logHas "npm $sandbox/Projects/npmlock ci"
 
 nodePtyList="$sandbox/node-pty-list.txt"
 printf 'Projects/ptyuser=https://github.com/johncwaters/ptyuser\n' > "$nodePtyList"

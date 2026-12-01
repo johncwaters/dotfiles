@@ -103,8 +103,6 @@ Each inline body:
 <sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>
 ```
 
-Convergent findings use `**[convergent: <tag> + <tag>] <SEVERITY>**`.
-
 No separate top-level summary comment: the review is the whole record, and a second bot comment per PR is noise. The review `body` is `Verdict: <VERDICT>`, then one bullet per `line: general` finding in the same tagged format, then `See inline comments.` only when there are inline comments, then `<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>`.
 
 ## Step 5: Report
@@ -120,7 +118,7 @@ Posted: <yes, N inline + M in review body | no, declined> (fallback used, when i
 
 ### Findings
 - path:line [SEVERITY] [<tag>] problem. fix.
-(most severe first; convergent findings marked)
+(most severe first)
 ```
 
 ## Boundaries

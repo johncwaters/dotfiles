@@ -102,37 +102,18 @@ test('a lane still dead after its retry is the lane death', async () => {
   assert.equal(await runWorkflow(baseWorkflowArgs, runtimeBindings), 'LANE_DEATH: code')
 })
 
-test('a judgment death returns the death string and a new retryAttemptId changes only the retry prompt', async () => {
-  const laneResponse = '- file: src/file.js | line: 1 | side: RIGHT | severity: MEDIUM | reviewer: code/logic | body: Still broken. Proof: `node guard.js` printed undefined.'
+test('two lanes reporting the same line converge without an agent and the summary names the lane that verified it safe', async () => {
+  const rowBy = (reviewerTag) => `- file: src/file.js | line: 1 | side: RIGHT | severity: MEDIUM | reviewer: ${reviewerTag} | body: Still broken. Proof: \`node guard.js\` printed undefined.`
   const responsesByLabel = {
-    'Code review': `STRUCTURED_FINDINGS:\n${laneResponse}\n\nOVERALL_SUMMARY:\nThe competing interpretation was verified safe.`,
-    'Converge findings': 'STRUCTURED_FINDINGS:\n\nOVERALL_SUMMARY:\n0 finding(s) survived. truncated lanes: none',
-    'Retry converge findings': 'STRUCTURED_FINDINGS:\n\nOVERALL_SUMMARY:\n0 finding(s) survived. truncated lanes: none'
+    'Code review': `STRUCTURED_FINDINGS:\n${rowBy('code/logic')}\n\nOVERALL_SUMMARY:\nOne defect.`,
+    'Boundary review': `STRUCTURED_FINDINGS:\n${rowBy('boundary/input')}\n\nOVERALL_SUMMARY:\nThe cache was verified safe.`
   }
-  const calledLabelsByRun = []
-  const promptsByLabel = new Map()
-  const runtimeBindings = workflowRuntimeReturning((prompt, options) => {
-    const calledLabels = calledLabelsByRun.at(-1)
-    calledLabels.push(options.label)
-    const prompts = promptsByLabel.get(options.label) ?? []
-    prompts.push(prompt)
-    promptsByLabel.set(options.label, prompts)
-    return responsesByLabel[options.label]
-  })
+  const runtimeBindings = workflowRuntimeReturning((prompt, options) => responsesByLabel[options.label])
 
-  calledLabelsByRun.push([])
-  const firstWorkflowResponse = await runWorkflow(baseWorkflowArgs, runtimeBindings)
-  calledLabelsByRun.push([])
-  const secondWorkflowResponse = await runWorkflow({ ...baseWorkflowArgs, retryAttemptId: 'second attempt' }, runtimeBindings)
+  const workflowResponse = await runWorkflow({ ...baseWorkflowArgs, ruleLanes: { lanes: ['code', 'boundary'], filesByLane: { code: ['src/file.js'], boundary: ['src/file.js'] } } }, runtimeBindings)
 
-  assert.equal(firstWorkflowResponse, 'LANE_DEATH: judgment')
-  assert.equal(secondWorkflowResponse, 'LANE_DEATH: judgment')
-  assert.deepEqual(calledLabelsByRun, [
-    ['Code review', 'Converge findings', 'Retry converge findings'],
-    ['Code review', 'Converge findings', 'Retry converge findings']
-  ])
-  assert.notEqual(promptsByLabel.get('Retry converge findings')[0], promptsByLabel.get('Retry converge findings')[1])
-  assert.equal(promptsByLabel.get('Converge findings')[0], promptsByLabel.get('Converge findings')[1])
+  assert.ok(workflowResponse.includes(`${rowBy('code/logic')}\n${rowBy('boundary/input')}`))
+  assert.match(workflowResponse, /truncated lanes: none\. Verified safe by boundary: The cache was verified safe\.$/)
 })
 
 test('a lane summary denying overflow converges mechanically and keeps its finding', async () => {
