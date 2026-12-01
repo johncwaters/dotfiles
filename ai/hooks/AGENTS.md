@@ -18,7 +18,7 @@ model argument; `test/enforce-spawn-model.test.mjs` pins the exception.
 | `require-commit-on-stop.mjs` | Stop hook: blocks once a turn ending with uncommitted session edits and no /landing, pointing at the review gate then /landing, unless a Claude background launch has not reported back | `test/require-commit-on-stop.test.mjs` |
 | `require-carbon-unit.mjs` | Stop hook: blocks once per turn, tracked by its own feedback in the transcript since `stop_hook_active` is shared by every Stop hook, a reply handing the carbon unit a non-interactive command (a `!` line, or a shell block addressed to them) or two or more `!` commands | `test/require-carbon-unit.test.mjs` |
 | `engine-gate.mjs` | Stop hook that reviewing-prs registers from its frontmatter: blocks once a run that stops before launching qa-swarm or a lane agent | `test/engine-gate.test.mjs` |
-| `session-transcript.mjs` | Shared event stream over Claude, Codex rollout, and agy transcripts for the workflow and Stop gates | `test/guard-workflow.test.mjs` |
+| `session-transcript.mjs`, `skill-run.mjs` | Shared event stream over Claude, Codex rollout, and agy transcripts for the workflow and Stop gates; guard-workflow loads it only on a call that reads the transcript, since importing TypeScript costs every Bash call | `test/guard-workflow.test.mjs` |
 | `check-finding-scope.mjs` | PostToolUse finding anchors | `test/check-finding-scope.test.mjs` |
 | `load-agents-md.mjs` | SessionStart and PostToolUse(Read) injection of AGENTS.md files a CLAUDE.md shadows (Claude Code 2.1.287 loads AGENTS.md only when no CLAUDE.md sits between it and the repo root) | `test/load-agents-md.test.mjs` |
 | `report-parked-branches.mjs` | SessionStart commit-ledger report | `test/report-parked-branches.test.mjs` |
@@ -28,6 +28,7 @@ model argument; `test/enforce-spawn-model.test.mjs` pins the exception.
 | `name-scanner.mjs` | Vague-name scanner for JS, TS and Python | `test/block-vague-names.test.mjs` |
 | `comment-scanner.mjs` | Shared comment, else, useEffect, fixed-sleep, button-label, and suppression scanners | `test/block-comments.test.mjs`, `test/block-button-labels.test.mjs`, `test/block-else.test.mjs`, `test/block-use-effect.test.mjs`, `test/block-fixed-sleep.test.mjs`, `test/block-suppressions.test.mjs` |
 | `edit-replay.mjs` | Shared Edit and MultiEdit reconstruction | `test/validate-file.test.mjs`, `test/block-comments.test.mjs` |
+| `lazy-import.mjs` | Loads a module late and exits 1 with the error when it cannot load, so a dead guard never reads as an approval; kept out of `hook-io.mjs`, which must stay synchronous | `test/validate-spec.test.mjs` |
 | `hook-io.mjs` | Shared payload and decision protocol | Guard tests above |
 | `agent-payload.mjs` | Maps Codex and agy payloads to Claude's tool names and inputs, and every file-changing call to `fileChangesOf`; a Codex patch is applied by Codex's own matching rules, since any other placement judges a file Codex never writes. The agent comes from the wiring's `--agent=` argument, never the payload shape, which a harness release can change | `test/block-else.test.mjs`, `test/validate-spec.test.mjs`, `test/validate-file.test.mjs` |
 | `repo-ownership.mjs` | Owned or foreign for a path, from the profile's `owned-repos.txt`; unknown is foreign | `test/repo-ownership.test.mjs` |

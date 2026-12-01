@@ -3,8 +3,8 @@ import path from "node:path";
 import { replayEdits } from "./edit-replay.mjs";
 import { fileChangesOf } from "./agent-payload.mjs";
 import { allow, denyPreToolUse, readPayload } from "./hook-io.mjs";
-import { validateGraph } from "../skills/specifying/lib/graph.ts";
-import { specsDirectory } from "../skills/specifying/lib/spec-store.ts";
+import { importOrReport } from "./lazy-import.mjs";
+import { specsDirectory } from "../skills/specifying/lib/spec-location.mjs";
 
 function resolveExistingPath(filePath) {
   if (fs.existsSync(filePath)) return fs.realpathSync(filePath);
@@ -19,7 +19,7 @@ function hasValidEdit(edit) {
   return edit.replace_all === undefined || typeof edit.replace_all === "boolean";
 }
 
-function judgeSpecChange(change) {
+async function judgeSpecChange(change) {
   const toolInput = change.tool_input;
   if (!toolInput || typeof toolInput !== "object" || Array.isArray(toolInput)) return;
   const filePath = toolInput.file_path || toolInput.filePath;
@@ -42,6 +42,7 @@ function judgeSpecChange(change) {
     denyPreToolUse(`Design spec guard cannot validate this edit: old_string is absent from ${absolutePath} byte for byte. Re-read the file and copy the exact text into old_string.`);
   }
   const parsedSpec = JSON.parse(content);
+  const { validateGraph } = await importOrReport(() => import("../skills/specifying/lib/graph.ts"));
   const errors = validateGraph(parsedSpec);
   if (errors.length === 0) return;
   const reasonLines = errors.slice(0, 20);
@@ -52,7 +53,7 @@ function judgeSpecChange(change) {
 try {
   const payload = readPayload();
   if (!payload || typeof payload !== "object") allow();
-  for (const change of fileChangesOf(payload)) judgeSpecChange(change);
+  for (const change of fileChangesOf(payload)) await judgeSpecChange(change);
   allow();
 } catch {
   allow();

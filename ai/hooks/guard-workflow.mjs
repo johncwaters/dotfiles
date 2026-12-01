@@ -5,10 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import v8 from "node:v8";
 import { allow, COMMAND_START, COMMAND_WRAPPERS, denyPreToolUse, isAttendedMainLoopCall, nearestExistingDirectory, readPayload } from "./hook-io.mjs";
-import { isSkillRun, sessionEvents } from "./session-transcript.mjs";
+import { importOrReport } from "./lazy-import.mjs";
 import { declaredAgent, fileChangesOf } from "./agent-payload.mjs";
-import { NO_UPSTREAM } from "../skills/specifying/lib/graph.ts";
-import { specsDirectory } from "../skills/specifying/lib/spec-store.ts";
+import { isSkillRun } from "./skill-run.mjs";
+import { NO_UPSTREAM, specsDirectory } from "../skills/specifying/lib/spec-location.mjs";
 
 v8.setFlagsFromString("--enable-experimental-regexp-engine");
 
@@ -176,6 +176,11 @@ const SPEC_GATE_REASON =
 const SPEC_GATE_UNSTATED_REASON =
   `${SPEC_GATE_RETRY_OPENING} follows a spec-gate denial with no reply naming a case where /specifying does not apply. ${SPEC_FILE_RULE} ` +
   `Name the case in your reply (a typo or mechanical edit, an edit the carbon unit dictated verbatim, or the carbon unit said to skip /specifying), then retry; otherwise run /specifying. ${UNRESOLVED_BASH_TARGET_RULE}`;
+
+async function* sessionEvents(transcriptPath) {
+  const sessionTranscript = await importOrReport(() => import("./session-transcript.mjs"));
+  yield* sessionTranscript.sessionEvents(transcriptPath);
+}
 
 async function hasLandingSkillRunSinceLastPrompt(transcriptPath) {
   let hasLandingSkillRun = false;

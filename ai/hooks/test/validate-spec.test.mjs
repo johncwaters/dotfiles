@@ -453,3 +453,12 @@ test("a Codex apply_patch moving a spec to a new name is judged on the moved con
   const hookProcess = runHook("validate-spec.mjs", { tool_name: "apply_patch", tool_input: { command: movePatch } }, { HOME: temporaryHome }, process.cwd(), ["--agent=codex"]);
   assert.match(denialReason(hookProcess), /Rule 1: node G1\.risk/);
 });
+
+test("a spec validator that cannot load reports the error instead of reading as an approval", () => {
+  const homeDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "validate-spec-load-")));
+  const payload = { tool_name: "Write", tool_input: { file_path: path.join(homeDirectory, ".agents/specs/repo/a.json"), content: "{}" } };
+  const hookProcess = runHook("validate-spec.mjs", payload, { HOME: homeDirectory, NODE_OPTIONS: "--no-experimental-strip-types" });
+  fs.rmSync(homeDirectory, { recursive: true });
+  assert.equal(hookProcess.status, 1);
+  assert.notEqual(hookProcess.stderr, "");
+});

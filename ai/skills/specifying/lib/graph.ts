@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { NO_UPSTREAM } from "./spec-location.mjs";
 
 export type Goal = {
   id: "G1";
@@ -76,7 +77,6 @@ export const READING_BUDGET_BYTES = 200000;
 const CHANGED_ONLY_PATH_CAP_BYTES = 20000;
 const REPO_GATE_COMMAND = /^(npm|pnpm|yarn)\s+(run\s+)?(typecheck|lint|test)$/;
 const UNIT_TITLE_LIMIT = 120;
-export const NO_UPSTREAM = /^none:\s*\S*[A-Za-z]\S*\s+\S*[A-Za-z]/;
 const UPSTREAM_PATH_OR_COMMAND = /[\w./-]+\.[A-Za-z]\w*:\d+|`[^`\s]+\s[^`]*[-/.=]\w[^`]*`|https?:\/\/[\w-]+(?:\.[\w-]+)+/;
 const HEX_RUN = /(?<![\w-])[0-9a-f]{7,40}(?![\w-])/g;
 const SHA_SHAPE = /^(?=.*\d)(?=.*[a-f])/;

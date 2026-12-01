@@ -3,6 +3,8 @@ import path from "node:path";
 import { asObject, asText, contentText, isSyntheticPrompt, transcriptEntries } from "../skills/running-retros/lib/digest.ts";
 import { declaredAgent, normalizePayload, splitPatch } from "./agent-payload.mjs";
 
+export { isSkillRun } from "./skill-run.mjs";
+
 const SLASH_COMMAND = /<command-name>\/?([^<\s]+)<\/command-name>/;
 const TASK_NOTIFICATION_TOOL_USE_ID = /<task-notification>[\s\S]*?<tool-use-id>([^<\s]+)<\/tool-use-id>/g;
 
@@ -257,7 +259,3 @@ export async function finalReply(transcriptPath, agent = declaredAgent()) {
   return (await finalTurnOf(transcriptPath, agent)).replyText;
 }
 
-export function isSkillRun(event, skillName) {
-  if (event.kind === "slashCommand") return event.name === skillName;
-  return event.kind === "skillRun" && event.name === skillName;
-}
