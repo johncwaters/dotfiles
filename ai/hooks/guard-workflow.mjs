@@ -166,6 +166,12 @@ const KILL_SELF_MATCH_REASON =
 
 const SPEC_FILE_RULE = "A task list entry, findings doc, or prompt is not a design spec: resume one by reading its file under ~/.agents/specs, which clears this gate.";
 const STATED_SKIP_CASE = /\b(?:typo|mechanical|dictated|verbatim)\b|\bskip(?:ping)? (?:the )?\/?specifying\b|\bsaid (?:to )?skip\b/i;
+const CHOSEN_ANSWER = /"="([^"]*)"/g;
+
+function chosenAnswers(questionResultText) {
+  return [...questionResultText.matchAll(CHOSEN_ANSWER)].map((match) => match[1]);
+}
+
 const AGENTS_WITH_REPLY_EVENTS = new Set(["claude", "agy"]);
 const UNRESOLVED_BASH_TARGET_RULE = "A Bash write whose target path or folder the gate cannot resolve counts as a repo edit wherever the session runs, so a write outside the repo spells its whole path out literally.";
 const SPEC_GATE_REASON =
@@ -175,7 +181,7 @@ const SPEC_GATE_REASON =
   `${SPEC_FILE_RULE} ${UNRESOLVED_BASH_TARGET_RULE}`;
 const SPEC_GATE_UNSTATED_REASON =
   `${SPEC_GATE_RETRY_OPENING} follows a spec-gate denial with no reply naming a case where /specifying does not apply. ${SPEC_FILE_RULE} ` +
-  `Name the case in your reply (a typo or mechanical edit, an edit the carbon unit dictated verbatim, or the carbon unit said to skip /specifying), then retry; otherwise run /specifying. ${UNRESOLVED_BASH_TARGET_RULE}`;
+  `Name the case (a typo or mechanical edit, an edit the carbon unit dictated verbatim, or the carbon unit said to skip /specifying) in a reply sent before the retry, not beside it, since text sent with the retried call is not in the transcript yet; otherwise run /specifying. ${UNRESOLVED_BASH_TARGET_RULE}`;
 
 async function* sessionEvents(transcriptPath) {
   const sessionTranscript = await importOrReport(() => import("./session-transcript.mjs"));
@@ -268,15 +274,18 @@ function retryDenialReason(repliesSinceDenial) {
 
 async function specGateDenialReason(transcriptPath, specsDirectory) {
   const editToolUseIds = new Set();
+  const questionToolUseIds = new Set();
   let repliesSinceDenial = null;
   for await (const event of sessionEvents(transcriptPath)) {
     if (["specifying", "gating-reviews"].some((skillName) => isSkillRun(event, skillName))) return null;
     if (event.kind === "toolUse" && EDIT_TOOLS.has(event.name)) editToolUseIds.add(event.id);
+    if (event.kind === "toolUse" && event.name === "AskUserQuestion") questionToolUseIds.add(event.id);
     if (isSpecGateDenial(event, editToolUseIds) || (repliesSinceDenial && isSpecGateDenial(event, editToolUseIds, SPEC_GATE_RETRY_OPENING))) {
       repliesSinceDenial = [];
       continue;
     }
     if (repliesSinceDenial && event.kind === "reply") repliesSinceDenial.push(event.text);
+    if (repliesSinceDenial && event.kind === "toolResult" && questionToolUseIds.has(event.toolUseId)) repliesSinceDenial.push(...chosenAnswers(event.text));
     if (event.kind !== "toolUse" || event.name !== "Read") continue;
     const readPath = String(event.input.file_path || "");
     if (path.isAbsolute(readPath) && isInsideDirectory(readPath, specsDirectory)) return null;

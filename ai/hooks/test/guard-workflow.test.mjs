@@ -346,6 +346,10 @@ test("the first repo edit of a session without /specifying is denied once", () =
   const restatedAfterClaim = [...specClaimEntries, toolUse("Edit", { file_path: repoFile }), toolResult(`PreToolUse:Edit hook error: ${specClaimRetry.reason}`, { toolUseId: "tool-Edit" }), assistantText("The carbon unit said to skip /specifying for this one.")];
   assert.equal(decisionFor(editCall(repoFile, writeTranscript(restatedAfterClaim))).decision, "allow");
   assert.equal(decisionFor(editCall(repoFile, writeTranscript([...deniedEdit, assistantText("No spec needed: a typo fix.")]))).decision, "allow");
+  const skipChosenInRound = [...deniedEdit, toolUse("AskUserQuestion", { questions: [] }), toolResult('Your questions have been answered: "Skip?"="Skip /specifying (Recommended)".', { toolUseId: "tool-AskUserQuestion", isError: false })];
+  assert.equal(decisionFor(editCall(repoFile, writeTranscript(skipChosenInRound))).decision, "allow");
+  const specifyChosenInRound = [...deniedEdit, toolUse("AskUserQuestion", { questions: [] }), toolResult('Your questions have been answered: "Is this a typo fix, or should I skip /specifying?"="Run /specifying".', { toolUseId: "tool-AskUserQuestion", isError: false })];
+  assert.equal(decisionFor(editCall(repoFile, writeTranscript(specifyChosenInRound))).decision, "deny");
   const hookSource = fs.readFileSync(path.resolve(import.meta.dirname, "../guard-workflow.mjs"), "utf8");
   const afterReadingSource = writeTranscript([prompt("add an export button"), toolUse("Read", { file_path: "guard-workflow.mjs" }), toolResult(hookSource, { toolUseId: "tool-Read", isError: false })]);
   assert.equal(decisionFor(editCall(repoFile, afterReadingSource)).decision, "deny");
