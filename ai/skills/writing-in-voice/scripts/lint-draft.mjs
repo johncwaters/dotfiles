@@ -148,21 +148,46 @@ function lintDraft(rawDraft, { isLongform = false } = {}) {
   return [...flags, ...commitReferenceFlags(draft), ...repeatedContrastFlags(lines), ...headingSectionFlags(draft), ...mixedApostropheFlags(lines)].sort((first, second) => first.line - second.line);
 }
 
-function runCommandLine(argumentList) {
-  const isLongform = argumentList.includes("--longform");
-  const draftPaths = argumentList.filter((argument) => argument !== "--longform");
+const CHANNEL_LENGTH_CHECKS = { x: xLengthFlags };
+
+async function xLengthFlags(draft) {
+  const { default: twitterText } = await import("twitter-text");
+  const { weightedLength, valid } = twitterText.parseTweet(draft.trim());
+  return valid ? [] : [{ line: 1, rule: "x-length", text: `${weightedLength} of 280 weighted characters` }];
+}
+
+function parseCommandLine(argumentList) {
+  const channelIndex = argumentList.indexOf("--channel");
+  const channel = channelIndex === -1 ? null : argumentList[channelIndex + 1] ?? "";
+  const optionIndexes = new Set([argumentList.indexOf("--longform"), channelIndex, channelIndex === -1 ? -1 : channelIndex + 1]);
+  return { isLongform: argumentList.includes("--longform"), channel, draftPaths: argumentList.filter((_, argumentIndex) => !optionIndexes.has(argumentIndex)) };
+}
+
+async function runCommandLine(argumentList) {
+  const { isLongform, channel, draftPaths } = parseCommandLine(argumentList);
+  if (channel !== null && !Object.hasOwn(CHANNEL_LENGTH_CHECKS, channel)) {
+    console.error(`unknown --channel ${channel}; known: ${Object.keys(CHANNEL_LENGTH_CHECKS).join(", ")}`);
+    process.exitCode = 2;
+    return;
+  }
   const draftSources = draftPaths.length > 0 ? draftPaths : [0];
-  const flags = draftSources.flatMap((source) => lintDraft(fs.readFileSync(source, "utf8"), { isLongform }).map((flag) => ({ ...flag, source })));
+  const flagsBySource = await Promise.all(draftSources.map(async (source) => {
+    const draft = fs.readFileSync(source, "utf8");
+    const channelFlags = channel === null ? [] : await CHANNEL_LENGTH_CHECKS[channel](draft);
+    return [...channelFlags, ...lintDraft(draft, { isLongform })].map((flag) => ({ ...flag, source }));
+  }));
+  const flags = flagsBySource.flat();
   for (const flag of flags) console.log(`${draftPaths.length > 1 ? `${flag.source}:` : ""}${flag.line}: ${flag.rule}: ${flag.text}`);
   if (flags.some((flag) => flag.rule === "comma-splice")) console.log("comma-splice: delete the whole sentence. A spliced line is usually a fluff acknowledgement, and splitting it with a period or joining it with 'and' keeps the fluff. Rewrite it only when it carries a fact the reader needs.");
   if (flags.some((flag) => flag.rule === "teaser")) console.log("teaser: delete the whole sentence. It announces a reason without giving one, so open the next sentence with the reason itself.");
   if (flags.some((flag) => flag.rule === "kicker")) console.log("kicker: end the sentence at the fact. Delete the clause after ', and' or state its fact plainly in a sentence of its own.");
   if (flags.some((flag) => flag.rule === "engagement-bait")) console.log("engagement-bait: delete the sentence. Asking for the like or share reads as bait, so let the post earn the reply.");
   if (flags.some((flag) => flag.rule === "commit-reference")) console.log("commit-reference: drop the commit hash. The reader sees the change on the PR, and a hash in prose is noise to them.");
+  if (flags.some((flag) => flag.rule === "x-length")) console.log("x-length: X counts every link and bare domain as 23 characters. Cut a repeated link or a sentence until the post fits 280.");
   if (flags.some((flag) => flag.rule === "message-length")) console.log(`message-length: a casual reply stays one short paragraph of at most ${MESSAGE_WORD_CAP} words and ${MESSAGE_CODE_SPAN_CAP} code span. Cut the caveats and commands the reader did not ask for, or split the reply into a short answer and a follow-up.`);
   console.log(`${flags.length} flag(s). Delete or rewrite each flagged sentence and rerun until 0.`);
   process.exitCode = flags.length > 0 ? 1 : 0;
 }
 
 const isRunDirectly = Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url));
-if (isRunDirectly) runCommandLine(process.argv.slice(2));
+if (isRunDirectly) await runCommandLine(process.argv.slice(2));

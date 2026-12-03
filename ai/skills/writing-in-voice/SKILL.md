@@ -39,4 +39,4 @@ Docs reviewers call the last four "Claudish" and send the page back.
 
 ## Scripts
 
-- `scripts/lint-draft.mjs`: run `node ~/.claude/skills/writing-in-voice/scripts/lint-draft.mjs <draft-file>` (or pipe the draft on stdin) on every draft before showing or sending it, adding `--longform` on the published path, and rewrite or delete each flagged sentence as its output says until it exits 0.
+- `scripts/lint-draft.mjs`: run `node ~/.claude/skills/writing-in-voice/scripts/lint-draft.mjs <draft-file>` (or pipe the draft on stdin) on every draft before showing or sending it, adding `--longform` on the published path and `--channel x` for a post bound for X, which counts each link as X does and fails over 280, and rewrite or delete each flagged sentence as its output says until it exits 0.

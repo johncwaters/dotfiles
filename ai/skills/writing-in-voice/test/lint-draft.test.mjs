@@ -68,3 +68,12 @@ test("shared voice rules flag on every draft and long-form rules only with --lon
   assert.match(lintDraft("Fixed in 870facd.").stdout, /commit-reference: drop the commit hash/);
   assert.equal(lintDraft("Fixed. It shipped in 2026 with 1234567 rows over a decade, see [the run](https://github.com/o/r/commit/870facd4c0) and https://github.com/o/r/commits?sha=870facd4c0. Person 550e8400-e29b-41d4-a716-446655440000 has event 0190a1b2c3d4e5f6.", "--longform").exitCode, 0);
 });
+
+test("an X post counts each link as X does, so a repeated link pushes it over 280", () => {
+  const xPost = "The bottom of posthog.com/learn now lists forum questions nobody in the community has answered yet.\n\nOne up there right now: \"Are feature flags worth it for a tiny student-run app?\"\n\nIf you've read the feature flags pocket guide, you can probably answer it.\n";
+  assert.equal(lintDraft(xPost, "--longform", "--channel", "x").exitCode, 0);
+  const withTrailingLink = lintDraft(`${xPost}\nposthog.com/learn\n`, "--longform", "--channel", "x");
+  assert.deepEqual(withTrailingLink.rules, ["x-length"]);
+  assert.match(withTrailingLink.stdout, /288 of 280 weighted characters/);
+  assert.equal(lintDraft(xPost, "--channel", "bluesky").exitCode, 2);
+});
