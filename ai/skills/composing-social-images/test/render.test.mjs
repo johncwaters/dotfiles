@@ -420,6 +420,31 @@ test('outside a git repository code files may not be dotfiles', (context) => {
     for (const file of ['.env', '.config/settings.ts']) assert.throws(() => readCodeSlot({ ...code, file }, manifestDirectory), /dotfile/)
 })
 
+test('a screenshot covering under half the canvas is refused while one filling it passes', async () => {
+    const createImagePage = (renderedWidth, renderedHeight) => ({
+        evaluate: (callback, parameters) => runInNewContext(`(${callback.toString()})(parameters)`, {
+            parameters,
+            document: {
+                fonts: [], body: {},
+                images: [{ src: 'ui.png', naturalWidth: renderedWidth * 2, naturalHeight: renderedHeight * 2, decode: async () => {}, getBoundingClientRect: () => ({ width: renderedWidth, height: renderedHeight }) }],
+                querySelectorAll: () => [],
+                createTreeWalker: () => ({ nextNode: () => false }),
+            },
+            NodeFilter: { SHOW_TEXT: 4 },
+            getComputedStyle: () => ({ width: `${renderedWidth}px`, height: `${renderedHeight}px`, paddingLeft: '0', paddingRight: '0', paddingTop: '0', paddingBottom: '0', borderLeftWidth: '0', borderRightWidth: '0', borderTopWidth: '0', borderBottomWidth: '0', boxSizing: 'border-box', objectFit: 'fill' }),
+        }),
+    })
+    const landscape = placements.landscape
+    const canvasWidth = landscape.width / 2
+    const canvasHeight = landscape.height / 2
+    assert.match((await collectPageViolations(createImagePage(canvasWidth * 0.55, canvasHeight * 0.56), landscape, 2, 'screenshot'))[0], /screenshot covers \d+% of the safe area its aspect ratio can fill, under 75%/)
+    assert.equal((await collectPageViolations(createImagePage(canvasWidth * 0.55, canvasHeight * 0.56), landscape, 2, 'hook')).length, 0)
+    assert.equal((await collectPageViolations(createImagePage(canvasWidth * 0.71, canvasHeight * 0.92), landscape, 2, 'screenshot')).length, 0)
+    const portrait = placements['instagram-portrait']
+    const wideWindowOnPortrait = createImagePage(portrait.width / 2 * 0.88, portrait.width / 2 * 0.88 / 1.6)
+    assert.equal((await collectPageViolations(wideWindowOnPortrait, portrait, 2, 'screenshot')).length, 0)
+})
+
 test('a renamed template copy keeps the rules of the kind it declares', () => {
     const declaredStat = '<!doctype html>\n<html lang="en" data-template="stat">'
     const statShot = { template: 'templates/launch-stat.html', vars: { figure: '3', label: 'Agents', context: 'Named CLIs' } }

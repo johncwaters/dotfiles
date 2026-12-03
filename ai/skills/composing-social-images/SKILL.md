@@ -11,7 +11,7 @@ Use only real project assets, excluding stock imagery and generated art. Depende
 2. A system font stack is not a font asset. Fetch the OFL webfont from `@fontsource/<family>` on npm or the foundry's release into `marketing/social/fonts/`; keep its license beside it and point brand.json at the files and their actual weights. Code blocks use an optional `mono` role, so give code-heavy brands a monospace font file there. Keep branded renders on their supplied font assets, with machine-font fallback excluded.
 3. Prefer the project's own deterministic screenshot tooling: an isolated instance plus replayed or fixture data. If unavailable, extract representative frames from committed demo media. Record the path used. Capture only real UI.
    Capture at 2x or crop less; scale images only downward; render.mjs caps image enlargement at 1.25x output pixels.
-4. Copy the selected templates into `marketing/social/templates/`, keeping each `<html data-template="...">` kind even when renaming; validation rules follow that kind, not the file name. Asset and code paths are relative to the manifest and must remain inside the git top-level. Use README/PRODUCT/CHANGELOG wording for claims; use only evidenced numbers, testimonials and carbon unit counts. Stat figures require a cited repo fact in `source`. Release version, date and highlights come from CHANGELOG or release notes.
+4. Copy the selected templates into `marketing/social/templates/`, keeping each `<html data-template="...">` kind even when renaming; validation rules follow that kind, not the file name. Asset and code paths are relative to the manifest and stay inside its git top-level, or inside the manifest's folder when it is in no git repo, so a scratch folder needs no `git init`; there, a code excerpt may not be a dotfile. Use README/PRODUCT/CHANGELOG wording for claims; use only evidenced numbers, testimonials and carbon unit counts. Stat figures require a cited repo fact in `source`. Release version, date and highlights come from CHANGELOG or release notes.
 5. Write `marketing/social/manifest.json`. One hook belongs on an image; longer copy belongs in the post caption. Use `carousel.html` throughout a set for structural continuity; slide 1 is the hook. It accepts `items` and `code`/`command`. When a CTA must use `code.html`, keep its matching carousel frame and the same placement, slide pair, margins and type ramp.
 
 ```json
@@ -31,7 +31,8 @@ Use only real project assets, excluding stock imagery and generated art. Depende
 Template picker:
 - [hook.html](templates/hook.html): a single hook with eyebrow, headline, subline and optional image.
 - [carousel.html](templates/carousel.html): a continuous slide set; `slideNumber`/`slideCount` (1-20), eyebrow, headline, subline, optional image, items or code; swipe cue only on slide 1.
-- [screenshot.html](templates/screenshot.html): real UI with headline and supporting copy; `deviceFrame: true` only for an inset.
+- [window.html](templates/window.html): the default for showing a UI change; the real UI window fills the canvas on a brand gradient, with no copy, since the post caption carries it.
+- [screenshot.html](templates/screenshot.html): real UI with headline and supporting copy; `deviceFrame: true` only for an inset. A screenshot-kind render whose UI covers under three quarters of the safe area its aspect ratio can fill is refused.
 - [stat.html](templates/stat.html): a cited repo figure (`figure`, `label`, `context`); `source` is mandatory.
 - [features.html](templates/features.html): headline and `items`, 2-4 short strings.
 - [code.html](templates/code.html): real code/terminal excerpt or quickstart command, with headline and supporting copy.

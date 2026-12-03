@@ -29,6 +29,8 @@ function isInsideProjectRoot(manifestDirectory, localPath) {
 
 export const maxCodeLines = 12
 
+export const minScreenshotCoverage = 0.75
+
 export const templateKinds = Object.freeze(['hook', 'carousel', 'screenshot', 'stat', 'features', 'code', 'release', 'chart'])
 
 const chartWordCaps = Object.freeze({ headline: 8, subline: 10, note: 8, label: 3 })
@@ -450,7 +452,20 @@ async function fitCodeSlots(page, placement, scale) {
     return fittedFonts.flatMap((font) => font.fits ? [] : [`code cannot fit without text below the ${placement.minTextPx}px placement minimum; add explicit newlines`])
 }
 
-export async function collectPageViolations(page, placement, scale) {
+export function buildScreenshotCoverageViolations(images, placement, scale) {
+    const largestImage = images.reduce((largest, image) => (largest && largest.renderedArea >= image.renderedArea ? largest : image), undefined)
+    if (!largestImage) return []
+    const imageAspect = largestImage.naturalWidth / largestImage.naturalHeight
+    const safeWidth = placement.width - placement.safeInsets.left - placement.safeInsets.right
+    const safeHeight = placement.height - placement.safeInsets.top - placement.safeInsets.bottom
+    const safeAspect = safeWidth / safeHeight
+    const reachableArea = safeWidth * safeHeight * Math.min(imageAspect / safeAspect, safeAspect / imageAspect)
+    const coverageOfReachable = images.reduce((coveredArea, image) => coveredArea + image.renderedArea, 0) * scale * scale / reachableArea
+    if (coverageOfReachable >= minScreenshotCoverage) return []
+    return [`screenshot covers ${Math.round(coverageOfReachable * 100)}% of the safe area its aspect ratio can fill, under ${minScreenshotCoverage * 100}%; give the UI the canvas with templates/window.html`]
+}
+
+export async function collectPageViolations(page, placement, scale, templateKind) {
     const inspection = await page.evaluate(async ({ minTextPx, scale, safeInsets, maxCodeLines, isCopyFree }) => {
         const violations = []
         const images = []
@@ -472,7 +487,7 @@ export async function collectPageViolations(page, placement, scale) {
             const verticalInsets = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
             const width = parseFloat(style.width) - (style.boxSizing === 'border-box' ? horizontalInsets : 0)
             const height = parseFloat(style.height) - (style.boxSizing === 'border-box' ? verticalInsets : 0)
-            images.push({ source: image.currentSrc || image.src, width, height, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight, objectFit: style.objectFit, deviceScaleFactor: scale, transformScaleX: rectangle.width / (width + horizontalInsets), transformScaleY: rectangle.height / (height + verticalInsets) })
+            images.push({ source: image.currentSrc || image.src, renderedArea: rectangle.width * rectangle.height, width, height, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight, objectFit: style.objectFit, deviceScaleFactor: scale, transformScaleX: rectangle.width / (width + horizontalInsets), transformScaleY: rectangle.height / (height + verticalInsets) })
         }
         for (const element of document.querySelectorAll('[data-slot-code]')) {
             if (!element.textContent.trim()) continue
@@ -535,6 +550,7 @@ export async function collectPageViolations(page, placement, scale) {
         const factor = calculateImageUpscale({ ...image, isVector: isVectorImageSource(image.source) })
         if (factor > 1.25) inspection.violations.push(`image upscale ${factor.toFixed(2)}x exceeds 1.25x: ${image.source}`)
     }
+    if (templateKind === 'screenshot') inspection.violations.push(...buildScreenshotCoverageViolations(inspection.images, placement, scale))
     return inspection.violations
 }
 
@@ -558,11 +574,12 @@ export async function renderManifest(manifestPath, { safeZones = false, sheet = 
             try {
                 await context.route(/^https?:\/\//, (route) => route.abort())
                 const page = await context.newPage()
-                await page.goto(pathToFileURL(resolveInsideProjectRoot(manifestDirectory, shot.template)).href, { waitUntil: 'load' })
+                const templatePath = resolveInsideProjectRoot(manifestDirectory, shot.template)
+                await page.goto(pathToFileURL(templatePath).href, { waitUntil: 'load' })
                 await preparePage(page, { brand, placement, scale, manifestDirectory, shot, safeZones })
                 await page.evaluate(() => document.fonts.ready)
                 const codeViolations = await fitCodeSlots(page, placement, scale)
-                const pageViolations = [...codeViolations, ...await collectPageViolations(page, placement, scale)]
+                const pageViolations = [...codeViolations, ...await collectPageViolations(page, placement, scale, readTemplateKind(readFileSync(templatePath, 'utf8'), shot.template))]
                 if (pageViolations.length) {
                     violations.push(...pageViolations.map((violation) => `${shot.out}: ${violation}`))
                     continue

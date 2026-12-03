@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en" data-template="screenshot">
+<head>
+<meta charset="utf-8">
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; width: var(--canvas-width, 540px); height: var(--canvas-height, 675px); overflow: hidden; }
+body { background: linear-gradient(180deg, var(--brand-background, #f7f5ef) 0%, color-mix(in srgb, var(--brand-background, #f7f5ef) 86%, var(--brand-ink, #242321)) 45%, color-mix(in srgb, var(--brand-background, #f7f5ef) 70%, var(--brand-ink, #242321)) 100%); }
+main { position: absolute; inset: 0; padding: max(var(--safe-top, 0px), calc(var(--canvas-height, 675px) * .06)) max(var(--safe-right, 0px), calc(var(--canvas-width, 540px) * .04)) max(var(--safe-bottom, 0px), calc(var(--canvas-height, 675px) * .06)) max(var(--safe-left, 0px), calc(var(--canvas-width, 540px) * .04)); display: flex; align-items: center; justify-content: center; }
+figure { margin: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.screenshot { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; border-radius: 16px; box-shadow: 0 2px 6px color-mix(in srgb, var(--brand-ink, #242321) 18%, transparent), 0 24px 60px color-mix(in srgb, var(--brand-ink, #242321) 28%, transparent); }
+</style>
+</head>
+<body>
+<main>
+<figure><img class="screenshot" data-slot="image" alt=""></figure>
+</main>
+</body>
+</html>
