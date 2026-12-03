@@ -19,11 +19,11 @@ Running this skill on named PRs is the carbon unit's explicit approval to merge 
 
 ## Step 2: Hand each PR to a child
 
-The invoking chat is the coordinator. With Glimmervoid present, spawn one child per PR or stack through its `session` tool (`spawn`, done line `<ref> merged`) with this prompt:
+The invoking chat is the coordinator. Decide who works each PR or stack once, when it enters the run, and keep that choice until it merges. With Glimmervoid present and two or more PRs or stacks held at that moment, spawn a child for it through its `session` tool (`spawn`, done line `<ref> merged`) with this prompt:
 
 `Run /shepherding-prs as the child for <ref>. Merge approved by the carbon unit for <ref> in the coordinator chat. Start with glimmervoid checkout <owner/repo>, gh pr checkout <n>, glimmervoid link-pr <url>. Send the coordinator one status line per pass, and end with "merged <sha>" or "handBack: <decision>".`
 
-A child skips Steps 1, 2, and 4: it runs Step 3 and Step 5 for its own PR and reports with `send`. Without Glimmervoid, the coordinator runs Step 3 for every PR itself, one after another.
+A child skips Steps 1, 2, and 4: it runs Step 3 and Step 5 for its own PR and reports with `send`. The coordinator runs Step 3 itself, one after another, for every PR given no child: one PR or one stack held alone, or any PR without Glimmervoid.
 
 ## Step 3: Run a pass
 
