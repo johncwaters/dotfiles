@@ -120,7 +120,7 @@ queryBrewUpgrades() {
     hasBrewUpgradeQueryFailed=1
     return 0
   fi
-  if ! outdatedPackages="$("$brewCommand" outdated --json=v2 2>/dev/null)"; then
+  if ! outdatedPackages="$(env -u HOMEBREW_UPGRADE_GREEDY -u HOMEBREW_UPGRADE_GREEDY_CASKS HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS=1 "$brewCommand" outdated --json=v2 2>/dev/null)"; then
     hasBrewUpgradeQueryFailed=1
     return 0
   fi
