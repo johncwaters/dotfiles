@@ -688,9 +688,9 @@ check "work-server installs every settings hook at a present script" settingsHoo
 check "work-server inherits work rules for Claude" \
   test "$(readlink "$sandbox/.claude/AGENTS.profile.md")" = "$sandbox/.dotfiles/profiles/work/AGENTS.md"
 check "work-server inherits work rules for Codex" \
-  grep -q 'Prefer working in a dedicated git worktree' "$sandbox/.codex/AGENTS.md"
+  grep -q 'open PRs in the PostHog org' "$sandbox/.codex/AGENTS.md"
 check "work-server renders shared and work rules for agy as a plain file" \
-  bash -c '[[ -f "$1" && ! -L "$1" ]] && grep -q "Prefer working in a dedicated git worktree" "$1" && grep -qF "$(head -1 "$2")" "$1"' _ "$sandbox/.gemini/AGENTS.md" "$stagedRepo/ai/AGENTS.md"
+  bash -c '[[ -f "$1" && ! -L "$1" ]] && grep -q "open PRs in the PostHog org" "$1" && grep -qF "$(head -1 "$2")" "$1"' _ "$sandbox/.gemini/AGENTS.md" "$stagedRepo/ai/AGENTS.md"
 check "agy's rendered rules end with its tool map for the Claude tools skills name" \
   bash -c '[[ "$(tail -n 1 "$1")" == "</agy_tools>" ]] && grep -q "invoke_subagent" "$1"' _ "$sandbox/.gemini/AGENTS.md"
 check "agy reaches the workflow bridge at the ScriptPath its tool map names" \
