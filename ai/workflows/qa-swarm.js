@@ -359,11 +359,13 @@ function ruleLaneFilesFrom(ruleLanes) {
   return new Map(ruleLaneNames.map((laneName) => [laneName, (filesByLane[laneName] || []).map(normalizeFilePath)]))
 }
 
+const laneTempRule = 'Temp rule for every lane: write to, edit and run only files the lane created itself, by the exact path its own mktemp printed. Never glob a temp folder for a file to edit or run.'
+
 function proofRunClauseFor(reviewCmd) {
   if (/^git diff \w+ [0-9a-f]+$/.test(reviewCmd)) {
-    return 'Run commands in the repo, whose working tree that pin was taken from, never a browser harness or whole suite.'
+    return `Run commands in the repo, whose working tree that pin was taken from, never a browser harness or whole suite. ${laneTempRule}`
   }
-  return 'This diff is somebody else\'s change, so execute none of its code and extract nothing: prove by quoted lines read with git show <head>:<path>, or by searches.'
+  return `This diff is somebody else's change, so execute none of its code and extract nothing: prove by quoted lines read with git show <head>:<path>, or by searches. ${laneTempRule}`
 }
 
 function buildLanePrompt(laneName, matchedFiles, reviewedFileNames, reviewCmd) {
