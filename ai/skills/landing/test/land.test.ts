@@ -945,12 +945,18 @@ test("a spec lands live: refused unreviewed, ticket commits scoped to the stamp,
     assert.match(String(unwritableLedgerLanding.result.warnings), /review ledger not written/);
     assert.equal(gitOutput(origin, ["rev-parse", "main"]), mainBeforeSpec);
 
+    const strayBlockedLanding = landUnstamped(local, ["--promote"], VALID_MESSAGE);
+    assert.equal(strayBlockedLanding.result.outcome, "UNTRACKED_OUTSIDE_STAMP");
+    assert.deepEqual(strayBlockedLanding.result.files, ["stray.txt"]);
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), mainBeforeSpec);
+    fs.rmSync(path.join(local, "stray.txt"));
     const intentLanding = landUnstamped(local, ["--promote"], VALID_MESSAGE);
     assert.equal(intentLanding.result.outcome, "NOTHING_TO_COMMIT");
     assert.equal(gitOutput(origin, ["show", "main:ticket.txt"]), "first ticket\nsecond ticket, edited after review");
     assert.equal(gitOutput(origin, ["rev-list", "--count", `${mainBeforeSpec}..main`]), "2");
 
     writeFile(local, "VERSION", "1.1.0\n");
+    writeFile(local, "stray.txt", "never reviewed\n");
     assert.equal(writeReleaseStamp(["VERSION"]).status, 2);
     fs.rmSync(path.join(local, "stray.txt"));
     assert.equal(writeReleaseStamp(["VERSION"]).status, 0);

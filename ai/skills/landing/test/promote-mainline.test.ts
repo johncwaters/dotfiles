@@ -846,15 +846,31 @@ function advanceOriginMain(seed: string, filePath: string): void {
   runGit(seed, ["push", "-q", "origin", "main"]);
 }
 
-test("promotion rebases past another ticket's uncommitted files left outside the stamped paths", () => {
+test("promotion refuses a new file outside the stamped paths, untracked or staged, then once it is ignored rebases past another ticket's uncommitted files", () => {
   const { origin, seed, local } = seedOrigin();
   try {
     commitFile(local, "other-ticket.txt", "committed\n", "other ticket base");
     advanceOriginMain(seed, "mainline.txt");
+    const mainBeforeLanding = gitOutput(origin, ["rev-parse", "main"]);
     writeFile(local, "other-ticket.txt", "committed\nin progress\n");
     writeFile(local, "other-ticket-new.txt", "untracked\n");
     writeFile(local, "base.txt", "base\nfeature change\n");
 
+    const refused = land(local, ["--promote", "--paths", "base.txt"], VALID_MESSAGE);
+
+    assert.equal(refused.result.outcome, "UNTRACKED_OUTSIDE_STAMP");
+    assert.deepEqual(refused.result.files, ["other-ticket-new.txt"]);
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), mainBeforeLanding);
+
+    runGit(local, ["add", "--", "other-ticket-new.txt"]);
+    const refusedStaged = land(local, ["--promote", "--paths", "base.txt"], VALID_MESSAGE);
+
+    assert.equal(refusedStaged.result.outcome, "UNTRACKED_OUTSIDE_STAMP");
+    assert.deepEqual(refusedStaged.result.files, ["other-ticket-new.txt"]);
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), mainBeforeLanding);
+
+    runGit(local, ["rm", "-q", "--cached", "--", "other-ticket-new.txt"]);
+    fs.appendFileSync(path.join(local, ".git", "info", "exclude"), "other-ticket-new.txt\n");
     const { result } = land(local, ["--promote", "--paths", "base.txt"], VALID_MESSAGE);
 
     assert.equal(result.outcome, "COMMITTED");

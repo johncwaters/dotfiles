@@ -31,6 +31,7 @@ import {
   pushFailed,
   pushWithheld,
   type Result,
+  untrackedOutsideStamp,
 } from "./lib/outcome.ts";
 import {
   configuredMainline,
@@ -241,6 +242,10 @@ class Landing {
     this.landedStamp = verification.stamp;
     this.scopePaths = withNewJournalFiles(this.git, this.stampedPaths);
     const { untracked } = computeScope(this.git, this.scopePaths);
+    const newFilesLeftBehind = this.newFilesLeftBehindOnPromotion(untracked, this.git.diffNameOnly({ cached: true, paths: this.scopePaths }));
+    if (newFilesLeftBehind.length > 0) {
+      return untrackedOutsideStamp({ files: newFilesLeftBehind, warnings: this.warnings });
+    }
 
     const commitOutcome = this.commit(message, untracked);
     if (commitOutcome) {
@@ -293,6 +298,15 @@ class Landing {
     this.warnings.push("journal follower started: lands the next .coherence run journal within 30 minutes unless other files are uncommitted");
   }
 
+  private newFilesLeftBehindOnPromotion(landedUntracked: string[], landedStagedFiles: string[]): string[] {
+    if (!this.config.promote) {
+      return [];
+    }
+    const untrackedLeftBehind = computeScope(this.git, []).untracked.filter((filePath) => !landedUntracked.includes(filePath));
+    const stagedAdditionsLeftBehind = this.git.stagedAdditions().filter((filePath) => !isDenylisted(filePath) && !landedStagedFiles.includes(filePath));
+    return [...untrackedLeftBehind, ...stagedAdditionsLeftBehind];
+  }
+
   private landNothing(): Result {
     if (!this.config.promote) {
       const pushOutcome = this.pushFeatureBranch();
@@ -300,6 +314,10 @@ class Landing {
         return this.failure(pushOutcome);
       }
       return nothingToCommit({ branchPushed: this.pushed, warnings: this.warnings });
+    }
+    const newFilesLeftBehind = this.newFilesLeftBehindOnPromotion([], []);
+    if (newFilesLeftBehind.length > 0) {
+      return untrackedOutsideStamp({ files: newFilesLeftBehind, warnings: this.warnings });
     }
     const promoteOutcome = this.promote();
     if (promoteOutcome) {
