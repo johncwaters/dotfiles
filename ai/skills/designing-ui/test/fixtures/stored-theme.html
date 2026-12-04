@@ -1,0 +1,8 @@
+<!doctype html>
+<html><head><style>
+body.theme-light { background: #ffffff; color: #111111; }
+body.theme-dark { background: #111111; color: #eeeeee; }
+</style></head><body>
+<script>document.body.className = JSON.parse(localStorage.getItem('app-prefs') ?? '{}').themeId === 'light' ? 'theme-light' : 'theme-dark'</script>
+<p>theme from stored prefs only</p>
+</body></html>

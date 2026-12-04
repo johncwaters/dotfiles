@@ -1,5 +1,5 @@
 <!doctype html>
-<html><body>
+<html><head><style>@media (prefers-color-scheme: dark) { body { background: #111111; color: #eeeeee } }</style></head><body>
 <div style="display:flex;gap:8px"><button id="save" style="width:12rem" onclick="document.getElementById('status').textContent='Saving'; fetch('https://example.invalid/api/items').then((response) => { document.getElementById('status').textContent = 'Saved ' + response.status }, () => { document.getElementById('status').textContent = 'Offline' })">Save</button><div>next</div></div>
 <p id="status" style="min-height:1.5em"></p>
 <p>content below</p>

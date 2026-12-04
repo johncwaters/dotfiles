@@ -43,3 +43,26 @@ test("a late insert, a click-widened button label, and lazy content below the fo
     }
   }
 });
+
+test("a page themed only from localStorage is refused as one theme measured twice until each mode's stored theme is seeded, and --one-theme walks it once per width", (context) => {
+  const reportDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "layout-shift-theme-"));
+  context.after(() => fs.rmSync(reportDirectory, { recursive: true, force: true }));
+  const fixtureUrl = new URL("stored-theme.html", fixturesDirectory).href;
+  const walk = (extraArguments) => spawnSync(process.execPath, [layoutShiftScript, "--url", fixtureUrl, "--settle-ms", "1000", ...extraArguments], { encoding: "utf8" });
+  const unseededReport = path.join(reportDirectory, "unseeded.json");
+  const unseeded = walk(["--report", unseededReport]);
+  assert.equal(unseeded.status, 3, unseeded.stdout + unseeded.stderr);
+  assert.match(unseeded.stderr, /same colors at 640 and 1440 wide.*--theme-storage.*--one-theme/);
+  assert.equal(fs.existsSync(unseededReport), false);
+  const themeStoragePath = path.join(reportDirectory, "theme-storage.json");
+  fs.writeFileSync(themeStoragePath, JSON.stringify({ light: { "app-prefs": { themeId: "light" } }, dark: { "app-prefs": { themeId: "dark" } } }));
+  const seededReport = path.join(reportDirectory, "seeded.json");
+  const seeded = walk(["--theme-storage", themeStoragePath, "--report", seededReport]);
+  assert.equal(seeded.status, 0, seeded.stdout + seeded.stderr);
+  const lightScreenshot = fs.readFileSync(path.join(reportDirectory, "seeded-640-light.png"));
+  assert.ok(!lightScreenshot.equals(fs.readFileSync(path.join(reportDirectory, "seeded-640-dark.png"))));
+  const oneThemeReport = path.join(reportDirectory, "one.json");
+  const oneTheme = walk(["--one-theme", "--report", oneThemeReport]);
+  assert.equal(oneTheme.status, 0, oneTheme.stdout + oneTheme.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(oneThemeReport, "utf8")).screenshots.map((screenshot) => path.basename(screenshot)).sort(), ["one-1440-one-theme.png", "one-640-one-theme.png"]);
+});
