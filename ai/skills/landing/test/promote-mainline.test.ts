@@ -916,6 +916,110 @@ test("promotion refuses a new file, a tracked edit or a move's deleted side outs
   }
 });
 
+test("promotion refuses before moving the checkout over an ignored file mainline now tracks, names it, keeps an ignored file already holding mainline's content, and once it is moved out promotes the landed commit", () => {
+  const { origin, seed, local } = seedOrigin();
+  try {
+    fs.appendFileSync(path.join(local, ".git", "info", "exclude"), "cache.txt\nsame.txt\n");
+    writeFile(local, "cache.txt", "local ignored\n");
+    writeFile(local, "same.txt", "same\n");
+    runGit(seed, ["checkout", "-q", "main"]);
+    commitFile(seed, "cache.txt", "mainline tracked\n", "mainline tracks cache");
+    commitFile(seed, "same.txt", "same\n", "mainline tracks same");
+    runGit(seed, ["push", "-q", "origin", "main"]);
+    const mainBeforeLanding = gitOutput(origin, ["rev-parse", "main"]);
+    writeFile(local, "base.txt", "base\nfeature change\n");
+
+    const refused = land(local, ["--promote", "--paths", "base.txt"], VALID_MESSAGE);
+
+    assert.equal(refused.result.outcome, "IGNORED_FILES_IN_THE_WAY");
+    assert.equal(refused.code, 37);
+    assert.deepEqual(refused.result.files, [path.join(fs.realpathSync(local), "cache.txt")]);
+    assert.equal(fs.readFileSync(path.join(local, "cache.txt"), "utf8"), "local ignored\n");
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), mainBeforeLanding);
+
+    fs.renameSync(path.join(local, "cache.txt"), path.join(path.dirname(local), "cache.txt"));
+    const { result } = landUnstamped(local, ["--promote"], "");
+
+    assert.equal(result.outcome, "NOTHING_TO_COMMIT");
+    assert.deepEqual(result.promoted, ["main"]);
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), gitOutput(local, ["rev-parse", "HEAD"]));
+    assert.equal(fs.readFileSync(path.join(local, "same.txt"), "utf8"), "same\n");
+  } finally {
+    cleanup(origin, seed, local);
+  }
+});
+
+test("promotion refuses before pushing when the mainline's holding worktree has an ignored folder where the landing adds a file", () => {
+  const { origin, seed, local } = seedOrigin();
+  const holder = cloneRepo(origin);
+  const session = path.join(path.dirname(holder), "session");
+  try {
+    runGit(holder, ["worktree", "add", "-b", "feature", session, "origin/feature"]);
+    writeFile(holder, ".gitignore", "cache\n.gitignore\n");
+    writeFile(holder, "cache/kept.txt", "holder ignored\n");
+    const mainBeforeLanding = gitOutput(origin, ["rev-parse", "main"]);
+    writeFile(session, "cache", "landed tracked\n");
+
+    const refused = land(session, ["--promote", "--paths", "cache"], VALID_MESSAGE);
+
+    assert.equal(refused.result.outcome, "IGNORED_FILES_IN_THE_WAY");
+    assert.deepEqual(refused.result.files, [path.join(fs.realpathSync(holder), "cache", "kept.txt")]);
+    assert.equal(fs.readFileSync(path.join(holder, "cache", "kept.txt"), "utf8"), "holder ignored\n");
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), mainBeforeLanding);
+    assert.equal(gitOutput(holder, ["rev-parse", "main"]), mainBeforeLanding);
+
+    fs.renameSync(path.join(holder, "cache"), path.join(path.dirname(holder), "cache-kept"));
+    const { result } = landUnstamped(session, ["--promote"], "");
+
+    assert.deepEqual(result.promoted, ["main"]);
+    assert.equal(gitOutput(holder, ["rev-parse", "main"]), gitOutput(origin, ["rev-parse", "main"]));
+    assert.equal(fs.readFileSync(path.join(holder, "cache"), "utf8"), "landed tracked\n");
+  } finally {
+    cleanup(origin, seed, local, path.dirname(holder));
+  }
+});
+
+const TREE_WRITING_GIT_ARGV = /\[[^\][]*?"(reset|merge|checkout|switch|read-tree|pull|rebase|restore|stash|apply|cherry-pick|am|clean|revert|rm|mv|checkout-index|worktree)"[^\]]*\]/g;
+
+const ARGV_THAT_CANNOT_OVERWRITE_AN_IGNORED_FILE: Record<string, string> = {
+  'lib/git.ts ["rebase", ref]': "runs only in the fresh detached worktree rebaseInTemporaryWorktree adds, which holds no ignored file",
+  'lib/git.ts ["rebase", "--abort"]': "runs only in the fresh detached worktree rebaseInTemporaryWorktree adds",
+  'land.ts ["rebase", "--continue"]': "runs only in the fresh detached worktree rebaseInTemporaryWorktree adds",
+  'lib/git.ts ["worktree", "remove", "--force", worktreePath]': "removes only the temporary rebase worktree land.ts added",
+  'lib/git.ts ["worktree", "add", "--detach", worktreePath, commit]': "creates a new folder from mktemp",
+  'lib/git.ts ["worktree", "list", "--porcelain"]': "reads only",
+  'lib/git.ts ["worktree", "prune"]': "touches only administrative files of missing worktrees",
+  'lib/changelog-merge.ts ["checkout", "--conflict=zdiff3", "--", conflictPath]': "rewrites a path the index holds as conflicted, so a tracked path, never an ignored file",
+};
+
+function isIndexOnly(argv: string): boolean {
+  return /^\["reset", "--soft"/.test(argv) || /^\["rm", "--cached"/.test(argv) || /^\["restore", "--staged"/.test(argv) || (/^\["read-tree"/.test(argv) && !argv.includes('"-u"'));
+}
+
+function sourceFilesOfTheSkill(directory: string): string[] {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      return ["test", "node_modules"].includes(entry.name) ? [] : sourceFilesOfTheSkill(entryPath);
+    }
+    return /\.(ts|mjs|js)$/.test(entry.name) ? [entryPath] : [];
+  });
+}
+
+test("only lib/tree-move.ts runs git commands that write a checked-out tree, so every move passes its ignored-file guard", () => {
+  const unguardedArgv = sourceFilesOfTheSkill(SKILL_DIR).flatMap((sourcePath) => {
+    const relativePath = path.relative(SKILL_DIR, sourcePath);
+    if (relativePath === path.join("lib", "tree-move.ts")) {
+      return [];
+    }
+    return [...fs.readFileSync(sourcePath, "utf8").matchAll(TREE_WRITING_GIT_ARGV)]
+      .map((match) => `${relativePath} ${match[0].replace(/\s+/g, " ").replace("[ ", "[").replace(" ]", "]")}`)
+      .filter((argv) => !isIndexOnly(argv.slice(argv.indexOf(" ") + 1)) && ARGV_THAT_CANNOT_OVERWRITE_AN_IGNORED_FILE[argv] === undefined);
+  });
+
+  assert.deepEqual(unguardedArgv, []);
+});
+
 test("promotion carries a grown Coherence journal that merges cleanly with mainline's change to the same journal", () => {
   const { origin, seed, local } = seedOrigin();
   try {

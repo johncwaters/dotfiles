@@ -20,6 +20,7 @@ export const EXIT_CODES = {
   SECRET_STAGED: 34,
   UNTRACKED_OUTSIDE_STAMP: 35,
   EDITED_OUTSIDE_STAMP: 36,
+  IGNORED_FILES_IN_THE_WAY: 37,
 } as const;
 
 export type OutcomeName = keyof typeof EXIT_CODES;
@@ -234,6 +235,13 @@ export const untrackedOutsideStamp = defineOutcome("UNTRACKED_OUTSIDE_STAMP", {
 export const editedOutsideStamp = defineOutcome("EDITED_OUTSIDE_STAMP", {
   files: required("stringList"),
 }, ({ files }) => ({ action: "rerun", script: "land.ts", after: `rerunning the gate with each of ${files.join(", ")} that belongs to this work in its paths, or saving the edit as a patch outside the checkout with git diff --binary HEAD -- <path> > <patch> and then undoing it with git reset -q -- <path> and git apply -R <patch>, and rerunning the covering suite, since mainline would get the tree without the edits the gate ran with` }));
+
+export const ignoredFilesInTheWay = defineOutcome("IGNORED_FILES_IN_THE_WAY", {
+  commit: optional("string"),
+  branchPushed: required("boolean"),
+  promoted: required("stringList"),
+  files: required("stringList"),
+}, ({ files }) => ({ action: "rerun", script: "land.ts", after: `moving each of ${files.join(", ")} out of its checkout, since each is an ignored file git keeps no copy of and the promotion would overwrite or delete it` }));
 
 const withheldFields = {
   commit: optional("string"),

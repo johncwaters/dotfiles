@@ -32,6 +32,7 @@ import {
   pushWithheld,
   type Result,
   editedOutsideStamp,
+  ignoredFilesInTheWay,
   untrackedOutsideStamp,
 } from "./lib/outcome.ts";
 import {
@@ -52,6 +53,13 @@ import {
   statusByBranch,
 } from "./lib/push.ts";
 import { repoRequiresSignoff } from "./lib/signoff.ts";
+import {
+  fastForwardCheckedOutTree,
+  listIgnoredFilesInTheWay,
+  moveCurrentTreeCarryingEdits,
+  resetCheckedOutTree,
+  type TreeMove,
+} from "./lib/tree-move.ts";
 import {
   branchBlockingFindings,
   clearReviewStamps,
@@ -95,7 +103,8 @@ type FailureOutcome =
   | "PROMOTE_FAILED"
   | "MAINLINE_UNVERIFIED"
   | "PROMOTE_WITHHELD"
-  | "PUSH_WITHHELD";
+  | "PUSH_WITHHELD"
+  | "IGNORED_FILES_IN_THE_WAY";
 
 const MERGE_TREE_CONFLICT_EXIT_CODE = 1;
 const WRITTEN_TREE_LINE = /^[0-9a-f]{40,64}$/;
@@ -115,6 +124,7 @@ const PARKED_OUTCOMES = new Set<FailureOutcome>([
   "PROMOTE_CONFLICT",
   "PROMOTE_FAILED",
   "MAINLINE_UNVERIFIED",
+  "IGNORED_FILES_IN_THE_WAY",
 ]);
 
 function unreviewedCommitFindings(git: Git, revisionArgs: string[]): string[] {
@@ -194,6 +204,7 @@ class Landing {
   private stampedPaths: string[] = [];
   private scopePaths: string[] = [];
   private withheldFindings: string[] = [];
+  private ignoredFilesBlockingPromotion: string[] = [];
 
   constructor(repo: string, config: Arguments) {
     this.git = new Git(repo);
@@ -378,6 +389,9 @@ class Landing {
     }
     if (outcome === "PUSH_WITHHELD") {
       return pushWithheld({ ...state, findings: this.withheldFindings });
+    }
+    if (outcome === "IGNORED_FILES_IN_THE_WAY") {
+      return ignoredFilesInTheWay({ ...state, files: this.ignoredFilesBlockingPromotion });
     }
     if (outcome === "NOTHING_TO_COMMIT") {
       return nothingToCommit({ branchPushed: this.pushed, promoted: this.promoted, warnings: this.warnings });
@@ -991,13 +1005,26 @@ class Landing {
     if (rebase.failure !== null) {
       return rebase.failure;
     }
-    const moveBranch = this.git.resetKeep(rebase.rebasedTip);
-    if (moveBranch.code !== 0 && !this.carryUncommittedOnto(rebase.rebasedTip, featureTipBeforeRebase)) {
-      const failureText = (moveBranch.stderr || moveBranch.stdout || "unknown error").trim();
+    const filesInTheWay = this.ignoredFilesThePromotionWouldLose(destination, rebase.rebasedTip);
+    if (filesInTheWay === null) {
+      this.warnings.push(`could not list the ignored files promoting ${source} onto ${destination} would overwrite; promotion stopped`);
+      return "PROMOTE_FAILED";
+    }
+    if (filesInTheWay.length > 0) {
+      return this.refuseForIgnoredFiles(filesInTheWay);
+    }
+    const moveBranch = moveCurrentTreeCarryingEdits(this.git, rebase.rebasedTip, featureTipBeforeRebase);
+    if (moveBranch.outcome === "ignoredFilesInTheWay") {
+      return this.refuseForIgnoredFiles(moveBranch.files);
+    }
+    if (moveBranch.outcome === "failed") {
       this.warnings.push(
-        `could not move ${source} onto its rebase over ${destination} without overwriting uncommitted changes; promotion stopped: ${failureText}`,
+        `could not move ${source} onto its rebase over ${destination} without overwriting uncommitted changes; promotion stopped: ${moveBranch.failureText}`,
       );
       return "PROMOTE_FAILED";
+    }
+    if (moveBranch.warning !== null) {
+      this.warnings.push(moveBranch.warning);
     }
     if (this.commitHash !== null) {
       this.commitHash = rebase.rebasedTip;
@@ -1009,50 +1036,36 @@ class Landing {
     return this.fastForwardDestination(source, destination);
   }
 
-  private carryUncommittedOnto(rebasedTip: string, featureTip: string): boolean {
-    const scratchDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "commit-skill-snapshot-"));
-    try {
-      return this.carryUncommittedWith(rebasedTip, featureTip, path.join(scratchDirectory, "index"));
-    } finally {
-      fs.rmSync(scratchDirectory, { recursive: true, force: true });
+  private ignoredFilesThePromotionWouldLose(destination: string, rebasedTip: string): string[] | null {
+    const featureFiles = listIgnoredFilesInTheWay(this.git, this.git.repo, rebasedTip);
+    const holder = this.holderThatWouldFastForward(destination, rebasedTip);
+    const holderFiles = holder === null ? [] : listIgnoredFilesInTheWay(this.git, holder, rebasedTip);
+    if (featureFiles === null || holderFiles === null) {
+      return null;
     }
+    return [...featureFiles, ...holderFiles];
   }
 
-  private carryUncommittedWith(rebasedTip: string, featureTip: string, scratchIndexPath: string): boolean {
-    const uncommittedTree = this.git.workingTreeOid(scratchIndexPath);
-    if (uncommittedTree === null) {
-      return false;
+  private holderThatWouldFastForward(destination: string, tip: string): string | null {
+    const worktrees = this.git.worktreeListPorcelain();
+    const holder = worktrees.code === 0 ? findWorktreeForBranch(worktrees.stdout, destination) : null;
+    if (holder === null) {
+      return null;
     }
-    const snapshot = this.git.commitTree(uncommittedTree, featureTip, "land.ts uncommitted snapshot");
-    if (snapshot === null) {
-      return false;
+    const holderTip = this.git.revParseHeadIn(holder);
+    if (holderTip === null || holderTip === tip || !this.git.isAncestor(holderTip, tip)) {
+      return null;
     }
-    const rebasedTree = this.git.treeOid(rebasedTip);
-    const rebasedOverFeature = rebasedTree === null ? null : this.git.commitTree(rebasedTree, featureTip, "land.ts rebased tree over the feature tip");
-    if (rebasedOverFeature === null) {
-      return false;
+    if (!this.isHolderWritable(holder, tip, destination)) {
+      return null;
     }
-    const merged = this.git.mergeTree(rebasedOverFeature, snapshot);
-    if (merged.code !== 0) {
-      return false;
-    }
-    const mergedTree = (merged.stdout.split("\n")[0] ?? "").trim();
-    const mainlineChangedPaths = this.git.changedPathsBetween(uncommittedTree, mergedTree);
-    if (mainlineChangedPaths === null) {
-      return false;
-    }
-    if (this.git.workingTreeOid(scratchIndexPath) !== uncommittedTree) {
-      return false;
-    }
-    if (this.git.resetMixed(rebasedTip).code !== 0) {
-      return false;
-    }
-    if (mainlineChangedPaths.length > 0 && this.git.restoreWorkingTreeFrom(mergedTree, mainlineChangedPaths).code !== 0) {
-      this.warnings.push(`the branch moved to ${rebasedTip} but mainline's changes to uncommitted files were not written; the uncommitted snapshot is ${snapshot}`);
-      return true;
-    }
-    this.warnings.push("uncommitted changes outside the stamped paths were carried onto the promoted branch and left unstaged");
-    return true;
+    const hasUncommittedChanges = this.git.statusShortIn(holder).some((line) => !line.startsWith("??"));
+    return hasUncommittedChanges ? null : holder;
+  }
+
+  private refuseForIgnoredFiles(files: string[]): FailureOutcome {
+    this.ignoredFilesBlockingPromotion = files;
+    return "IGNORED_FILES_IN_THE_WAY";
   }
 
   private rebaseInTemporaryWorktree(
@@ -1195,15 +1208,29 @@ class Landing {
       this.warnings.push(`local ${mainline} moved in ${holder} during the rescue; nothing was reset, so a rerun rescues its new tip`);
       return "PROMOTE_FAILED";
     }
-    const reset = holder === null
-      ? this.git.updateRef(`refs/heads/${mainline}`, remoteTip, localTip)
-      : this.git.resetKeepIn(holder, remoteTip);
-    if (reset.code !== 0) {
-      this.warnings.push(`kept local ${mainline}'s local-only commits on ${rescueBranch} but could not reset ${mainline} to origin/${mainline}; promotion stopped: ${(reset.stderr || reset.stdout).trim()}`);
+    const reset = this.resetLocalMainline(mainline, holder, localTip, remoteTip);
+    if (reset.outcome === "ignoredFilesInTheWay") {
+      this.git.run(["branch", "-D", rescueBranch]);
+      this.warnings.push(`local ${mainline} holds commits absent from origin/${mainline}; it was not reset in ${holder} because ignored files are in the way`);
+      return this.refuseForIgnoredFiles(reset.files);
+    }
+    if (reset.outcome === "failed") {
+      this.warnings.push(`kept local ${mainline}'s local-only commits on ${rescueBranch} but could not reset ${mainline} to origin/${mainline}; promotion stopped: ${reset.failureText}`);
       return "PROMOTE_FAILED";
     }
     this.warnings.push(`local ${mainline} held commits absent from origin/${mainline}; kept them on ${rescueBranch} and reset ${mainline} to origin/${mainline}`);
     return null;
+  }
+
+  private resetLocalMainline(mainline: string, holder: string | null, localTip: string, remoteTip: string): TreeMove {
+    if (holder !== null) {
+      return resetCheckedOutTree(this.git, holder, remoteTip);
+    }
+    const update = this.git.updateRef(`refs/heads/${mainline}`, remoteTip, localTip);
+    if (update.code !== 0) {
+      return { outcome: "failed", failureText: (update.stderr || update.stdout).trim() };
+    }
+    return { outcome: "moved", warning: null };
   }
 
   private fastForwardDestination(source: string, destination: string): FailureOutcome | null {
@@ -1248,10 +1275,14 @@ class Landing {
       return "PROMOTE_FAILED";
     }
 
-    const merge = this.git.mergeFfOnlyIn(holder, source);
-    if (merge.code !== 0) {
+    const merge = fastForwardCheckedOutTree(this.git, holder, source);
+    if (merge.outcome === "ignoredFilesInTheWay") {
+      this.warnings.push(`${destination} was not fast-forwarded in ${holder}: ignored files are in the way: ${merge.files.join(", ")}`);
+      return this.refuseForIgnoredFiles(merge.files);
+    }
+    if (merge.outcome === "failed") {
       this.warnings.push(
-        `could not fast-forward ${destination} from ${source} in ${holder}; promotion stopped: ${merge.stderr.trim()}`,
+        `could not fast-forward ${destination} from ${source} in ${holder}; promotion stopped: ${merge.failureText}`,
       );
       this.reportPathsLeftByFailedMerge(holder, statusBeforeMerge);
       return "PROMOTE_FAILED";
