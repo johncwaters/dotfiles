@@ -284,12 +284,6 @@
       "pr_status": {
         "kind": "prose",
         "reason": "No script runs a PR status check; which repos a request covers is judgment."
-      },
-      "worktree": {
-        "kind": "check",
-        "by": [
-          "profiles/work/hooks/require-worktree.mjs"
-        ]
       }
     },
     "profiles/work/hooks/AGENTS.md": {}
