@@ -31,6 +31,7 @@ import {
   pushFailed,
   pushWithheld,
   type Result,
+  editedOutsideStamp,
   untrackedOutsideStamp,
 } from "./lib/outcome.ts";
 import {
@@ -76,6 +77,7 @@ import {
   localPathPrefixes,
   secretMatches,
   resolveMainline,
+  isFollowerOwnedJournal,
   withNewJournalFiles,
 } from "./lib/workspace.ts";
 
@@ -246,6 +248,10 @@ class Landing {
     if (newFilesLeftBehind.length > 0) {
       return untrackedOutsideStamp({ files: newFilesLeftBehind, warnings: this.warnings });
     }
+    const editsLeftBehind = this.trackedEditsLeftBehindOnPromotion(computeScope(this.git, this.scopePaths).changed);
+    if (editsLeftBehind.length > 0) {
+      return editedOutsideStamp({ files: editsLeftBehind, warnings: this.warnings });
+    }
 
     const commitOutcome = this.commit(message, untracked);
     if (commitOutcome) {
@@ -307,6 +313,13 @@ class Landing {
     return [...untrackedLeftBehind, ...stagedAdditionsLeftBehind];
   }
 
+  private trackedEditsLeftBehindOnPromotion(landedTrackedFiles: Set<string>): string[] {
+    if (!this.config.promote) {
+      return [];
+    }
+    return [...computeScope(this.git, []).changed].filter((filePath) => !landedTrackedFiles.has(filePath) && !isFollowerOwnedJournal(filePath));
+  }
+
   private landNothing(): Result {
     if (!this.config.promote) {
       const pushOutcome = this.pushFeatureBranch();
@@ -318,6 +331,10 @@ class Landing {
     const newFilesLeftBehind = this.newFilesLeftBehindOnPromotion([], []);
     if (newFilesLeftBehind.length > 0) {
       return untrackedOutsideStamp({ files: newFilesLeftBehind, warnings: this.warnings });
+    }
+    const editsLeftBehind = this.trackedEditsLeftBehindOnPromotion(new Set());
+    if (editsLeftBehind.length > 0) {
+      return editedOutsideStamp({ files: editsLeftBehind, warnings: this.warnings });
     }
     const promoteOutcome = this.promote();
     if (promoteOutcome) {

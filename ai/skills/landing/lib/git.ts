@@ -493,10 +493,10 @@ export class Git {
 
   diffNameOnly(options: { cached?: boolean; paths?: string[] } = {}): string[] {
     if (options.cached) {
-      return nonEmptyLines(this.run(scoped(["diff", "--cached", "--name-only"], options.paths ?? [])).stdout);
+      return nonEmptyLines(this.run(scoped(["diff", "--cached", "--name-only", "--no-renames"], options.paths ?? [])).stdout);
     }
     const base = this.isHeadUnborn() ? this.emptyTreeOid() : "HEAD";
-    return nonEmptyLines(this.run(scoped(["diff", "--name-only", base], options.paths ?? [])).stdout);
+    return nonEmptyLines(this.run(scoped(["diff", "--name-only", "--no-renames", base], options.paths ?? [])).stdout);
   }
 
   // Collapsed untracked directories would hide secrets from the scope denylist.

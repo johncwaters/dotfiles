@@ -846,7 +846,7 @@ function advanceOriginMain(seed: string, filePath: string): void {
   runGit(seed, ["push", "-q", "origin", "main"]);
 }
 
-test("promotion refuses a new file outside the stamped paths, untracked or staged, then once it is ignored rebases past another ticket's uncommitted files", () => {
+test("promotion refuses a new file, a tracked edit or a move's deleted side outside the stamped paths, while a commit-only landing leaves the edit beside it, and once both are gone promotes the landed commit", () => {
   const { origin, seed, local } = seedOrigin();
   try {
     commitFile(local, "other-ticket.txt", "committed\n", "other ticket base");
@@ -871,12 +871,44 @@ test("promotion refuses a new file outside the stamped paths, untracked or stage
 
     runGit(local, ["rm", "-q", "--cached", "--", "other-ticket-new.txt"]);
     fs.appendFileSync(path.join(local, ".git", "info", "exclude"), "other-ticket-new.txt\n");
-    const { result } = land(local, ["--promote", "--paths", "base.txt"], VALID_MESSAGE);
+    const treeStateBeforeRefusal = [gitOutput(local, ["ls-files", "--stage"]), gitOutput(local, ["diff", "--binary", "HEAD"]), gitOutput(local, ["status", "--porcelain", "--ignored"])];
+    const refusedEdit = land(local, ["--promote", "--paths", "base.txt"], VALID_MESSAGE);
 
-    assert.equal(result.outcome, "COMMITTED");
-    assert.deepEqual(result.promoted, ["main"]);
-    assert.equal(gitOutput(origin, ["rev-parse", "main"]), result.commit);
+    assert.equal(refusedEdit.result.outcome, "EDITED_OUTSIDE_STAMP");
+    assert.equal(refusedEdit.code, 36);
+    assert.deepEqual(refusedEdit.result.files, ["other-ticket.txt"]);
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), mainBeforeLanding);
+    assert.deepEqual([gitOutput(local, ["ls-files", "--stage"]), gitOutput(local, ["diff", "--binary", "HEAD"]), gitOutput(local, ["status", "--porcelain", "--ignored"])], treeStateBeforeRefusal);
+
+    const commitOnly = land(local, ["--paths", "base.txt"], VALID_MESSAGE);
+
+    assert.equal(commitOnly.result.outcome, "COMMITTED");
     assert.equal(fs.readFileSync(path.join(local, "other-ticket.txt"), "utf8"), "committed\nin progress\n");
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), mainBeforeLanding);
+
+    const refusedPromotion = landUnstamped(local, ["--promote"], "");
+
+    assert.equal(refusedPromotion.result.outcome, "EDITED_OUTSIDE_STAMP");
+    assert.deepEqual(refusedPromotion.result.files, ["other-ticket.txt"]);
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), mainBeforeLanding);
+
+    writeFile(local, "other-ticket.txt", "committed\n");
+    fs.renameSync(path.join(local, "other-ticket.txt"), path.join(local, "moved.txt"));
+    runGit(local, ["add", "--", "moved.txt"]);
+    const refusedMove = land(local, ["--promote", "--paths", "moved.txt"], VALID_MESSAGE);
+
+    assert.equal(refusedMove.result.outcome, "EDITED_OUTSIDE_STAMP");
+    assert.deepEqual(refusedMove.result.files, ["other-ticket.txt"]);
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), mainBeforeLanding);
+
+    runGit(local, ["rm", "-q", "--cached", "--", "moved.txt"]);
+    fs.renameSync(path.join(local, "moved.txt"), path.join(local, "other-ticket.txt"));
+    const { result } = landUnstamped(local, ["--promote"], "");
+
+    assert.equal(result.outcome, "NOTHING_TO_COMMIT");
+    assert.deepEqual(result.promoted, ["main"]);
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), gitOutput(local, ["rev-parse", "HEAD"]));
+    assert.equal(gitOutput(origin, ["show", "main:base.txt"]), "base\nfeature change");
     assert.equal(fs.readFileSync(path.join(local, "other-ticket-new.txt"), "utf8"), "untracked\n");
     assert.equal(gitOutput(local, ["stash", "list"]), "");
   } finally {
@@ -884,16 +916,16 @@ test("promotion refuses a new file outside the stamped paths, untracked or stage
   }
 });
 
-test("promotion carries an uncommitted edit that merges cleanly with mainline's change to the same file", () => {
+test("promotion carries a grown Coherence journal that merges cleanly with mainline's change to the same journal", () => {
   const { origin, seed, local } = seedOrigin();
   try {
     runGit(seed, ["checkout", "-q", "main"]);
-    commitFile(seed, "shared.txt", "one\ntwo\nthree\nfour\nfive\n", "shared base");
+    commitFile(seed, ".coherence/journal/shared.jsonl", "one\ntwo\nthree\nfour\nfive\n", "shared base");
     runGit(seed, ["push", "-q", "origin", "main"]);
     runGit(local, ["pull", "-q", "--ff-only", "origin", "main"]);
-    commitFile(seed, "shared.txt", "ONE\ntwo\nthree\nfour\nfive\n", "mainline edits the top");
+    commitFile(seed, ".coherence/journal/shared.jsonl", "ONE\ntwo\nthree\nfour\nfive\n", "mainline edits the top");
     runGit(seed, ["push", "-q", "origin", "main"]);
-    writeFile(local, "shared.txt", "one\ntwo\nthree\nfour\nFIVE\n");
+    writeFile(local, ".coherence/journal/shared.jsonl", "one\ntwo\nthree\nfour\nFIVE\n");
     writeFile(local, "base.txt", "base\nfeature change\n");
 
     const { result } = land(local, ["--promote", "--paths", "base.txt"], VALID_MESSAGE);
@@ -902,46 +934,23 @@ test("promotion carries an uncommitted edit that merges cleanly with mainline's 
     assert.deepEqual(result.promoted, ["main"]);
     assert.equal(gitOutput(origin, ["rev-parse", "main"]), result.commit);
     assert.equal(gitOutput(local, ["rev-parse", "HEAD"]), result.commit);
-    assert.equal(fs.readFileSync(path.join(local, "shared.txt"), "utf8"), "ONE\ntwo\nthree\nfour\nFIVE\n");
-    assert.equal(gitOutput(local, ["status", "--porcelain"]), "M shared.txt");
+    assert.equal(fs.readFileSync(path.join(local, ".coherence/journal/shared.jsonl"), "utf8"), "ONE\ntwo\nthree\nfour\nFIVE\n");
+    assert.equal(gitOutput(local, ["status", "--porcelain"]), "M .coherence/journal/shared.jsonl");
     assert.equal(gitOutput(local, ["stash", "list"]), "");
   } finally {
     cleanup(origin, seed, local);
   }
 });
 
-test("promotion keeps an uncommitted revert of a committed feature line in a file mainline also changed", () => {
+test("promotion leaves the branch unmoved when a grown Coherence journal conflicts with mainline's change", () => {
   const { origin, seed, local } = seedOrigin();
   try {
     runGit(seed, ["checkout", "-q", "main"]);
-    commitFile(seed, "shared.txt", "a\nb\nc\nd\ne\nf\ng\n", "shared base");
+    commitFile(seed, ".coherence/journal/shared.jsonl", "committed\n", "shared base");
     runGit(seed, ["push", "-q", "origin", "main"]);
     runGit(local, ["pull", "-q", "--ff-only", "origin", "main"]);
-    commitFile(local, "shared.txt", "a\nb\nc\nd\ne\nf\nG\n", "feature edits the bottom");
-    commitFile(seed, "shared.txt", "A\nb\nc\nd\ne\nf\ng\n", "mainline edits the top");
-    runGit(seed, ["push", "-q", "origin", "main"]);
-    writeFile(local, "shared.txt", "a\nb\nc\nd\ne\nf\ng\n");
-    writeFile(local, "base.txt", "base\nfeature change\n");
-
-    const { result } = land(local, ["--promote", "--paths", "base.txt"], VALID_MESSAGE);
-
-    assert.equal(result.outcome, "COMMITTED");
-    assert.equal(fs.readFileSync(path.join(local, "shared.txt"), "utf8"), "A\nb\nc\nd\ne\nf\ng\n");
-    assert.equal(gitOutput(local, ["show", "HEAD:shared.txt"]), "A\nb\nc\nd\ne\nf\nG");
-  } finally {
-    cleanup(origin, seed, local);
-  }
-});
-
-test("promotion leaves the branch unmoved when an uncommitted file conflicts with mainline's change", () => {
-  const { origin, seed, local } = seedOrigin();
-  try {
-    runGit(seed, ["checkout", "-q", "main"]);
-    commitFile(seed, "shared.txt", "committed\n", "shared base");
-    runGit(seed, ["push", "-q", "origin", "main"]);
-    runGit(local, ["pull", "-q", "--ff-only", "origin", "main"]);
-    advanceOriginMain(seed, "shared.txt");
-    writeFile(local, "shared.txt", "committed\nin progress\n");
+    advanceOriginMain(seed, ".coherence/journal/shared.jsonl");
+    writeFile(local, ".coherence/journal/shared.jsonl", "committed\nin progress\n");
     writeFile(local, "base.txt", "base\nfeature change\n");
     const featureTipBefore = gitOutput(local, ["rev-parse", "HEAD"]);
 
@@ -949,28 +958,25 @@ test("promotion leaves the branch unmoved when an uncommitted file conflicts wit
 
     assert.equal(result.outcome, "PROMOTE_FAILED");
     assert.equal(gitOutput(local, ["rev-parse", "HEAD~1"]), featureTipBefore);
-    assert.equal(fs.readFileSync(path.join(local, "shared.txt"), "utf8"), "committed\nin progress\n");
-    assert.match((result.warnings as string[]).join("\n"), /shared\.txt/);
+    assert.equal(fs.readFileSync(path.join(local, ".coherence/journal/shared.jsonl"), "utf8"), "committed\nin progress\n");
+    assert.match((result.warnings as string[]).join("\n"), /shared\.jsonl/);
     assert.equal(gitOutput(local, ["stash", "list"]), "");
   } finally {
     cleanup(origin, seed, local);
   }
 });
 
-test("a refusing pre-rebase hook stops promotion without touching uncommitted files or leaking a worktree", () => {
+test("a refusing pre-rebase hook stops promotion without leaking a worktree", () => {
   const { origin, seed, local } = seedOrigin();
   try {
-    commitFile(local, "other-ticket.txt", "committed\n", "other ticket base");
     advanceOriginMain(seed, "mainline.txt");
     writeExecutable(path.join(local, ".git", "hooks", "pre-rebase"), "#!/bin/sh\nexit 1\n");
-    writeFile(local, "other-ticket.txt", "committed\nin progress\n");
     writeFile(local, "base.txt", "base\nfeature change\n");
 
     const { result } = land(local, ["--promote", "--paths", "base.txt"], VALID_MESSAGE);
 
     assert.equal(result.outcome, "PROMOTE_FAILED");
     assert.match((result.warnings as string[]).join("\n"), /pre-rebase hook refused/);
-    assert.equal(fs.readFileSync(path.join(local, "other-ticket.txt"), "utf8"), "committed\nin progress\n");
     assert.equal(fs.existsSync(path.join(local, ".git", "rebase-merge")), false);
     assert.equal(gitOutput(local, ["stash", "list"]), "");
     const registeredWorktrees = gitOutput(local, ["worktree", "list", "--porcelain"])
