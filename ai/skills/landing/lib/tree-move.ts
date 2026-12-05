@@ -43,6 +43,7 @@ function listIgnoredFilesInTheWayOrThrow(git: Git, worktreeOrSubdirectory: strin
   }
   const { writtenEntries, gitlinksAtHead } = parseRawDiff(diff.stdout.toString("latin1"));
   const pathsInTheWay = new Set<string>();
+  const pathsHeldBySubmodule = new Set<string>();
   const filesToCompare = new Map<string, WrittenEntry>();
   const isBlockingParentByPath = new Map<string, boolean>();
   function isBlockingParent(parent: string): boolean {
@@ -51,14 +52,16 @@ function listIgnoredFilesInTheWayOrThrow(git: Git, worktreeOrSubdirectory: strin
       return known;
     }
     const parentStats = lstatOrNull(onDisk(worktree, parent));
-    const isBlocking = gitlinksAtHead.has(parent) || (parentStats !== null && !parentStats.isDirectory());
+    const isBlocking = parentStats !== null && !parentStats.isDirectory();
     isBlockingParentByPath.set(parent, isBlocking);
     return isBlocking;
   }
   for (const entry of writtenEntries) {
-    const blockingParent = parentDirectories(entry.bytePath).find(isBlockingParent);
+    const parents = parentDirectories(entry.bytePath);
+    const collected = parents.some((parent) => gitlinksAtHead.has(parent)) ? pathsHeldBySubmodule : pathsInTheWay;
+    const blockingParent = parents.find(isBlockingParent);
     if (blockingParent !== undefined) {
-      pathsInTheWay.add(blockingParent);
+      collected.add(blockingParent);
       continue;
     }
     const stats = lstatOrNull(onDisk(worktree, entry.bytePath));
@@ -67,25 +70,25 @@ function listIgnoredFilesInTheWayOrThrow(git: Git, worktreeOrSubdirectory: strin
       continue;
     }
     if (stats.isDirectory()) {
-      collectEntriesUnder(worktree, entry.bytePath, gitlinksAtHead, pathsInTheWay);
+      collectEntriesUnder(worktree, entry.bytePath, gitlinksAtHead, gitlinksAtHead.has(entry.bytePath) ? pathsHeldBySubmodule : collected, pathsHeldBySubmodule);
       continue;
     }
     if (!isGitlink) {
       filesToCompare.set(entry.bytePath, entry);
     }
-    pathsInTheWay.add(entry.bytePath);
+    collected.add(entry.bytePath);
   }
   const ignoredPaths = ignoredAmong(worktree, [...pathsInTheWay]);
   if ("failureText" in ignoredPaths) {
     return ignoredPaths;
   }
-  const ignoredFilesToCompare = ignoredPaths.filter((ignoredPath) => filesToCompare.has(ignoredPath));
-  const unchangedFiles = filesHoldingTargetContent(worktree, ignoredFilesToCompare, filesToCompare);
+  const pathsAtRisk = [...new Set([...ignoredPaths, ...pathsHeldBySubmodule])];
+  const unchangedFiles = filesHoldingTargetContent(worktree, pathsAtRisk.filter((pathAtRisk) => filesToCompare.has(pathAtRisk)), filesToCompare);
   if ("failureText" in unchangedFiles) {
     return unchangedFiles;
   }
   return {
-    files: ignoredPaths.filter((ignoredPath) => !unchangedFiles.has(ignoredPath)).map((ignoredPath) => displayedPath(onDisk(worktree, ignoredPath))),
+    files: pathsAtRisk.filter((pathAtRisk) => !unchangedFiles.has(pathAtRisk)).map((pathAtRisk) => displayedPath(onDisk(worktree, pathAtRisk))),
   };
 }
 
@@ -256,11 +259,18 @@ function parentDirectories(bytePath: string): string[] {
   return segments.slice(0, -1).map((_, depth) => segments.slice(0, depth + 1).join("/"));
 }
 
-function collectEntriesUnder(worktree: string, directoryBytePath: string, gitlinksAtHead: Set<string>, collected: Set<string>): void {
+function collectEntriesUnder(
+  worktree: string,
+  directoryBytePath: string,
+  gitlinksAtHead: Set<string>,
+  collected: Set<string>,
+  collectedHeldBySubmodule: Set<string>,
+): void {
   for (const dirent of fs.readdirSync(onDisk(worktree, directoryBytePath), { withFileTypes: true, encoding: "buffer" })) {
     const childBytePath = `${directoryBytePath}/${dirent.name.toString("latin1")}`;
-    if (dirent.isDirectory() && !gitlinksAtHead.has(childBytePath)) {
-      collectEntriesUnder(worktree, childBytePath, gitlinksAtHead, collected);
+    if (dirent.isDirectory()) {
+      const childCollected = gitlinksAtHead.has(childBytePath) ? collectedHeldBySubmodule : collected;
+      collectEntriesUnder(worktree, childBytePath, gitlinksAtHead, childCollected, collectedHeldBySubmodule);
       continue;
     }
     collected.add(childBytePath);

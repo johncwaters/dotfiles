@@ -241,7 +241,7 @@ export const ignoredFilesInTheWay = defineOutcome("IGNORED_FILES_IN_THE_WAY", {
   branchPushed: required("boolean"),
   promoted: required("stringList"),
   files: required("stringList"),
-}, ({ files }) => ({ action: "rerun", script: "land.ts", after: `moving each of ${files.join(", ")} out of its checkout, since each is an ignored file git keeps no copy of and the promotion would overwrite or delete it` }));
+}, ({ files }) => ({ action: "rerun", script: "land.ts", after: `moving each of ${files.join(", ")} out of its checkout, since the promotion would overwrite or delete each and git keeps no copy the promotion could restore: each is an ignored file or sits in a submodule folder the promotion replaces` }));
 
 const withheldFields = {
   commit: optional("string"),

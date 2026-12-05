@@ -980,6 +980,40 @@ test("promotion refuses before moving the checkout over an ignored file whose na
   }
 });
 
+test("promotion refuses before moving the checkout over a file in a submodule folder that the landed tip replaces with tracked files, and keeps it", () => {
+  const { origin, seed, local } = seedOrigin();
+  const inner = makeRepo();
+  try {
+    commitFile(inner, "inner.txt", "inner\n", "inner");
+    const addSubmodule = spawnSync("git", ["-c", "protocol.file.allow=always", "submodule", "add", "-q", inner, "sub"], { cwd: seed, encoding: "utf8" });
+    assert.equal(addSubmodule.status, 0, addSubmodule.stderr);
+    runGit(seed, ["commit", "-q", "-m", "add submodule"]);
+    runGit(seed, ["push", "-q", "origin", "feature"]);
+    runGit(seed, ["checkout", "-q", "main"]);
+    runGit(seed, ["merge", "-q", "--ff-only", "feature"]);
+    runGit(seed, ["rm", "-q", "sub"]);
+    runGit(seed, ["rm", "-q", "-f", ".gitmodules"]);
+    commitFile(seed, "sub/data.txt", "tracked by mainline\n", "replace the submodule with a tracked folder");
+    runGit(seed, ["push", "-q", "origin", "main"]);
+    runGit(local, ["pull", "-q", "--ff-only"]);
+    const updateSubmodule = spawnSync("git", ["-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init"], { cwd: local, encoding: "utf8" });
+    assert.equal(updateSubmodule.status, 0, updateSubmodule.stderr);
+    fs.appendFileSync(path.join(local, ".git", "info", "exclude"), "sub/data.txt\n");
+    writeFile(local, "sub/data.txt", "local ignored\n");
+    const mainBeforeLanding = gitOutput(origin, ["rev-parse", "main"]);
+    writeFile(local, "base.txt", "base\nfeature change\n");
+
+    const refused = land(local, ["--promote", "--paths", "base.txt"], VALID_MESSAGE);
+
+    assert.equal(refused.result.outcome, "IGNORED_FILES_IN_THE_WAY");
+    assert.deepEqual(refused.result.files, [path.join(fs.realpathSync(local), "sub", "data.txt")]);
+    assert.equal(fs.readFileSync(path.join(local, "sub", "data.txt"), "utf8"), "local ignored\n");
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), mainBeforeLanding);
+  } finally {
+    cleanup(origin, seed, local, inner);
+  }
+});
+
 test("promotion refuses before pushing when the mainline's holding worktree has an ignored folder where the landing adds a file", () => {
   const { origin, seed, local } = seedOrigin();
   const holder = cloneRepo(origin);
