@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,69 +9,84 @@ export type TreeMove =
   | { outcome: "ignoredFilesInTheWay"; files: string[] }
   | { outcome: "failed"; failureText: string };
 
-type WrittenEntry = { relativePath: string; mode: string; oid: string };
+export type IgnoredListing = { files: string[] } | { failureText: string };
+
+type WrittenEntry = { bytePath: string; mode: string; oid: string };
+type GitBytesResult = { code: number; stdout: Buffer; stderr: string };
 
 const ABSENT_MODE = "000000";
 const SUBMODULE_MODE = "160000";
 const SYMLINK_MODE = "120000";
-const PATHS_PER_LISTING = 512;
+const NO_EXIT_CODE = -1;
+const TOP_LEVEL_PATHSPEC_PREFIX = ":/:";
+const GIT_OUTPUT_LIMIT_BYTES = 64 * 1024 * 1024;
+const INHERITED_PATHSPEC_SETTINGS = ["GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS", "GIT_LITERAL_PATHSPECS"];
 const CARRIED_EDITS_WARNING = "uncommitted changes outside the stamped paths were carried onto the promoted branch and left unstaged";
 
-export function listIgnoredFilesInTheWay(git: Git, worktreeOrSubdirectory: string, target: string): string[] | null {
+export function listIgnoredFilesInTheWay(git: Git, worktreeOrSubdirectory: string, target: string): IgnoredListing {
   try {
     return listIgnoredFilesInTheWayOrThrow(git, worktreeOrSubdirectory, target);
-  } catch {
-    return null;
+  } catch (error) {
+    return { failureText: error instanceof Error ? error.message : String(error) };
   }
 }
 
-function listIgnoredFilesInTheWayOrThrow(git: Git, worktreeOrSubdirectory: string, target: string): string[] | null {
+function listIgnoredFilesInTheWayOrThrow(git: Git, worktreeOrSubdirectory: string, target: string): IgnoredListing {
   const topLevel = git.run(["rev-parse", "--show-toplevel"], { cwd: worktreeOrSubdirectory });
   if (topLevel.code !== 0) {
-    return null;
+    return { failureText: gitFailureText("rev-parse --show-toplevel", topLevel.stderr, topLevel.stdout) };
   }
   const worktree = topLevel.stdout.trim();
-  const diff = git.run(["diff", "--raw", "-z", "--no-renames", "--no-abbrev", "HEAD", target, "--"], { cwd: worktree });
+  const diff = runGitBytes(worktree, ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", "HEAD", target, "--"]);
   if (diff.code !== 0) {
-    return null;
+    return { failureText: gitFailureText("diff", diff.stderr, "") };
   }
-  const writtenEntries = parseWrittenEntries(diff.stdout);
+  const { writtenEntries, gitlinksAtHead } = parseRawDiff(diff.stdout.toString("latin1"));
   const pathsInTheWay = new Set<string>();
   const filesToCompare = new Map<string, WrittenEntry>();
-  const parentsChecked = new Set<string>();
-  for (const entry of writtenEntries) {
-    for (const parent of parentDirectories(entry.relativePath)) {
-      if (parentsChecked.has(parent)) {
-        continue;
-      }
-      parentsChecked.add(parent);
-      const parentStats = lstatOrNull(path.join(worktree, parent));
-      if (parentStats !== null && !parentStats.isDirectory()) {
-        pathsInTheWay.add(parent);
-      }
+  const isBlockingParentByPath = new Map<string, boolean>();
+  function isBlockingParent(parent: string): boolean {
+    const known = isBlockingParentByPath.get(parent);
+    if (known !== undefined) {
+      return known;
     }
-    const stats = lstatOrNull(path.join(worktree, entry.relativePath));
+    const parentStats = lstatOrNull(onDisk(worktree, parent));
+    const isBlocking = gitlinksAtHead.has(parent) || (parentStats !== null && !parentStats.isDirectory());
+    isBlockingParentByPath.set(parent, isBlocking);
+    return isBlocking;
+  }
+  for (const entry of writtenEntries) {
+    const blockingParent = parentDirectories(entry.bytePath).find(isBlockingParent);
+    if (blockingParent !== undefined) {
+      pathsInTheWay.add(blockingParent);
+      continue;
+    }
+    const stats = lstatOrNull(onDisk(worktree, entry.bytePath));
     const isGitlink = entry.mode === SUBMODULE_MODE;
     if (stats === null || (isGitlink && stats.isDirectory())) {
       continue;
     }
-    if (!stats.isDirectory() && !isGitlink) {
-      filesToCompare.set(entry.relativePath, entry);
+    if (stats.isDirectory()) {
+      collectEntriesUnder(worktree, entry.bytePath, gitlinksAtHead, pathsInTheWay);
+      continue;
     }
-    pathsInTheWay.add(entry.relativePath);
+    if (!isGitlink) {
+      filesToCompare.set(entry.bytePath, entry);
+    }
+    pathsInTheWay.add(entry.bytePath);
   }
-  const ignoredPaths = listIgnoredUnder(git, worktree, [...pathsInTheWay]);
-  if (ignoredPaths === null) {
-    return null;
+  const ignoredPaths = ignoredAmong(worktree, [...pathsInTheWay]);
+  if ("failureText" in ignoredPaths) {
+    return ignoredPaths;
   }
   const ignoredFilesToCompare = ignoredPaths.filter((ignoredPath) => filesToCompare.has(ignoredPath));
-  const unchangedFiles = filesHoldingTargetContent(git, worktree, ignoredFilesToCompare, filesToCompare);
-  if (unchangedFiles === null) {
-    return null;
+  const unchangedFiles = filesHoldingTargetContent(worktree, ignoredFilesToCompare, filesToCompare);
+  if ("failureText" in unchangedFiles) {
+    return unchangedFiles;
   }
-  return ignoredPaths
-    .filter((ignoredPath) => !unchangedFiles.has(ignoredPath))
-    .map((ignoredPath) => path.join(worktree, ignoredPath));
+  return {
+    files: ignoredPaths.filter((ignoredPath) => !unchangedFiles.has(ignoredPath)).map((ignoredPath) => displayedPath(onDisk(worktree, ignoredPath))),
+  };
 }
 
 export function fastForwardCheckedOutTree(git: Git, worktree: string, target: string): TreeMove {
@@ -114,12 +130,12 @@ export function moveCurrentTreeCarryingEdits(git: Git, target: string, featureTi
 }
 
 function refusalBeforeMove(git: Git, worktree: string, target: string): TreeMove | null {
-  const files = listIgnoredFilesInTheWay(git, worktree, target);
-  if (files === null) {
-    return { outcome: "failed", failureText: `could not list the ignored files a move of ${worktree} to ${target} would overwrite` };
+  const listing = listIgnoredFilesInTheWay(git, worktree, target);
+  if ("failureText" in listing) {
+    return { outcome: "failed", failureText: `could not list the ignored files a move of ${worktree} to ${target} would overwrite: ${listing.failureText}` };
   }
-  if (files.length > 0) {
-    return { outcome: "ignoredFilesInTheWay", files };
+  if (listing.files.length > 0) {
+    return { outcome: "ignoredFilesInTheWay", files: listing.files };
   }
   return null;
 }
@@ -174,26 +190,84 @@ function carryUncommittedWith(git: Git, rebasedTip: string, featureTip: string, 
   return CARRIED_EDITS_WARNING;
 }
 
-function parseWrittenEntries(rawDiff: string): WrittenEntry[] {
-  const fields = rawDiff.split("\0");
-  const writtenEntries: WrittenEntry[] = [];
-  for (let index = 0; index + 1 < fields.length; index += 2) {
-    const [, destinationMode = ABSENT_MODE, , destinationOid = ""] = (fields[index] ?? "").split(" ");
-    const relativePath = fields[index + 1] ?? "";
-    if (relativePath === "" || destinationMode === ABSENT_MODE) {
-      continue;
-    }
-    writtenEntries.push({ relativePath, mode: destinationMode, oid: destinationOid });
+function runGitBytes(cwd: string, args: string[], input?: Buffer): GitBytesResult {
+  const env = { ...process.env };
+  for (const settingName of INHERITED_PATHSPEC_SETTINGS) {
+    delete env[settingName];
   }
-  return writtenEntries;
+  const proc = spawnSync("git", args, { cwd, input, env, maxBuffer: GIT_OUTPUT_LIMIT_BYTES });
+  if (proc.error !== undefined || proc.status === null) {
+    return { code: NO_EXIT_CODE, stdout: Buffer.alloc(0), stderr: proc.error?.message ?? `git ${args[0]} was stopped by ${proc.signal ?? "an unknown cause"}` };
+  }
+  return { code: proc.status, stdout: proc.stdout, stderr: proc.stderr.toString("utf8") };
 }
 
-function parentDirectories(relativePath: string): string[] {
-  const segments = relativePath.split("/");
+function gitFailureText(command: string, stderr: string, stdout: string): string {
+  return `git ${command} failed: ${(stderr || stdout).trim() || "no output"}`;
+}
+
+function onDisk(worktree: string, bytePath: string): Buffer {
+  return Buffer.concat([Buffer.from(`${worktree}/`, "utf8"), Buffer.from(bytePath, "latin1")]);
+}
+
+function displayedPath(absolutePath: Buffer): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(absolutePath);
+  } catch {
+    return gitQuoted(absolutePath);
+  }
+}
+
+function gitQuoted(bytes: Buffer): string {
+  const escaped = [...bytes].map((byte) => {
+    if (byte === 0x22 || byte === 0x5c) {
+      return `\\${String.fromCharCode(byte)}`;
+    }
+    if (byte < 0x20 || byte > 0x7e) {
+      return `\\${byte.toString(8).padStart(3, "0")}`;
+    }
+    return String.fromCharCode(byte);
+  });
+  return `"${escaped.join("")}"`;
+}
+
+function parseRawDiff(rawDiff: string): { writtenEntries: WrittenEntry[]; gitlinksAtHead: Set<string> } {
+  const fields = rawDiff.split("\0");
+  const writtenEntries: WrittenEntry[] = [];
+  const gitlinksAtHead = new Set<string>();
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const [sourceModeField = "", destinationMode = ABSENT_MODE, , destinationOid = ""] = (fields[index] ?? "").split(" ");
+    const bytePath = fields[index + 1] ?? "";
+    if (bytePath === "") {
+      continue;
+    }
+    if (sourceModeField === `:${SUBMODULE_MODE}`) {
+      gitlinksAtHead.add(bytePath);
+    }
+    if (destinationMode !== ABSENT_MODE) {
+      writtenEntries.push({ bytePath, mode: destinationMode, oid: destinationOid });
+    }
+  }
+  return { writtenEntries, gitlinksAtHead };
+}
+
+function parentDirectories(bytePath: string): string[] {
+  const segments = bytePath.split("/");
   return segments.slice(0, -1).map((_, depth) => segments.slice(0, depth + 1).join("/"));
 }
 
-function lstatOrNull(absolutePath: string): fs.Stats | null {
+function collectEntriesUnder(worktree: string, directoryBytePath: string, gitlinksAtHead: Set<string>, collected: Set<string>): void {
+  for (const dirent of fs.readdirSync(onDisk(worktree, directoryBytePath), { withFileTypes: true, encoding: "buffer" })) {
+    const childBytePath = `${directoryBytePath}/${dirent.name.toString("latin1")}`;
+    if (dirent.isDirectory() && !gitlinksAtHead.has(childBytePath)) {
+      collectEntriesUnder(worktree, childBytePath, gitlinksAtHead, collected);
+      continue;
+    }
+    collected.add(childBytePath);
+  }
+}
+
+function lstatOrNull(absolutePath: Buffer): fs.Stats | null {
   try {
     return fs.lstatSync(absolutePath);
   } catch (error) {
@@ -205,32 +279,29 @@ function lstatOrNull(absolutePath: string): fs.Stats | null {
   }
 }
 
-function listIgnoredUnder(git: Git, worktree: string, relativePaths: string[]): string[] | null {
-  const ignoredPaths: string[] = [];
-  for (let start = 0; start < relativePaths.length; start += PATHS_PER_LISTING) {
-    const listing = git.run(
-      ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...relativePaths.slice(start, start + PATHS_PER_LISTING)],
-      { cwd: worktree, env: { GIT_LITERAL_PATHSPECS: "1" } },
-    );
-    if (listing.code !== 0) {
-      return null;
-    }
-    ignoredPaths.push(...listing.stdout.split("\0").filter(Boolean));
+function ignoredAmong(worktree: string, bytePaths: string[]): string[] | { failureText: string } {
+  if (bytePaths.length === 0) {
+    return [];
   }
-  return [...new Set(ignoredPaths)];
+  const stdinPaths = bytePaths.map((bytePath) => `${TOP_LEVEL_PATHSPEC_PREFIX}${bytePath}\0`).join("");
+  const check = runGitBytes(worktree, ["check-ignore", "-z", "--stdin"], Buffer.from(stdinPaths, "latin1"));
+  if (check.code !== 0 && check.code !== 1) {
+    return { failureText: gitFailureText("check-ignore", check.stderr, "") };
+  }
+  const reportedPaths = check.stdout.toString("latin1").split("\0").filter(Boolean);
+  return [...new Set(reportedPaths.map((reportedPath) => reportedPath.slice(reportedPath.startsWith(TOP_LEVEL_PATHSPEC_PREFIX) ? TOP_LEVEL_PATHSPEC_PREFIX.length : 0)))];
 }
 
 function filesHoldingTargetContent(
-  git: Git,
   worktree: string,
-  relativePaths: string[],
+  bytePaths: string[],
   writtenEntryByPath: Map<string, WrittenEntry>,
-): Set<string> | null {
+): Set<string> | { failureText: string } {
   const unchangedFiles = new Set<string>();
   const regularFiles: string[] = [];
-  for (const relativePath of relativePaths) {
-    const entry = writtenEntryByPath.get(relativePath);
-    const stats = lstatOrNull(path.join(worktree, relativePath));
+  for (const bytePath of bytePaths) {
+    const entry = writtenEntryByPath.get(bytePath);
+    const stats = lstatOrNull(onDisk(worktree, bytePath));
     if (entry === undefined || stats === null) {
       continue;
     }
@@ -239,27 +310,27 @@ function filesHoldingTargetContent(
       continue;
     }
     if (isTargetSymlink) {
-      const blob = git.run(["cat-file", "blob", entry.oid], { cwd: worktree });
-      if (blob.code === 0 && blob.stdout === fs.readlinkSync(path.join(worktree, relativePath))) {
-        unchangedFiles.add(relativePath);
+      const blob = runGitBytes(worktree, ["cat-file", "blob", entry.oid]);
+      if (blob.code === 0 && blob.stdout.equals(fs.readlinkSync(onDisk(worktree, bytePath), { encoding: "buffer" }))) {
+        unchangedFiles.add(bytePath);
       }
       continue;
     }
-    if (stats.isFile() && !relativePath.includes("\n") && !relativePath.startsWith('"')) {
-      regularFiles.push(relativePath);
+    if (stats.isFile() && !bytePath.includes("\n") && !bytePath.startsWith('"') && !bytePath.endsWith("\r")) {
+      regularFiles.push(bytePath);
     }
   }
   if (regularFiles.length === 0) {
     return unchangedFiles;
   }
-  const hashes = git.run(["hash-object", "--stdin-paths"], { cwd: worktree, input: regularFiles.map((filePath) => `${filePath}\n`).join("") });
+  const hashes = runGitBytes(worktree, ["hash-object", "--stdin-paths"], Buffer.from(regularFiles.map((bytePath) => `${bytePath}\n`).join(""), "latin1"));
   if (hashes.code !== 0) {
-    return null;
+    return { failureText: gitFailureText("hash-object --stdin-paths", hashes.stderr, "") };
   }
-  const diskOids = hashes.stdout.split("\n");
-  regularFiles.forEach((relativePath, index) => {
-    if (diskOids[index] === writtenEntryByPath.get(relativePath)?.oid) {
-      unchangedFiles.add(relativePath);
+  const diskOids = hashes.stdout.toString("latin1").split("\n");
+  regularFiles.forEach((bytePath, index) => {
+    if (diskOids[index] === writtenEntryByPath.get(bytePath)?.oid) {
+      unchangedFiles.add(bytePath);
     }
   });
   return unchangedFiles;

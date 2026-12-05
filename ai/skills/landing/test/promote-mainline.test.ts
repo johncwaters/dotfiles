@@ -949,6 +949,37 @@ test("promotion refuses before moving the checkout over an ignored file mainline
   }
 });
 
+test("promotion refuses before moving the checkout over an ignored file whose name is not valid UTF-8, names it in git's quoted form, and keeps its bytes", (t) => {
+  const { origin, seed, local } = seedOrigin();
+  try {
+    const latin1Name = Buffer.from([0x63, 0x61, 0x63, 0x68, 0xe9, 0x2e, 0x74, 0x78, 0x74]);
+    const localCopy = Buffer.concat([Buffer.from(`${local}/`), latin1Name]);
+    try {
+      fs.writeFileSync(localCopy, "local ignored\n");
+    } catch (error) {
+      t.skip(`this filesystem refuses a file name that is not valid UTF-8: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    fs.appendFileSync(path.join(local, ".git", "info", "exclude"), Buffer.concat([latin1Name, Buffer.from("\n")]));
+    runGit(seed, ["checkout", "-q", "main"]);
+    fs.writeFileSync(Buffer.concat([Buffer.from(`${seed}/`), latin1Name]), "mainline tracked\n");
+    runGit(seed, ["add", "-A"]);
+    runGit(seed, ["commit", "-q", "-m", "mainline tracks a latin1 name"]);
+    runGit(seed, ["push", "-q", "origin", "main"]);
+    const mainBeforeLanding = gitOutput(origin, ["rev-parse", "main"]);
+    writeFile(local, "base.txt", "base\nfeature change\n");
+
+    const refused = land(local, ["--promote", "--paths", "base.txt"], VALID_MESSAGE);
+
+    assert.equal(refused.result.outcome, "IGNORED_FILES_IN_THE_WAY");
+    assert.deepEqual(refused.result.files, [`"${fs.realpathSync(local)}/cach\\351.txt"`]);
+    assert.equal(fs.readFileSync(localCopy, "utf8"), "local ignored\n");
+    assert.equal(gitOutput(origin, ["rev-parse", "main"]), mainBeforeLanding);
+  } finally {
+    cleanup(origin, seed, local);
+  }
+});
+
 test("promotion refuses before pushing when the mainline's holding worktree has an ignored folder where the landing adds a file", () => {
   const { origin, seed, local } = seedOrigin();
   const holder = cloneRepo(origin);

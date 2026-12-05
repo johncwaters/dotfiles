@@ -58,6 +58,7 @@ import {
   listIgnoredFilesInTheWay,
   moveCurrentTreeCarryingEdits,
   resetCheckedOutTree,
+  type IgnoredListing,
   type TreeMove,
 } from "./lib/tree-move.ts";
 import {
@@ -1006,12 +1007,12 @@ class Landing {
       return rebase.failure;
     }
     const filesInTheWay = this.ignoredFilesThePromotionWouldLose(destination, rebase.rebasedTip);
-    if (filesInTheWay === null) {
-      this.warnings.push(`could not list the ignored files promoting ${source} onto ${destination} would overwrite; promotion stopped`);
+    if ("failureText" in filesInTheWay) {
+      this.warnings.push(`could not list the ignored files promoting ${source} onto ${destination} would overwrite; promotion stopped: ${filesInTheWay.failureText}`);
       return "PROMOTE_FAILED";
     }
-    if (filesInTheWay.length > 0) {
-      return this.refuseForIgnoredFiles(filesInTheWay);
+    if (filesInTheWay.files.length > 0) {
+      return this.refuseForIgnoredFiles(filesInTheWay.files);
     }
     const moveBranch = moveCurrentTreeCarryingEdits(this.git, rebase.rebasedTip, featureTipBeforeRebase);
     if (moveBranch.outcome === "ignoredFilesInTheWay") {
@@ -1036,14 +1037,17 @@ class Landing {
     return this.fastForwardDestination(source, destination);
   }
 
-  private ignoredFilesThePromotionWouldLose(destination: string, rebasedTip: string): string[] | null {
-    const featureFiles = listIgnoredFilesInTheWay(this.git, this.git.repo, rebasedTip);
-    const holder = this.holderThatWouldFastForward(destination, rebasedTip);
-    const holderFiles = holder === null ? [] : listIgnoredFilesInTheWay(this.git, holder, rebasedTip);
-    if (featureFiles === null || holderFiles === null) {
-      return null;
+  private ignoredFilesThePromotionWouldLose(destination: string, rebasedTip: string): IgnoredListing {
+    const featureListing = listIgnoredFilesInTheWay(this.git, this.git.repo, rebasedTip);
+    if ("failureText" in featureListing) {
+      return featureListing;
     }
-    return [...featureFiles, ...holderFiles];
+    const holder = this.holderThatWouldFastForward(destination, rebasedTip);
+    const holderListing = holder === null ? { files: [] } : listIgnoredFilesInTheWay(this.git, holder, rebasedTip);
+    if ("failureText" in holderListing) {
+      return holderListing;
+    }
+    return { files: [...featureListing.files, ...holderListing.files] };
   }
 
   private holderThatWouldFastForward(destination: string, tip: string): string | null {
