@@ -253,6 +253,9 @@ test("a real reading budget excess requires a waiver, a unit within budget refus
   assertAllowed(writeSpec(spec));
   fs.writeFileSync(path.join(repoRoot, "large", "contract.txt"), "x".repeat(200000));
   assert.match(denialReason(writeSpec(spec)), /Rule 13: node U1: drop budgetWaiver: .*200000 bytes/);
+  unit.changes = ["large/contract.txt", "created-by-unit.test.mjs"];
+  assert.match(denialReason(writeSpec(spec)), /Rule 13: node U1: drop budgetWaiver: .*200000 bytes/);
+  unit.changes = ["large/contract.txt"];
   fs.mkdirSync(path.join(repoRoot, "spilled"));
   fs.writeFileSync(path.join(repoRoot, "spilled", "a-text.txt"), "x".repeat(30000));
   fs.symlinkSync("z-loop", path.join(repoRoot, "spilled", "z-loop"));

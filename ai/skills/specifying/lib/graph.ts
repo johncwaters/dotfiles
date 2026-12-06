@@ -939,7 +939,7 @@ export function validateGraph(value: unknown): string[] {
     const changedOnlyPaths = changedPaths.filter((changedPath) => !readPaths.some((readPath) => staysInside(readPath, changedPath)));
     const stopAboveBytes = isWaived ? READING_BUDGET_BYTES : Number.POSITIVE_INFINITY;
     const readMeasurement = measureReadingBytes(resolvedRoot, readPaths, stopAboveBytes);
-    const changedOnlyMeasurements = [...new Set(changedOnlyPaths)].map((changedPath) => measureReadingBytes(resolvedRoot, [changedPath], stopAboveBytes));
+    const changedOnlyMeasurements = [...new Set(changedOnlyPaths)].filter((changedPath) => fs.existsSync(changedPath)).map((changedPath) => measureReadingBytes(resolvedRoot, [changedPath], stopAboveBytes));
     const allMeasurements = [readMeasurement, ...changedOnlyMeasurements];
     const totalBytes = changedOnlyMeasurements.reduce((runningBytes, measurement) => runningBytes + Math.min(measurement.totalBytes, CHANGED_ONLY_PATH_CAP_BYTES), readMeasurement.totalBytes);
     const unmeasurablePaths = allMeasurements.flatMap((measurement) => measurement.unmeasurablePaths);
