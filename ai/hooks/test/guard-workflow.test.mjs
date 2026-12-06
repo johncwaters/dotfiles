@@ -89,10 +89,14 @@ test("raw git commit and push outside /landing are denied in every command posit
   }
 });
 
-test("outside /landing a commit into a throwaway temp repository and a dry-run push are allowed while a commit that may reach a real repository stays denied", () => {
+test("outside /landing a commit into a throwaway temp or scratchpad repository and a dry-run push are allowed while a commit that may reach a real repository stays denied", () => {
   const transcriptPath = writeTranscript([prompt("try and break it")]);
   const hookTemporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "guard-workflow-tmpdir-"));
-  const hookEnvironment = { ...ATTENDED, TMPDIR: hookTemporaryRoot };
+  const sessionTemporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "guard-workflow-session-"));
+  const hookEnvironment = { ...ATTENDED, TMPDIR: hookTemporaryRoot, CLAUDE_CODE_TMPDIR: sessionTemporaryRoot };
+  const scratchpadRepository = path.join(sessionTemporaryRoot, "claude-1000", "project", "session", "scratchpad", "probe");
+  fs.mkdirSync(path.join(scratchpadRepository, ".git"), { recursive: true });
+  after(() => removeAll(sessionTemporaryRoot));
   const temporaryRepository = fs.mkdtempSync(path.join(hookTemporaryRoot, "probe-"));
   fs.mkdirSync(path.join(temporaryRepository, ".git"));
   fs.mkdirSync(path.join(temporaryRepository, "empty"));
@@ -107,6 +111,7 @@ test("outside /landing a commit into a throwaway temp repository and a dry-run p
   for (const command of [
     `git -C ${temporaryRepository} commit --allow-empty -m x`,
     `git -C ${temporaryRepository} -c user.name=a commit -q --allow-empty -m 'a b'`,
+    `git -C ${scratchpadRepository} commit --allow-empty -m x`,
     "git push --dry-run origin HEAD",
     "git push -n origin main",
     "git push -n -u -v origin HEAD:main",
@@ -123,6 +128,8 @@ test("outside /landing a commit into a throwaway temp repository and a dry-run p
     `git -C ${repository} worktree add ${hookTemporaryRoot}/w && git -C ${hookTemporaryRoot}/w commit -m x`,
     `git init -q ${hookTemporaryRoot}/fresh && git -C ${hookTemporaryRoot}/fresh commit --allow-empty -m x`,
     `git -C ${hookTemporaryRoot} commit -m x`,
+    `git -C ${sessionTemporaryRoot} commit -m x`,
+    `git -C ${path.dirname(scratchpadRepository)} commit -m x`,
     `git -C ${repository} worktree add ${temporaryRepository}/empty && git -C ${temporaryRepository}/empty commit -m x`,
     `git -C ${temporaryRepository}/empty init --separate-git-dir ${repository}/.git && git -C ${temporaryRepository}/empty commit -m x`,
     `git -C ${temporaryRepository}/empty commit -m x`,
@@ -182,6 +189,9 @@ test("outside /landing a commit into a throwaway temp repository and a dry-run p
   }
   const missingTemporaryRoot = { ...ATTENDED, TMPDIR: path.join(hookTemporaryRoot, "gone") };
   assert.equal(decisionFor(bashCall(`git -C ${repository} commit -m x`, transcriptPath), missingTemporaryRoot).decision, "deny");
+  const unsetSessionRoot = { ...hookEnvironment, CLAUDE_CODE_TMPDIR: "" };
+  assert.equal(decisionFor(bashCall(`git -C ${scratchpadRepository} commit --allow-empty -m x`, transcriptPath), unsetSessionRoot).decision, "deny");
+  assert.match(decisionFor(bashCall(`git -C ${repository} commit -m x`, transcriptPath), hookEnvironment).reason, /git -C <literal absolute path> commit/);
 });
 
 test("git commands that neither commit nor push are allowed", () => {
