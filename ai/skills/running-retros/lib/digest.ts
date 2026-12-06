@@ -43,12 +43,17 @@ export type SessionDigest = {
   incidents: Incident[];
   prompts: { line: number; excerpt: string }[];
   specPaths: string[];
+  editedFiles: string[];
+  slowCommands: { line: number; command: string; durationMs: number }[];
 };
 
 export type DigestOptions = { includeGit?: boolean };
 
 type JsonObject = Record<string, unknown>;
-type ToolUse = { name: string; command: string; script: string; target: string };
+type ToolUse = { name: string; command: string; script: string; target: string; turnKey: string; foregroundStartedAtMs?: number };
+const FILE_EDITING_TOOLS = new Set(["Write", "Edit", "NotebookEdit"]);
+const SLOW_COMMAND_MIN_MS = 10_000;
+const MAX_SLOW_COMMANDS = 10;
 const LOOKUP_COMMAND = /^(which|command -v|type|grep)\b/;
 
 function isLookupMiss(tool: ToolUse | undefined, resultText: string): boolean {
@@ -221,8 +226,11 @@ export async function digestTranscript(
     incidents: [],
     prompts: [],
     specPaths: [],
+    editedFiles: [],
+    slowCommands: [],
   };
   const toolsById = new Map<string, ToolUse>();
+  const toolUseCountByTurn = new Map<string, number>();
   const failuresByCommand = new Map<string, { count: number; incident?: Incident }>();
   const pendingDenialByToolTarget = new Map<string, Incident>();
   const droppedIncidents = new Set<Incident>();
@@ -285,7 +293,7 @@ export async function digestTranscript(
     if (!digest.specPaths.includes(specPath)) digest.specPaths.push(specPath);
   }
 
-  function recordToolUse(block: JsonObject): void {
+  function recordToolUse(block: JsonObject, entryTimestampMs: number, turnKey: string): void {
     const name = asText(block.name);
     const input = asObject(block.input);
     const command = asText(input?.command).replace(/\s+/g, " ").trim();
@@ -295,8 +303,11 @@ export async function digestTranscript(
         recordSpecPath(invocation[1] ?? invocation[2] ?? invocation[3] ?? "");
       }
     }
-    const target = asText(input?.file_path) || command;
-    if (typeof block.id === "string") toolsById.set(block.id, { name, command, script: asText(input?.command), target });
+    const target = asText(input?.file_path) || asText(input?.notebook_path) || command;
+    const isForegroundBash = name === "Bash" && input?.run_in_background !== true && Number.isFinite(entryTimestampMs);
+    const foregroundStartedAtMs = isForegroundBash ? entryTimestampMs : undefined;
+    toolUseCountByTurn.set(turnKey, (toolUseCountByTurn.get(turnKey) ?? 0) + 1);
+    if (typeof block.id === "string") toolsById.set(block.id, { name, command, script: asText(input?.command), target, turnKey, foregroundStartedAtMs });
     if (name !== "Skill" || !REVIEW_GATE_SKILLS.has(asText(input?.skill))) return;
     if (hasGateRunSinceLanding) addIncident("review-rework", asText(input?.skill), { toolName: name });
     hasGateRunSinceLanding = true;
@@ -316,7 +327,15 @@ export async function digestTranscript(
     failures.incident = undefined;
   }
 
-  function recordToolResult(block: JsonObject, toolUseResult: JsonObject | null): void {
+  function recordCommandDuration(tool: ToolUse | undefined, resultTimestampMs: number): void {
+    if (tool?.foregroundStartedAtMs === undefined || !Number.isFinite(resultTimestampMs)) return;
+    if (toolUseCountByTurn.get(tool.turnKey) !== 1) return;
+    const durationMs = resultTimestampMs - tool.foregroundStartedAtMs;
+    if (durationMs < SLOW_COMMAND_MIN_MS) return;
+    digest.slowCommands.push({ line: digest.lineCount, command: excerpt(tool.command), durationMs });
+  }
+
+  function recordToolResult(block: JsonObject, toolUseResult: JsonObject | null, resultTimestampMs: number): void {
     const text = contentText(block.content);
     const tool = toolsById.get(asText(block.tool_use_id));
     const toolFields = tool?.name ? { toolName: tool.name } : {};
@@ -329,12 +348,17 @@ export async function digestTranscript(
     const pendingDenial = pendingDenialByToolTarget.get(toolTargetKey);
     pendingDenialByToolTarget.delete(toolTargetKey);
     if (pendingDenial && block.is_error !== true) dropRecoveredDenial(pendingDenial, tool);
-    if (block.is_error !== true) return;
+    if (block.is_error !== true && tool && FILE_EDITING_TOOLS.has(tool.name) && !digest.editedFiles.includes(tool.target)) digest.editedFiles.push(tool.target);
+    if (block.is_error !== true) {
+      recordCommandDuration(tool, resultTimestampMs);
+      return;
+    }
     const trimmed = text.trim();
     if (isLookupMiss(tool, trimmed)) return;
     const hookLabel = trimmed.match(/^([^\s<>]+) hook error/)?.[1];
-    const isPermissionDenial = /^(Permission to use .* has been denied|The user doesn't want to proceed|This command requires approval|Claude requested permissions to)/.test(trimmed);
+    const isPermissionDenial = /^(Permission to use .* has been denied|The user doesn't want to proceed|This command requires approval|Claude requested permissions to|Permission for this command was denied)/.test(trimmed);
     const kind = isPermissionDenial ? "permission-denial" : hookLabel ? "hook-denial" : "tool-error";
+    if (kind === "tool-error") recordCommandDuration(tool, resultTimestampMs);
     const incident = addIncident(kind, text, hookLabel ? { toolName: hookLabel } : toolFields);
     if (kind === "hook-denial" && toolTargetKey) pendingDenialByToolTarget.set(toolTargetKey, incident);
     if (tool?.name !== "Bash" || !tool.command) return;
@@ -362,6 +386,7 @@ export async function digestTranscript(
         digest.startedAt ??= entry.timestamp;
         digest.endedAt = entry.timestamp;
       }
+      const entryTimestampMs = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
       if (entry.type === "system") {
         if (entry.subtype === "compact_boundary") addIncident("compaction", asText(entry.subtype));
         continue;
@@ -377,19 +402,20 @@ export async function digestTranscript(
         const promptText = blocks.filter((block) => block.type === "text").map((block) => asText(block.text)).join("\n");
         recordPrompt(promptText, entry);
         for (const block of blocks) {
-          if (block.type === "tool_result") recordToolResult(block, asObject(entry.toolUseResult));
+          if (block.type === "tool_result") recordToolResult(block, asObject(entry.toolUseResult), entryTimestampMs);
         }
         recordQuestionAnswers(asObject(entry.toolUseResult), entry);
         continue;
       }
       for (const block of blocks) {
-        if (block.type === "tool_use") recordToolUse(block);
+        if (block.type === "tool_use") recordToolUse(block, entryTimestampMs, asText(asObject(entry.message)?.id) || `line-${digest.lineCount}`);
       }
     }
   } catch (error) {
     throw new Error(`Cannot read transcript ${transcriptPath}: ${error instanceof Error ? error.message : String(error)}`);
   }
   digest.incidents = digest.incidents.filter((incident) => !droppedIncidents.has(incident));
+  digest.slowCommands = digest.slowCommands.sort((first, second) => second.durationMs - first.durationMs).slice(0, MAX_SLOW_COMMANDS);
   if (options.includeGit !== false) appendGitIncidents(digest);
   return digest;
 }

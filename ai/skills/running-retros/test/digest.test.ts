@@ -10,7 +10,7 @@ const scriptPath = join(import.meta.dirname, "../digest.ts");
 const fixturesDir = join(import.meta.dirname, "fixtures");
 const fixturePath = join(fixturesDir, "synthetic-project/synthetic-session.jsonl");
 
-test("CLI collects only touched spec graphs, deduplicates expanded paths, counts no rework for a gate run after a landing, and drops recovered hook denials and lookup misses", (context) => {
+test("CLI collects only touched spec graphs, deduplicates expanded paths, counts no rework for a gate run after a landing, drops recovered hook denials and lookup misses, and lists edited files and slow lone foreground commands that ran", (context) => {
   const transcriptDirectory = mkdtempSync(join(tmpdir(), "retro-digest-"));
   context.after(() => rmSync(transcriptDirectory, { recursive: true, force: true }));
   const livePath = join(homedir(), ".agents/specs/dotfiles/session-spec.json");
@@ -48,9 +48,28 @@ test("CLI collects only touched spec graphs, deduplicates expanded paths, counts
     { type: "assistant", message: { content: [{ type: "tool_use", id: "other-agent", name: "Agent", input: { prompt: "research", model: "opus" } }] } },
     { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "other-agent", content: "done" }] } },
   ];
+  const bashTurn = (messageId: string, timestamp: string, calls: { id: string; command: string; run_in_background?: boolean }[]) => ({
+    type: "assistant", timestamp, message: { id: messageId, content: calls.map(({ id, ...input }) => ({ type: "tool_use", id, name: "Bash", input })) },
+  });
+  const bashResult = (timestamp: string, toolUseId: string, content: string, isError = false) => ({
+    type: "user", timestamp, message: { content: [{ type: "tool_result", tool_use_id: toolUseId, content, is_error: isError }] },
+  });
+  const timedCommands = [
+    bashTurn("lone-suite", "2026-12-01T10:00:00.000Z", [{ id: "slow-suite", command: "npm test" }]),
+    bashResult("2026-12-01T10:00:42.000Z", "slow-suite", "ok"),
+    bashTurn("lone-background", "2026-12-01T10:01:00.000Z", [{ id: "background-build", command: "npm run build", run_in_background: true }]),
+    bashResult("2026-12-01T10:02:00.000Z", "background-build", "started"),
+    bashTurn("parallel-pair", "2026-12-01T10:03:00.000Z", [{ id: "slow-sibling", command: "npm run e2e" }, { id: "quick-sibling", command: "git status" }]),
+    bashResult("2026-12-01T10:03:50.000Z", "slow-sibling", "ok"),
+    bashResult("2026-12-01T10:03:50.100Z", "quick-sibling", "clean"),
+    bashTurn("lone-denied", "2026-12-01T10:04:00.000Z", [{ id: "denied-command", command: "rm -rf /home/u/build" }]),
+    bashResult("2026-12-01T10:06:00.000Z", "denied-command", "Permission for this command was denied by a built-in Claude Code safety check, not by the user", true),
+    bashTurn("lone-failing-suite", "2026-12-01T10:07:00.000Z", [{ id: "failing-suite", command: "npm run test:slow" }]),
+    bashResult("2026-12-01T10:07:15.000Z", "failing-suite", "Exit code 1\nnot ok 4", true),
+  ];
   writeFileSync(transcriptPath, [{
     type: "assistant", message: { content: toolUses.map((toolUse) => ({ type: "tool_use", ...toolUse })) },
-  }, ...gateRunsAroundALanding, ...setupWorkingResults].map((entry) => JSON.stringify(entry)).join("\n"));
+  }, ...gateRunsAroundALanding, ...setupWorkingResults, ...timedCommands].map((entry) => JSON.stringify(entry)).join("\n"));
   const digestProcess = spawnSync(process.execPath, [scriptPath, transcriptPath, "--no-git"], {
     encoding: "utf8", timeout: 5000,
   });
@@ -59,7 +78,10 @@ test("CLI collects only touched spec graphs, deduplicates expanded paths, counts
   deepEqual(digest.specPaths, [livePath.replace("session-spec", "written-spec"), archivePath, livePath]);
   deepEqual(digest.incidents.map((incident) => [incident.kind, incident.toolName]), [
     ["tool-error", "Bash"], ["tool-error", "Bash"], ["hook-denial", "PreToolUse:Agent"],
+    ["permission-denial", "Bash"], ["tool-error", "Bash"],
   ]);
+  deepEqual(digest.editedFiles, ["/repo/row.css"]);
+  deepEqual(digest.slowCommands.map(({ command, durationMs }) => [command, durationMs]), [["npm test", 42000], ["npm run test:slow", 15000]]);
 });
 
 test("CLI reduces a synthetic session to ordered incidents without counting metadata as prompts", (context) => {
