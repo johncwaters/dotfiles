@@ -12,7 +12,7 @@ export type SightingEntry = {
   v: 1; kind: "sighting"; at: string; sessionId: string; lessonKey: string;
   summary: string; incidentKinds: string[]; lines: number[]; explicit: boolean;
 };
-export const CHANGE_KINDS = ["hook", "test", "skill-edit", "agents-line", "retirement"] as const;
+export const CHANGE_KINDS = ["hook", "test", "skill-edit", "agents-line", "retirement", "code"] as const;
 export type ProposalEntry = {
   v: 1; kind: "proposal"; at: string; id: string; lessonKey: string; sessionIds: string[];
   target: string; changeKind: (typeof CHANGE_KINDS)[number];

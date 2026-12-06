@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
-  isChangeKind, isIsoTimestamp, isLessonKey, isObject, isSessionEntry, isSightingEntry, isStringList, isSummary, isText,
+  CHANGE_KINDS, isChangeKind, isIsoTimestamp, isLessonKey, isObject, isSessionEntry, isSightingEntry, isStringList, isSummary, isText,
 } from "./ledger.ts";
 import type { ProposalEntry, SessionEntry, SightingEntry } from "./ledger.ts";
 
@@ -45,7 +45,7 @@ function validateProposal(value: unknown, path: string, errors: string[]): void 
   if (!isText(value.id)) errors.push(`${path}.id: must be a nonempty one-line string`);
   if (!isLessonKey(value.lessonKey)) errors.push(`${path}.lessonKey: must be a kebab-case slug`);
   if (!isTarget(value.target)) errors.push(`${path}.target: must be a repo-relative path or a path under ~/.dotfiles without parent traversal`);
-  if (!isChangeKind(value.changeKind)) errors.push(`${path}.changeKind: must be hook, test, skill-edit, agents-line, or retirement`);
+  if (!isChangeKind(value.changeKind)) errors.push(`${path}.changeKind: must be one of ${CHANGE_KINDS.join(", ")}`);
   if (!isSummary(value.summary)) errors.push(`${path}.summary: must be one line of at most 200 characters`);
   if (Object.hasOwn(value, "pairedRetirement") && !isSummary(value.pairedRetirement)) errors.push(`${path}.pairedRetirement: must name the retired rule in one line of at most 200 characters`);
   if (typeof value.pairedRetirement === "string" && /^none\b/i.test(value.pairedRetirement) && !/^none: \S/.test(value.pairedRetirement)) errors.push(`${path}.pairedRetirement: write 'none: <reason>' with the reason`);
