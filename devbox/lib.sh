@@ -261,70 +261,10 @@ provisionDevbox() {
   if ((prepareStatus != 0 && prepareStatus != devboxFallbackReleaseStatus)); then
     return "$prepareStatus"
   fi
-  collectDevboxSettings || true
   convergeDevboxDotfiles || true
   pushDevboxScript provision || return
   return "$prepareStatus"
 }
-
-devboxCollectedSettingsPath() {
-  printf '%s/dotfiles/devbox-collected-glimmervoid-settings.json\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
-}
-
-devboxSharedSettingsPath() {
-  printf '%s/glimmervoid/settings.json\n' "$dotfilesCheckout"
-}
-
-showCollectedDevboxSettings() (
-  local stagedPath reviewedCopyPath diffStatus=0
-  stagedPath="$(devboxCollectedSettingsPath)"
-  if [[ ! -f "$stagedPath" ]]; then
-    printf 'devbox collect: no staged box changes\n'
-    return 0
-  fi
-  reviewedCopyPath="$(mktemp "${TMPDIR:-/tmp}/dotfiles-devbox-review.XXXXXX")" || return 1
-  trap 'rm -f -- "$reviewedCopyPath"' EXIT
-  chmod 600 "$reviewedCopyPath"
-  cp -- "$stagedPath" "$reviewedCopyPath" || return 1
-  diff -u "$(devboxSharedSettingsPath)" "$reviewedCopyPath" || diffStatus=$?
-  ((diffStatus <= 1)) || return 1
-  node "$dotfilesCheckout/glimmervoid/sync-settings.mjs" staged-hash "$reviewedCopyPath"
-)
-
-acceptCollectedDevboxSettings() {
-  node "$dotfilesCheckout/glimmervoid/sync-settings.mjs" accept "$(devboxCollectedSettingsPath)" "$(devboxSharedSettingsPath)" "${1:-}"
-}
-
-collectDevboxSettings() (
-  local packetPath scriptPath
-  if ! packetPath="$(mktemp "${TMPDIR:-/tmp}/dotfiles-devbox-settings.XXXXXX")" || ! scriptPath="$(mktemp "${TMPDIR:-/tmp}/dotfiles-devbox-collect.XXXXXX")"; then
-    rm -f -- "${packetPath:-}"
-    printf '[warned] glimmervoid settings: cannot create a collection workspace; nothing staged\n'
-    return 1
-  fi
-  trap 'rm -f -- "$packetPath" "$scriptPath"' EXIT
-  chmod 600 "$packetPath" "$scriptPath"
-  printf '%s\n' "node --input-type=module <<'SETTINGS_MODULE'" > "$scriptPath"
-  cat "$dotfilesCheckout/glimmervoid/sync-settings.mjs" >> "$scriptPath"
-  printf 'const trackedProjectPaths = %s;\n' "$(node -e 'const fs=require("node:fs");console.log(JSON.stringify((JSON.parse(fs.readFileSync(process.argv[1],"utf8")).projects ?? []).map(project=>project.path)))' "$(devboxSharedSettingsPath)")" >> "$scriptPath"
-  cat >> "$scriptPath" <<'REMOTE'
-const home = process.env.HOME;
-const live = settingsFrom(readJson(`${home}/.glimmervoid/config.json`));
-const base = settingsFrom(readJson(`${home}/.glimmervoid/dotfiles-settings-base.json`));
-const projectPaths = [...(live.projects ?? []).map(project => project.path), ...translateHome(trackedProjectPaths, home, 'render')].filter(projectPath => fs.existsSync(projectPath));
-console.log(JSON.stringify({ home, live, base, projectPaths }));
-SETTINGS_MODULE
-REMOTE
-  if ! runDevboxSsh bash -s -- collect-settings < "$scriptPath" > "$packetPath"; then
-    printf '[warned] glimmervoid settings: cannot collect box config; nothing staged\n'
-    return 1
-  fi
-  if ! node "$dotfilesCheckout/glimmervoid/sync-settings.mjs" collect-remote "$(devboxCollectedSettingsPath)" \
-    "$(devboxSharedSettingsPath)" < "$packetPath" 2>/dev/null; then
-    printf '[warned] glimmervoid settings: box config could not be merged; nothing staged\n'
-    return 1
-  fi
-)
 
 rotateDevboxJobLog() {
   [[ -f "$DEVBOX_LOG_PATH" ]] || return 0
@@ -405,24 +345,6 @@ dispatchDevboxCommand() {
         return 1
       fi
       ;;
-    collect)
-      case "$#:${1:-}" in
-        0: | 1:--diff | 1:--accept | 2:--accept) ;;
-        *) printf 'Usage: devbox collect [--diff|--accept <hash>]\n' >&2; return 1 ;;
-      esac
-      if [[ -n "${1:-}" ]] && ! readDevboxProfile; then
-        printf 'devbox: no profile deployment configured\n' >&2
-        return 1
-      fi
-      if [[ "${1:-}" == --diff ]]; then
-        showCollectedDevboxSettings
-        return
-      fi
-      if [[ "${1:-}" == --accept ]]; then
-        acceptCollectedDevboxSettings "${2:-}"
-        return
-      fi
-      ;;
     pair)
       if (($# > 1)); then
         printf 'Usage: devbox pair [label]\n' >&2
@@ -449,7 +371,7 @@ dispatchDevboxCommand() {
         esac
       fi
       ;;
-    *) printf 'Usage: devbox {up|update [--yes]|pair [label]|restart-glimmervoid [--yes]|status|ensure|forward-agent|collect [--diff|--accept <hash>]}\n' >&2; return 1 ;;
+    *) printf 'Usage: devbox {up|update [--yes]|pair [label]|restart-glimmervoid [--yes]|status|ensure|forward-agent}\n' >&2; return 1 ;;
   esac
   # Overnight DarkWakes reconnecting here bump Coder activity, so the devbox never autostops.
   if [[ "$subcommand" == ensure || "$subcommand" == forward-agent ]] && ! isDevboxForwardHour; then
@@ -518,6 +440,5 @@ dispatchDevboxCommand() {
     forward-agent) holdDevboxAgentForward ;;
     pair) pushDevboxScript pair "${1:-$(hostname)}" ;;
     restart-glimmervoid) pushDevboxScript restart ;;
-    collect) collectDevboxSettings ;;
   esac
 }

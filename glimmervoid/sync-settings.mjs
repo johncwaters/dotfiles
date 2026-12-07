@@ -21,7 +21,6 @@ const projectKeys = new Set(['id', 'name', 'customTitle', 'path', 'repos', 'agen
 const secretName = /token|secret|apikey|api_key|password/i;
 const runtimeName = /^(sessions?|sessionRecords|wasActive|resumeSessionId|pid|lastStartedAt|lastStoppedAt)$/i;
 export const provisionerManagedProjectId = 'bcea0337-5a86-4f96-beb3-ea0ea1fcdcf7';
-const stagedHashKey = 'stagedAgainstSettingsSha256';
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasIds = value => Array.isArray(value) && value.every(entry => isObject(entry) && typeof entry.id === 'string');
 
@@ -194,42 +193,6 @@ function advanceBase(merged, wanted, base) {
   return base;
 }
 
-const sha256Of = fileBytes => crypto.createHash('sha256').update(fileBytes).digest('hex');
-
-export function settingsFileHash(filePath) {
-  readJson(filePath);
-  return sha256Of(fs.existsSync(filePath) ? fs.readFileSync(filePath) : Buffer.alloc(0));
-}
-
-function readStagedChanges(stagedPath) {
-  if (readJson(stagedPath, undefined) === undefined) return undefined;
-  const stagedBytes = fs.readFileSync(stagedPath);
-  const settings = JSON.parse(stagedBytes.toString('utf8'));
-  if (!isObject(settings)) throw new Error(`${stagedPath} must contain an object`);
-  return { settings, sha256: sha256Of(stagedBytes) };
-}
-
-export function withRepoRootsAsWanted(live, wanted) {
-  const liveWithoutRepoRoots = { ...live };
-  delete liveWithoutRepoRoots.repoRoots;
-  if (wanted.repoRoots === undefined) return liveWithoutRepoRoots;
-  return { ...liveWithoutRepoRoots, repoRoots: wanted.repoRoots };
-}
-
-export function withManagedProjectAsWanted(live, wanted) {
-  if (!Array.isArray(live.projects)) return live;
-  const wantedManagedProject = (wanted.projects ?? []).find(project => project?.id === provisionerManagedProjectId);
-  const projects = live.projects
-    .map(project => project?.id === provisionerManagedProjectId ? wantedManagedProject : project)
-    .filter(project => project !== undefined);
-  if (projects.length === 0 && wanted.projects === undefined) {
-    const liveWithoutProjects = { ...live };
-    delete liveWithoutProjects.projects;
-    return liveWithoutProjects;
-  }
-  return { ...live, projects };
-}
-
 export function portListens(port) {
   return new Promise(resolve => {
     const socket = net.createConnection({ host: '127.0.0.1', port });
@@ -242,56 +205,6 @@ export function portListens(port) {
 
 async function runCommand() {
   const [command, configPath, settingsPath, basePath, home = process.env.HOME] = process.argv.slice(2);
-  if (command === 'collect-remote') {
-    const stagedPath = configPath;
-    const packet = JSON.parse(fs.readFileSync(0, 'utf8'));
-    if (!isObject(packet) || typeof packet.home !== 'string' || !isObject(packet.live) || !isObject(packet.base) || !Array.isArray(packet.projectPaths)) throw new Error('box settings packet is malformed');
-    const committed = readJson(settingsPath);
-    const wanted = translateHome(settingsFrom(committed), packet.home, 'render');
-    const merged = mergeSettings({ live: withRepoRootsAsWanted(withManagedProjectAsWanted(settingsFrom(packet.live), wanted), wanted), wanted, base: settingsFrom(packet.base), mode: 'collect', exists: projectPath => packet.projectPaths.includes(projectPath) });
-    const collected = translateHome(merged, packet.home, 'tokenize');
-    if (isDeepStrictEqual(collected, settingsFrom(committed))) {
-      readJson(stagedPath);
-      fs.rmSync(stagedPath, { force: true });
-      return;
-    }
-    writeJson(stagedPath, { ...collected, [stagedHashKey]: settingsFileHash(settingsPath) });
-    console.log('[warned] glimmervoid settings: box changes staged; review with devbox collect --diff, accept with devbox collect --accept <hash>');
-    return;
-  }
-  if (command === 'staged-hash') {
-    const stagedPath = configPath;
-    const stagedChanges = readStagedChanges(stagedPath);
-    if (stagedChanges === undefined) throw new Error('no staged box changes to hash');
-    console.log(`staged: ${stagedChanges.sha256}`);
-    return;
-  }
-  if (command === 'accept') {
-    const stagedPath = configPath;
-    const reviewedStagedHash = basePath;
-    const stagedChanges = readStagedChanges(stagedPath);
-    if (stagedChanges === undefined) throw new Error('no staged box changes to accept');
-    if (!reviewedStagedHash) {
-      console.log('[warned] glimmervoid settings: pass the staged hash from devbox collect --diff, as devbox collect --accept <hash>');
-      process.exitCode = 1;
-      return;
-    }
-    if (reviewedStagedHash !== stagedChanges.sha256) {
-      console.log('[warned] glimmervoid settings: staged box changes differ from the reviewed hash; review again with devbox collect --diff');
-      process.exitCode = 1;
-      return;
-    }
-    const staged = stagedChanges.settings;
-    if (staged[stagedHashKey] !== settingsFileHash(settingsPath)) {
-      console.log(`[warned] glimmervoid settings: ${settingsPath} changed since box changes were staged; rerun devbox collect`);
-      process.exitCode = 1;
-      return;
-    }
-    writeJson(settingsPath, settingsFrom(staged));
-    fs.rmSync(stagedPath);
-    console.log(`[applied] glimmervoid settings: accepted box changes into ${settingsPath}; commit them`);
-    return;
-  }
   const original = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : undefined;
   const config = readJson(configPath);
   const wanted = translateHome(settingsFrom(readJson(settingsPath)), home, 'render');
@@ -302,7 +215,7 @@ async function runCommand() {
     writeJson(basePath, settingsFrom(config));
     return;
   }
-  if (command !== 'apply') throw new Error('expected apply, collect, collect-remote, staged-hash or accept');
+  if (command !== 'apply') throw new Error('expected apply or collect');
   const planned = planApply(config, wanted, base);
   const serverKeepsOutsideWrites = process.env.GLIMMERVOID_SERVER_KEEPS_OUTSIDE_WRITES === '1';
   if (!isDeepStrictEqual(config, planned.config) && !serverKeepsOutsideWrites && await portListens(config.port ?? 3000)) {
