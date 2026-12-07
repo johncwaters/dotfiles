@@ -31,14 +31,6 @@
       "enabled": true
     }
   },
-  "teamReview": {
-    "enabled": true,
-    "autoRebaseMyPrs": true,
-    "org": "PostHog",
-    "team": "team-wizard-docs",
-    "reReviewAfterHours": 2,
-    "skipIdleAfterDays": 14
-  },
   "ingest": {
     "enabled": true,
     "sources": {
