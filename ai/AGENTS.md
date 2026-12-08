@@ -50,6 +50,7 @@ Before writing a new component, hook, util, fetcher, schema, script, skill, or a
 - Match: extend or compose. Refactor only within the assigned surface; otherwise extend or report. Never duplicate.
 - Near-match: surface to the user before deciding new vs. extend.
 - No match: write new.
+- A fix brief for a spawned agent names the defect and asks it to find the existing flow first; it never prescribes a new mechanism.
 Skip only for trivial one-liners with no plausible prior art. State the search result in one line before writing (e.g. `Searched for "FilterSheet": no match, creating new.`).
 </reuse_before_create>
 
