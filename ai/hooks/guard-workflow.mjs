@@ -166,7 +166,7 @@ const KILL_SELF_MATCH_REASON =
   "Run the kill in its own Bash call with one character of the pattern bracketed ('[n]ode server'), so the pattern no longer matches its own text.";
 
 const SPEC_FILE_RULE = "A task list entry, findings doc, or prompt is not a design spec: resume one by reading its file under ~/.agents/specs, which clears this gate.";
-const STATED_SKIP_CASE = /\b(?:typo|mechanical|dictated|verbatim)\b|\bskip(?:ping)? (?:the )?\/?specifying\b|\bsaid (?:to )?skip\b/i;
+const STATED_SKIP_CASE = /\b(?:typo|mechanical|dictated|verbatim)\b|\b(?<!(?:\bnot|n't|\bnever|\bno),?\s+)skip(?:ping)? (?:the )?(?:\/?specifying|spec)\b|\bsaid (?:to )?skip\b/i;
 const CHOSEN_ANSWER = /"="([^"]*)"/g;
 
 function chosenAnswers(questionResultText) {
@@ -182,7 +182,7 @@ const SPEC_GATE_REASON =
   `${SPEC_FILE_RULE} ${UNRESOLVED_BASH_TARGET_RULE}`;
 const SPEC_GATE_UNSTATED_REASON =
   `${SPEC_GATE_RETRY_OPENING} follows a spec-gate denial with no reply naming a case where /specifying does not apply. ${SPEC_FILE_RULE} ` +
-  `Name the case (a typo or mechanical edit, an edit the carbon unit dictated verbatim, or the carbon unit said to skip /specifying) in a reply sent before the retry, not beside it, since text sent with the retried call is not in the transcript yet; otherwise run /specifying. ${UNRESOLVED_BASH_TARGET_RULE}`;
+  `Name the case (a typo or mechanical edit, an edit the carbon unit dictated verbatim, or the carbon unit said to skip /specifying) in a reply; text sent beside a denied retry counts from the next attempt. Otherwise run /specifying. ${UNRESOLVED_BASH_TARGET_RULE}`;
 
 async function* sessionEvents(transcriptPath) {
   const sessionTranscript = await importOrReport(() => import("./session-transcript.mjs"));
@@ -281,7 +281,7 @@ async function specGateDenialReason(transcriptPath, specsDirectory) {
     if (["specifying", "gating-reviews"].some((skillName) => isSkillRun(event, skillName))) return null;
     if (event.kind === "toolUse" && EDIT_TOOLS.has(event.name)) editToolUseIds.add(event.id);
     if (event.kind === "toolUse" && event.name === "AskUserQuestion") questionToolUseIds.add(event.id);
-    if (isSpecGateDenial(event, editToolUseIds) || (repliesSinceDenial && isSpecGateDenial(event, editToolUseIds, SPEC_GATE_RETRY_OPENING))) {
+    if (isSpecGateDenial(event, editToolUseIds)) {
       repliesSinceDenial = [];
       continue;
     }

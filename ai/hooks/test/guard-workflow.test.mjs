@@ -358,6 +358,12 @@ test("the first repo edit of a session without /specifying is denied once", () =
   assert.equal(decisionFor(editCall(repoFile, writeTranscript([...deniedEdit, assistantText("No spec needed: a typo fix.")]))).decision, "allow");
   const skipChosenInRound = [...deniedEdit, toolUse("AskUserQuestion", { questions: [] }), toolResult('Your questions have been answered: "Skip?"="Skip /specifying (Recommended)".', { toolUseId: "tool-AskUserQuestion", isError: false })];
   assert.equal(decisionFor(editCall(repoFile, writeTranscript(skipChosenInRound))).decision, "allow");
+  const shortSkipChosen = [...deniedEdit, toolUse("AskUserQuestion", { questions: [] }), toolResult('Your questions have been answered: "Spec?"="Skip spec, ship it".', { toolUseId: "tool-AskUserQuestion", isError: false })];
+  assert.equal(decisionFor(editCall(repoFile, writeTranscript(shortSkipChosen))).decision, "allow");
+  const negatedSkipChosen = [...deniedEdit, toolUse("AskUserQuestion", { questions: [] }), toolResult('Your questions have been answered: "Spec?"="No, don\'t skip spec: run /specifying".', { toolUseId: "tool-AskUserQuestion", isError: false })];
+  assert.equal(decisionFor(editCall(repoFile, writeTranscript(negatedSkipChosen))).decision, "deny");
+  const caseSentBesideDeniedRetry = [...deniedEdit, assistantText("No spec needed: a typo fix."), toolUse("Edit", { file_path: repoFile }), toolResult(`PreToolUse:Edit hook error: ${unstatedRetry.reason}`, { toolUseId: "tool-Edit" })];
+  assert.equal(decisionFor(editCall(repoFile, writeTranscript(caseSentBesideDeniedRetry))).decision, "allow");
   const specifyChosenInRound = [...deniedEdit, toolUse("AskUserQuestion", { questions: [] }), toolResult('Your questions have been answered: "Is this a typo fix, or should I skip /specifying?"="Run /specifying".', { toolUseId: "tool-AskUserQuestion", isError: false })];
   assert.equal(decisionFor(editCall(repoFile, writeTranscript(specifyChosenInRound))).decision, "deny");
   const hookSource = fs.readFileSync(path.resolve(import.meta.dirname, "../guard-workflow.mjs"), "utf8");
