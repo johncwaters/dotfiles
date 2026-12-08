@@ -21,6 +21,7 @@ import {
   homePathStaged,
   secretStaged,
   hookFailed,
+  commitStalled,
   mainlineUnverified,
   messageInvalid,
   nothingToCommit,
@@ -99,6 +100,7 @@ type FailureOutcome =
   | "HOME_PATH_STAGED"
   | "SECRET_STAGED"
   | "HOOK_FAILED"
+  | "COMMIT_STALLED"
   | "PUSH_FAILED"
   | "PROMOTE_CONFLICT"
   | "PROMOTE_FAILED"
@@ -108,6 +110,13 @@ type FailureOutcome =
   | "IGNORED_FILES_IN_THE_WAY";
 
 const MERGE_TREE_CONFLICT_EXIT_CODE = 1;
+const DEFAULT_COMMIT_TIMEOUT_MS = 300_000;
+
+function commitTimeoutMs(): number {
+  const configuredTimeoutMs = Number(process.env.LAND_COMMIT_TIMEOUT_MS);
+  if (Number.isSafeInteger(configuredTimeoutMs) && configuredTimeoutMs > 0) return configuredTimeoutMs;
+  return DEFAULT_COMMIT_TIMEOUT_MS;
+}
 const WRITTEN_TREE_LINE = /^[0-9a-f]{40,64}$/;
 
 type DetachedRebase =
@@ -191,6 +200,7 @@ class Landing {
   private denylistedStagedFiles: string[] = [];
   private homePathStagedLines: string[] = [];
   private secretStagedLines: string[] = [];
+  private stalledCommit: { timeoutMs: string; signerProgram: string; signingKey: string; sshAuthSock: string } | null = null;
   private conflicts: string[] = [];
   private mainline: string | null = null;
   private pushed = false;
@@ -406,6 +416,9 @@ class Landing {
     if (outcome === "SECRET_STAGED") {
       return secretStaged({ matches: this.secretStagedLines, warnings: this.warnings });
     }
+    if (outcome === "COMMIT_STALLED" && this.stalledCommit !== null) {
+      return commitStalled({ ...this.stalledCommit, warnings: this.warnings });
+    }
     return hookFailed({ warnings: this.warnings });
   }
 
@@ -490,13 +503,22 @@ class Landing {
     }
     const signoff = repoRequiresSignoff(repositoryRoot.stdout.trim());
     const headBeforeCommit = this.git.revParseHead();
-    const proc = this.git.commit(commitMessage, { signoff });
-    if (proc.code !== 0) {
+    const timeoutMs = commitTimeoutMs();
+    const proc = this.git.commit(commitMessage, { signoff, timeoutMs });
+    const committedHash = this.git.revParseHead();
+    const didCommitLand = committedHash !== null && committedHash !== headBeforeCommit;
+    if (proc.timedOut && !didCommitLand) {
+      this.stalledCommit = { timeoutMs: String(timeoutMs), ...this.signerInUse() };
+      return "COMMIT_STALLED";
+    }
+    if (proc.timedOut) {
+      this.warnings.push(`git commit wrote its commit but was stopped after ${timeoutMs} ms in a hook that runs after it`);
+    }
+    if (!proc.timedOut && proc.code !== 0) {
       this.warnings.push(proc.stderr.trim());
       return "HOOK_FAILED";
     }
 
-    const committedHash = this.git.revParseHead();
     if (committedHash === null) {
       this.warnings.push("commit succeeded but HEAD did not resolve to a commit");
       return "HOOK_FAILED";
@@ -511,6 +533,20 @@ class Landing {
     recordLandedCommit(this.git, committedHash);
     this.recordReviewedCommit(committedHash);
     return null;
+  }
+
+  private signerInUse(): { signerProgram: string; signingKey: string; sshAuthSock: string } {
+    const configValue = (key: string) => this.git.run(["config", key]).stdout.trim();
+    if (configValue("commit.gpgsign") !== "true") {
+      return { signerProgram: "", signingKey: "", sshAuthSock: "" };
+    }
+    const format = configValue("gpg.format") || "openpgp";
+    const programKeyByFormat: Record<string, string> = { openpgp: "gpg.program", ssh: "gpg.ssh.program", x509: "gpg.x509.program" };
+    return {
+      signerProgram: configValue(programKeyByFormat[format] ?? "gpg.program") || `default ${format} signer`,
+      signingKey: configValue("user.signingkey"),
+      sshAuthSock: process.env.SSH_AUTH_SOCK ?? "",
+    };
   }
 
   private commitMessageOf(message: string): string {

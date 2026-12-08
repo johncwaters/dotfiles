@@ -251,6 +251,55 @@ test("a rejecting commit hook is HOOK_FAILED and keeps the hook stderr", () => {
   }
 });
 
+test("a signer that never returns is COMMIT_STALLED naming the signer, key and agent socket", () => {
+  const repo = makeRepo("feature");
+  try {
+    commitFile(repo, "a.txt", "one\n");
+    const head = gitOutput(repo, ["rev-parse", "HEAD"]);
+    const stalledSigner = path.join(repo, ".git", "stalled-signer");
+    writeExecutable(stalledSigner, "#!/bin/sh\nexec sleep 5\n");
+    runGit(repo, ["config", "commit.gpgsign", "true"]);
+    runGit(repo, ["config", "gpg.format", "ssh"]);
+    runGit(repo, ["config", "gpg.ssh.program", stalledSigner]);
+    runGit(repo, ["config", "user.signingkey", "/keys/hardware-key"]);
+    writeFile(repo, "a.txt", "two\n");
+
+    const { code, result } = land(repo, ["--no-push"], VALID_MESSAGE, {
+      GIT_CONFIG_PARAMETERS: "",
+      LAND_COMMIT_TIMEOUT_MS: "1000",
+      SSH_AUTH_SOCK: "/sockets/agent.sock",
+    });
+
+    assert.equal(result.outcome, "COMMIT_STALLED");
+    assert.equal(code, 38);
+    assert.equal(gitOutput(repo, ["rev-parse", "HEAD"]), head);
+    assert.equal(result.signerProgram, stalledSigner);
+    assert.equal(result.signingKey, "/keys/hardware-key");
+    assert.equal(result.sshAuthSock, "/sockets/agent.sock");
+    assert.equal((result.next as { action: string }).action, "stop");
+  } finally {
+    cleanup(repo);
+  }
+});
+
+test("a commit timeout after the commit is written still scans and undoes a hook-added home path", () => {
+  const repo = makeRepo("feature");
+  try {
+    commitFile(repo, "a.txt", "one\n");
+    const head = gitOutput(repo, ["rev-parse", "HEAD"]);
+    writeExecutable(path.join(repo, ".git", "hooks", "commit-msg"), '#!/bin/sh\necho "Notes at $HOME/secret" >> "$1"\n');
+    writeExecutable(path.join(repo, ".git", "hooks", "post-commit"), "#!/bin/sh\nexec sleep 3\n");
+    writeFile(repo, "a.txt", "two\n");
+
+    const { result } = land(repo, ["--no-push"], VALID_MESSAGE, { GIT_CONFIG_PARAMETERS: "", LAND_COMMIT_TIMEOUT_MS: "1000" });
+
+    assert.equal(result.outcome, "HOME_PATH_STAGED");
+    assert.equal(gitOutput(repo, ["rev-parse", "HEAD"]), head);
+  } finally {
+    cleanup(repo);
+  }
+});
+
 test("--paths leaves an out-of-scope change dirty", () => {
   const repo = makeRepo("feature");
   try {

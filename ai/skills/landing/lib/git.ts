@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export type GitResult = { code: number; stdout: string; stderr: string };
+export type GitResult = { code: number; stdout: string; stderr: string; timedOut: boolean };
 
 export type PushRefStatus = "ok" | "up_to_date" | "rejected" | "error" | "unknown";
 
@@ -139,6 +139,7 @@ export class Git {
       code: proc.status ?? 1,
       stdout: proc.stdout ?? "",
       stderr: proc.stderr ?? "",
+      timedOut: (proc.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT",
     };
   }
 
@@ -522,7 +523,7 @@ export class Git {
       }
     }
     if (pathsInIndex.length === 0) {
-      return { code: 0, stdout: "", stderr: "" };
+      return { code: 0, stdout: "", stderr: "", timedOut: false };
     }
     return this.run(["add", "-u", "--", ...pathsInIndex]);
   }
@@ -538,8 +539,8 @@ export class Git {
     return this.run(["restore", "--staged", "--", ...paths]);
   }
 
-  commit(message: string, { signoff }: { signoff: boolean }): GitResult {
-    return this.run(["commit", ...(signoff ? ["-s"] : []), "-F", "-"], { input: message });
+  commit(message: string, { signoff, timeoutMs }: { signoff: boolean; timeoutMs: number }): GitResult {
+    return this.run(["commit", ...(signoff ? ["-s"] : []), "-F", "-"], { input: message, timeoutMs });
   }
 
   listRemotes(): string[] {
@@ -653,7 +654,7 @@ export class Git {
       withConfigEntries(hardenedEnv, safeDirectoryEntries),
     );
     if (configuredDriverKeys === null) {
-      return { code: 1, stdout: "", stderr: "could not enumerate configured merge drivers" };
+      return { code: 1, stdout: "", stderr: "could not enumerate configured merge drivers", timedOut: false };
     }
     const neutralizedDrivers: Array<[string, string]> = configuredDriverKeys.map((driverKey) => [
       driverKey,

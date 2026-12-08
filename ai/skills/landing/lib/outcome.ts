@@ -21,6 +21,7 @@ export const EXIT_CODES = {
   UNTRACKED_OUTSIDE_STAMP: 35,
   EDITED_OUTSIDE_STAMP: 36,
   IGNORED_FILES_IN_THE_WAY: 37,
+  COMMIT_STALLED: 38,
 } as const;
 
 export type OutcomeName = keyof typeof EXIT_CODES;
@@ -176,6 +177,18 @@ export const messageInvalid = defineOutcome("MESSAGE_INVALID", {
 }, ({ errors }) => ({ action: "fixAndRerun", fix: "message", items: errors }));
 
 export const hookFailed = defineOutcome("HOOK_FAILED", {}, ({ warnings = [] }) => ({ action: "fixAndRerun", fix: "hookCause", items: warnings }));
+
+export const commitStalled = defineOutcome("COMMIT_STALLED", {
+  timeoutMs: required("string"),
+  signerProgram: required("string"),
+  signingKey: required("string"),
+  sshAuthSock: required("string"),
+}, ({ timeoutMs, signerProgram, signingKey, sshAuthSock }) => ({
+  action: "stop",
+  report: signerProgram === ""
+    ? `git commit did not finish in ${timeoutMs} ms, so nothing was committed. Signing is off, so a commit hook stalled.`
+    : `git commit did not finish in ${timeoutMs} ms, so nothing was committed. A commit hook or the signer stalled. Signer: ${signerProgram}, key: ${signingKey || "(none set)"}, SSH_AUTH_SOCK: ${sshAuthSock || "(unset)"}.`,
+}));
 
 export const denylistedFileStaged = defineOutcome("DENYLISTED_FILE_STAGED", {
   files: required("stringList"),
