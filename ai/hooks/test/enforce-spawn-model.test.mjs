@@ -20,14 +20,17 @@ test("spawn prompt missing scope markers and a model is denied once for both", (
   assert.match(output.hookSpecificOutput.permissionDecisionReason, /explicit model pin/);
 });
 
-test("fork spawn without scope markers is allowed", () => {
-  const processResult = runHook("enforce-spawn-model.mjs", {
-    tool_name: "Agent",
-    tool_input: { subagent_type: "fork", prompt: "Inherited conversation." },
-  });
+test("fork and web-fetch spawns without scope markers or a model are allowed", () => {
+  for (const subagentType of ["fork", "web-fetch"]) {
+    const processResult = runHook("enforce-spawn-model.mjs", {
+      tool_name: "Agent",
+      agent: "claude",
+      tool_input: { subagent_type: subagentType, prompt: "Read https://example.com and answer." },
+    });
 
-  assert.equal(processResult.status, 0);
-  assert.equal(processResult.stdout, "");
+    assert.equal(processResult.status, 0);
+    assert.equal(processResult.stdout, "");
+  }
 });
 
 test("spawn prompt with every scope marker is allowed", () => {

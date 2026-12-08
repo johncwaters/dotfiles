@@ -10,6 +10,8 @@ const REQUIRED_PROMPT_MARKERS = [
   },
 ];
 
+const UNSCOPED_SUBAGENT_TYPES = new Set(["fork", "web-fetch"]);
+
 const SCOPE_TEMPLATE = "Scope:\nOut of scope:\nDefinition of done:";
 
 const PIN_HINT =
@@ -26,7 +28,7 @@ function main() {
   const input = payload.tool_input;
   if (!input || typeof input !== "object") allow();
 
-  if (input.subagent_type === "fork") allow();
+  if (UNSCOPED_SUBAGENT_TYPES.has(input.subagent_type)) allow();
   if (typeof input.prompt !== "string") allow();
 
   const prompt = input.prompt;

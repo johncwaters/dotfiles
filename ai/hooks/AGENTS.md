@@ -3,8 +3,9 @@
 These hooks affect every Claude Code, Codex, and agy session. Preserve fail-open behavior: malformed
 payloads, unreadable files, and unavailable decision engines must allow silently.
 A guard failure must never wedge a session; catches that allow are intentional.
-Fork spawns stay exempt from model pinning because the harness ignores their
-model argument; `test/enforce-spawn-model.test.mjs` pins the exception.
+Fork and web-fetch spawns stay exempt from scope markers and model pinning: the
+harness ignores a fork's model argument, and a web-fetch prompt is only a URL and a
+question with nothing to fence; `test/enforce-spawn-model.test.mjs` pins the exception.
 
 ## Map
 
