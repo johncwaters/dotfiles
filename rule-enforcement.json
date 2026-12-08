@@ -1,5 +1,5 @@
 {
-  "proseCeiling": 6,
+  "proseCeiling": 7,
   "files": {
     "AGENTS.md": {
       "personal-machine-setup-linux-for-the": {
@@ -284,6 +284,10 @@
       "pr_status": {
         "kind": "prose",
         "reason": "No script runs a PR status check; which repos a request covers is judgment."
+      },
+      "devbox_tests": {
+        "kind": "prose",
+        "reason": "No hook denies a hand-rolled test run on the devbox; the script only makes the right run one command."
       }
     },
     "profiles/work/hooks/AGENTS.md": {}
