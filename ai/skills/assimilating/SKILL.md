@@ -31,7 +31,7 @@ Upstream caveats: <limits the source states or that its headline promise fails, 
 2. ...
 
 Blocked by a rule: <piece> (<the rule or limit>, worth taking if lifted), ...
-Dropped: <piece> (<why: duplicate of path, conflicts with an invariant, needs a setup the carbon unit lacks>), ...
+Dropped: <piece> (<why: duplicate of path, conflicts with an invariant, needs a setup the carbon unit lacks, never a missing language or stack>), ...
 ```
 
 The carbon unit answers by number ("drop 2, 3; keep 0 and 4"). Describe each piece by what it does for the carbon unit; an upstream file name goes in only as a pointer after that description.
@@ -75,7 +75,7 @@ Search dotfiles (`~/.dotfiles/ai/`, `ai/skills/`, `ai/hooks/`, the AGENTS.md fil
 - **Blocked by a rule**: worth taking except for a current rule or limit (the dependency rule, today's scale, a scope line). Name the rule.
 - **Drop**: duplicates a rule, conflicts with an invariant in an AGENTS.md, or only pays off in a setup the carbon unit does not run. Give the reason in a few words.
 
-Today's sizes and limits describe the present, so they rank a piece and keep it on the list. For each Take and Adapt, grep the landing path's callers and loaders (`grep -rn '<path or skill name>'` across both repos) and write them on its `Touches:` field.
+A language or stack the target lacks is a cost, not a missing setup: such a piece is Adapt, naming the stack and what adopting it takes, or Blocked by a rule, never Drop. Today's sizes and limits describe the present, so they rank a piece and keep it on the list. For each Take and Adapt, grep the landing path's callers and loaders (`grep -rn '<path or skill name>'` across both repos) and write them on its `Touches:` field.
 
 ## Step 5: Probe the assumptions
 

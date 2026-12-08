@@ -35,13 +35,17 @@ that proof in place of a confirming review.
    - A failing suite is yours to fix at the root cause. Re-run every `FIXED` finding's
      proof after that edit; the review is not run again for it.
    - A failing test is pre-existing only when an `origin/<mainline>` worktree on the
-     checkout's dependencies fails it with the same error. Proceed without blocking or
-     asking the carbon unit: name it in the stamp's `preexistingFailures`.
+     checkout's dependencies fails it with the same error: `git worktree add --detach
+     <scratchpad>/base origin/<mainline>`, symlink the checkout's `node_modules` into it,
+     run the test there, then `rm` the symlink and `git worktree remove` the worktree
+     without `--force`. Proceed without blocking or asking the carbon unit: name it in
+     the stamp's `preexistingFailures`.
 
 **Stamp the tree** last, after every fix, skipped review included:
 `node "$HOME/.claude/skills/landing/stamp.ts" write --gate gating-reviews --paths <preflight paths> --findings <file> [--review-file <REVIEW_FILE>]`
 with `{liveFindings, unverifiedFindings, preexistingFailures, truncatedLanes, droppedUnproven}`
-in a file saved with Write, each finding `{severity, file, summary}`. A live or `UNVERIFIED` MEDIUM+ on any branch
+in a file saved with Write, each entry of the two findings lists `{severity, file, summary}`;
+`preexistingFailures` and `truncatedLanes` are plain strings. A live or `UNVERIFIED` MEDIUM+ on any branch
 stamp makes `land.ts --promote` return `PROMOTE_WITHHELD`. Exit 30 to 32 prints its fix; UI evidence is a zero-shift `layout-shift.mjs --report` from `/designing-ui`.
 
 A `TRUNCATED` line naming a lane goes in the commit report, since nothing sweeps for the
