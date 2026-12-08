@@ -119,6 +119,7 @@ const VARIABLE_REFERENCE = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g;
 const PLAIN_ASSIGNMENT = /^(?:export\s+)?([A-Za-z_]\w*)=((?:'[^']*'|"[^"\\`$]*(?:\$\{?[A-Za-z_]\w*\}?[^"\\`$]*)*"|[^\s'"\\`])*)$/;
 const CONDITIONAL_OR_SUBSHELL_CODE = /(?:^|[\s;&|])(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function|\{|\}|#\S*)(?=$|[\s;&|])|(?<!\$)\(|`|\bcoproc\b/;
 const RUNTIME_REBINDING = /(?:^|[\s;&|(])(?:source|\.|eval|(?:declare|typeset|local)\s+-\w*n\w*)(?=\s)|<\(/;
+const TEXT_TOOL_PATTERN_ARGUMENT = /(?<=(?:^|[\s;&|(])(?:sed|grep|egrep|awk)(?:\s+(?:-[^\s']*|'[^'\n"]*'))*\s+)'[^'\n"]*'/g;
 const STATEMENT_SEPARATOR =/^(?:&&|\|\||;;|[;\n|&])/;
 const SHELL_RUNS_NEXT_WORD = /(?:\b(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-[A-Za-z]*c|\beval)\s*$/;
 const IN_PLACE_FLAG = /^(?:-[A-Za-z0-9]*i|--in-place)/;
@@ -842,7 +843,7 @@ function provenVariableValues(command) {
   const valueByName = new Map();
   const bareWordCount = (name) => command.match(new RegExp(String.raw`(?<![$\w{])${name}(?!\w)`, "g")).length;
   const firstReferenceOffset = (name) => command.search(new RegExp(String.raw`\$\{?${name}(?!\w)`));
-  if (RUNTIME_REBINDING.test(command)) return valueByName;
+  if (RUNTIME_REBINDING.test(command.replace(TEXT_TOOL_PATTERN_ARGUMENT, "''"))) return valueByName;
   const statements = topLevelStatements(command);
   const controlKeywordIndex = firstControlKeywordIndex(command);
   const isCompleteBeforeControl = (index) => (statements[index + 1]?.offset ?? command.length) <= controlKeywordIndex;
