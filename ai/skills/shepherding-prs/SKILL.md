@@ -49,6 +49,6 @@ Waiting happens only through these wakes, so it survives the session going idle 
 ## Check
 
 - Every PR in the run is merged with its merge commit shown, or listed as handed back with its decision.
-- No unresolved thread remains on a merged PR except a security finding left for the carbon unit.
+- No unresolved thread remains on a merged PR.
 - A wake is scheduled whenever a PR is still open.
 - Every child session is closed once its PR merged.

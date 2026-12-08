@@ -17,7 +17,7 @@ Before the first pass on a repo, read its PR, merge, and push rules: `AGENTS.md`
   - Invalid: reply with the one-line reason the code shows, then resolve the thread.
   - Optional (nit, minor, non-blocking): fix it when cheap, else reply why it stays; it starts no push by itself.
   - Larger than the PR set out to do (a redesign, a new API or schema): reply with the proposal in a sentence or two, leave the thread open, and hand back.
-  - A security finding: fix it when valid, reply, and leave the thread open for the carbon unit.
+  - Validity that turns on how often an input occurs (a false-positive claim, or a reply that the input is absent from real use): count it on real data first, such as the repo's own files or its merged pull requests, and put the number in the reply.
   - A reviewer who requested changes and whose every point is now answered: re-request them once with `gh api -X POST repos/<repo>/pulls/<n>/requested_reviewers -f 'reviewers[]=<login>'`.
   - Threads resolve through `gh api graphql -f query='mutation($thread:ID!){resolveReviewThread(input:{threadId:$thread}){thread{isResolved}}}' -f thread=<id>`; replies through `gh api -X POST repos/<repo>/pulls/<n>/comments/<comment-id>/replies`.
   - Repo rules that bar agents from replying to human reviewers (posthog.com): fix the finding, then hand back the reply.
