@@ -11,8 +11,8 @@ import {
   type Result,
 } from "./lib/outcome.ts";
 import { configuredMainline, isBranchAllowed } from "./lib/policy.ts";
-import { readResolvedPolicy } from "./lib/visibility.ts";
-import { checkMainlineFreshness, computeScope, foundingMainlineName, originHoldsOnlyBranch } from "./lib/workspace.ts";
+import { readResolvedPolicy, remotePublishesToAnyone } from "./lib/visibility.ts";
+import { checkMainlineFreshness, computeScope, foundingMainlineName, incidentIdMatches, originHoldsOnlyBranch } from "./lib/workspace.ts";
 import { specsDirectory } from "../specifying/lib/spec-store.ts";
 
 type Arguments = { paths: string[]; messageFileToCheck: string | null; noFetch: boolean };
@@ -113,8 +113,17 @@ function parseArguments(argv: string[]): Arguments {
   return parsed;
 }
 
+function incidentIdErrors(message: string): string[] {
+  const messageLines = message.split("\n").map((text, index) => ({ filePath: "commit message", lineNumber: index + 1, text }));
+  const matches = incidentIdMatches(messageLines);
+  if (matches.length === 0 || !remotePublishesToAnyone(new Git(process.cwd()))) {
+    return [];
+  }
+  return matches.map((match) => `${match}: an incident id (INC-<n>) is kept off a public remote`);
+}
+
 function checkMessageResult(message: string): Result {
-  const errors = validateMessage(message);
+  const errors = [...validateMessage(message), ...incidentIdErrors(message)];
   if (errors.length > 0) {
     return messageInvalid({ errors });
   }

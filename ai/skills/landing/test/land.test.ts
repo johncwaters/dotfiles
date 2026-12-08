@@ -918,6 +918,31 @@ test("a secret in an already-landed commit's amended message is withheld from th
   }
 });
 
+test("an incident id reaches a local remote but is withheld from a public one", () => {
+  const origin = makeBareOrigin();
+  const repo = cloneRepo(origin);
+  const incidentId = "INC" + "-42";
+  try {
+    runGit(repo, ["symbolic-ref", "HEAD", "refs/heads/feature"]);
+    commitFile(repo, "a.txt", "one\n");
+    writeFile(repo, "a.txt", `${incidentId}\n`);
+    assert.equal(land(repo, [], VALID_MESSAGE).result.outcome, "COMMITTED");
+
+    runGit(repo, ["remote", "set-url", "--push", "origin", "https://example.invalid/widget.git"]);
+    writeFile(repo, "b.txt", `follow-up for ${incidentId}\n`);
+    const pushedFeature = gitOutput(origin, ["rev-parse", "feature"]);
+
+    const { code, result } = land(repo, [], VALID_MESSAGE);
+
+    assert.equal(result.outcome, "INCIDENT_ID_STAGED");
+    assert.equal(code, 39);
+    assert.deepEqual(result.matches, [`${gitOutput(repo, ["rev-parse", "--short=12", "HEAD"])} b.txt:1`]);
+    assert.equal(gitOutput(origin, ["rev-parse", "feature"]), pushedFeature);
+  } finally {
+    cleanup(origin, repo);
+  }
+});
+
 test("the gate refuses additions only, so a tracked denylisted file stays editable", () => {
   const repo = makeRepo("feature");
   try {

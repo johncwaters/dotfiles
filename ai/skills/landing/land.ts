@@ -20,6 +20,7 @@ import {
   emit,
   homePathStaged,
   secretStaged,
+  incidentIdStaged,
   hookFailed,
   commitStalled,
   mainlineUnverified,
@@ -75,7 +76,7 @@ import {
   type StampRow,
   verifyStamp,
 } from "./lib/stamp.ts";
-import { readGithubRemote } from "./lib/visibility.ts";
+import { readGithubRemote, remotePublishesToAnyone } from "./lib/visibility.ts";
 import {
   computeScope,
   findWorktreeForBranch,
@@ -86,6 +87,7 @@ import {
   listedUsernames,
   localPathPrefixes,
   secretMatches,
+  incidentIdMatches,
   resolveMainline,
   isFollowerOwnedJournal,
   withNewJournalFiles,
@@ -99,6 +101,7 @@ type FailureOutcome =
   | "DENYLISTED_FILE_STAGED"
   | "HOME_PATH_STAGED"
   | "SECRET_STAGED"
+  | "INCIDENT_ID_STAGED"
   | "HOOK_FAILED"
   | "COMMIT_STALLED"
   | "PUSH_FAILED"
@@ -201,6 +204,7 @@ class Landing {
   private homePathStagedLines: string[] = [];
   private secretStagedLines: string[] = [];
   private stalledCommit: { timeoutMs: string; signerProgram: string; signingKey: string; sshAuthSock: string } | null = null;
+  private incidentIdStagedLines: string[] = [];
   private conflicts: string[] = [];
   private mainline: string | null = null;
   private pushed = false;
@@ -418,6 +422,9 @@ class Landing {
     }
     if (outcome === "COMMIT_STALLED" && this.stalledCommit !== null) {
       return commitStalled({ ...this.stalledCommit, warnings: this.warnings });
+    }
+    if (outcome === "INCIDENT_ID_STAGED") {
+      return incidentIdStaged({ matches: this.incidentIdStagedLines, warnings: this.warnings });
     }
     return hookFailed({ warnings: this.warnings });
   }
@@ -1441,6 +1448,10 @@ class Landing {
     this.secretStagedLines = secretMatches(outgoingScan.addedLines);
     if (this.secretStagedLines.length > 0) {
       return "SECRET_STAGED";
+    }
+    this.incidentIdStagedLines = incidentIdMatches(outgoingScan.addedLines);
+    if (this.incidentIdStagedLines.length > 0 && remotePublishesToAnyone(this.git, remote)) {
+      return "INCIDENT_ID_STAGED";
     }
 
     const refspecs = pendingRefs.map((pendingRef) => branchRefspec(pendingRef.branch, pendingRef.sourceTip, pendingRef.destination));

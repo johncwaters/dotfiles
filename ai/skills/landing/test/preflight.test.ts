@@ -531,6 +531,11 @@ test("--check-message accepts a valid message and rejects an invalid one", () =>
     assert.equal(bad.result.outcome, "MESSAGE_INVALID");
     assert.equal(bad.code, 20);
     assert.ok((bad.result.errors as string[]).length > 0);
+
+    runGit(repo, ["remote", "add", "origin", "https://example.invalid/widget.git"]);
+    const incident = runSkillScript("preflight.ts", repo, [], VALID_MESSAGE.replace("A body line.", `Follows up ${"INC"}-1234.`));
+    assert.equal(incident.result.outcome, "MESSAGE_INVALID");
+    assert.match((incident.result.errors as string[]).join("\n"), /commit message:3: an incident id/);
   } finally {
     cleanup(repo);
   }

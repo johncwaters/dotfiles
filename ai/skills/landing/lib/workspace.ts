@@ -81,6 +81,14 @@ export function secretMatches(addedLines: AddedLine[]): string[] {
   });
 }
 
+const INCIDENT_ID = /(?<![A-Za-z0-9])INC-\d+(?!\d)/i;
+
+export function incidentIdMatches(addedLines: AddedLine[]): string[] {
+  return addedLines
+    .filter((addedLine) => INCIDENT_ID.test(addedLine.text))
+    .map((addedLine) => `${addedLine.filePath}:${addedLine.lineNumber}`);
+}
+
 export const COHERENCE_DIR = ".coherence";
 
 function isNewFileStatus(statusCode: string): boolean {

@@ -52,6 +52,8 @@ test("every outcome constructor round-trips through JSON", () => {
     assert.deepEqual(roundTrip(result), result);
     assert.ok(result.outcome in EXIT_CODES);
   }
+  const failureCodes = Object.values(EXIT_CODES).filter((exitCode) => exitCode !== 0);
+  assert.equal(new Set(failureCodes).size, failureCodes.length);
 });
 
 test("empty warnings are omitted and non-empty warnings survive", () => {

@@ -183,6 +183,15 @@ export function readResolvedPolicy(git: Git): ResolvedPolicyLookup {
   };
 }
 
+export function remotePublishesToAnyone(git: Git, remote = "origin"): boolean {
+  const target = readGithubRemote(git, remote);
+  if (target.repositoryName === null && (!target.hasRemote || target.isLocal)) {
+    return false;
+  }
+  const { visibility } = readRemoteVisibility(target);
+  return visibility === "public" || visibility === "unknown";
+}
+
 export function readRemoteVisibility(origin: GithubRemote): RemoteVisibility {
   if (origin.repositoryName === null) {
     return { remote: origin.remote, visibility: "unknown", reason: origin.reason };
