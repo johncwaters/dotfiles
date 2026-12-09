@@ -6,5 +6,9 @@
   "gauge": {
     "type": "http",
     "url": "https://app.withgauge.com/mcp"
+  },
+  "figma": {
+    "type": "http",
+    "url": "https://mcp.figma.com/mcp"
   }
 }

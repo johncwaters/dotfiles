@@ -331,6 +331,8 @@ check "approval updates an unversioned path-sourced plugin successfully" \
 cp "$sandbox/settings-before-plugin-tests.json" "$stagedRepo/ai/settings.base.json"
 : > "$mcpCommandLog"
 
+workMcpServersFixture='{"posthog":{"type":"http","url":"https://mcp.posthog.com/mcp"},"gauge":{"type":"http","url":"https://app.withgauge.com/mcp"}}'
+printf '%s\n' "$workMcpServersFixture" > "$stagedRepo/profiles/work/mcp-servers.json"
 firstWorkStatus=0
 workMcpOutput="$(runTopicInstall "$stagedTopicDir" work)" || firstWorkStatus=$?
 check "a first work converge exits clean" test "$firstWorkStatus" -eq 0
@@ -382,7 +384,7 @@ quietPersonalOutput="$(runTopicInstall "$stagedTopicDir" personal)"
 check "a personal rerun reports no changes" reportsNoChanges "$quietPersonalOutput"
 check "successful retirement clears the ownership record" \
   grep -qx '' "$XDG_STATE_HOME/dotfiles/ai-managed-mcp-servers"
-cp "$repoRoot/profiles/work/mcp-servers.json" "$stagedRepo/profiles/work/mcp-servers.json"
+printf '%s\n' "$workMcpServersFixture" > "$stagedRepo/profiles/work/mcp-servers.json"
 node -e 'const fs = require("node:fs"); const runtimeSettings = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); runtimeSettings.mcpServers.posthog = { type: "http", url: "https://eu.unmanaged.invalid/mcp" }; fs.writeFileSync(process.argv[1], JSON.stringify(runtimeSettings))' "$sandbox/.claude.json"
 mcpCommandCountBeforeUnmanaged="$(wc -l < "$mcpCommandLog")"
 unmanagedConflictStatus=0
