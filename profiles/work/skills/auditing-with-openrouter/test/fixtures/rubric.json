@@ -1,0 +1,12 @@
+{
+  "repository": "example/rubrics",
+  "ref": "0123456789abcdef0123456789abcdef01234567",
+  "files": {
+    "rate": [
+      "rubric/severity.md"
+    ],
+    "threat-model": [
+      "rubric/threat-model.md"
+    ]
+  }
+}

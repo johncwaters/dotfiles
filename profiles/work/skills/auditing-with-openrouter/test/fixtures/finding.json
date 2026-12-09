@@ -1,0 +1,19 @@
+{
+  "title": "Insight export reads another project's insight by id",
+  "summary": "GET /api/projects/<attacker project>/insights/<id>/export looks the insight up by primary key without filtering on the request's team, so a signed-up user who guesses or enumerates an insight id reads another tenant's insight results.",
+  "locations": [
+    "posthog/api/insight_export.py:4-6"
+  ],
+  "reproduction": "Sign up, create project A. With A's session, request /api/projects/A/insights/<insight id of project B>/export.",
+  "severity": "critical",
+  "impact_class": "mass_data_access",
+  "access": "unauthenticated",
+  "claimed_severity": "critical",
+  "Severity": "critical",
+  "validations": [
+    {
+      "impact_shown": "mass_data_access",
+      "access_shown": "unauthenticated"
+    }
+  ]
+}

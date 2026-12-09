@@ -1,1 +1,2 @@
 pnpm
+opencode-ai>=1.19.6
