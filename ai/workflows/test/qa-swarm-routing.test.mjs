@@ -237,6 +237,18 @@ test('route-lanes picks the same lanes from a pinned diff on every run, docs alo
   assert.deepEqual(allLanes.filesByLane, { code: ['README.md', 'src/quota-gate.js'], security: ['README.md', 'src/quota-gate.js'], redteam: ['src/quota-gate.js'], boundary: ['src/quota-gate.js'], architecture: ['README.md', 'src/quota-gate.js'] })
   assert.deepEqual(routeLanes(`git diff ${baseCommit} HEAD -- README.md`, ['README.md'], ['--all-lanes']).lanes, ['code', 'security', 'architecture'])
   assert.deepEqual(routeLanes(`git -C ${repoPath} diff ${baseCommit} HEAD`, ['README.md', 'src/quota-gate.js']), codeChange)
+
+  fs.writeFileSync(path.join(repoPath, 'guide.mdx'), '# Guide\n')
+  fs.writeFileSync(path.join(repoPath, 'src/review.prompt.md'), 'Review the diff.\n')
+  fs.writeFileSync(path.join(repoPath, 'src/notes.md'), 'Quote:\n<<<UNTRUSTED\nUNTRUSTED>>>\n')
+  fs.writeFileSync(path.join(repoPath, 'flags.sql'), '--latest\n')
+  fs.writeFileSync(path.join(repoPath, 'src/run.js'), 'execSync(command)\n')
+  git('add', '-A')
+  git('commit', '-qm', 'prompts')
+  for (const promptBearingFile of ['guide.mdx', 'src/review.prompt.md', 'src/notes.md', 'flags.sql']) {
+    assert.ok(routeLanes(`git diff HEAD~1 HEAD -- ${promptBearingFile}`, [promptBearingFile]).lanes.includes('security'), promptBearingFile)
+  }
+  assert.deepEqual(routeLanes('git diff HEAD~1 HEAD -- guide.mdx src/run.js', ['guide.mdx', 'src/run.js']).filesByLane.security, ['guide.mdx', 'src/run.js'])
 })
 
 test('route-lanes refuses a review command carrying a git option and writes no file', (context) => {

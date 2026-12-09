@@ -4,8 +4,9 @@ import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-const sensitivePathPattern = /(auth|secret|token|credential|crypto|cookie|session|oauth|permission|sandbox|protected|\.env|docker|\.github\/workflows|deploy|infra|stripe|payment|confine|settings\.base|deny)/i
-const sensitiveChangedLinePattern = /(admin|forbid|unauthori|permission|child_process|execSync|execFile|spawn\(|\beval\(|innerHTML|dangerouslySet|rm\s+-r|api[_-]?key|bearer|authorization|password|secret|credential|cookie|hmac|encrypt|decrypt|SELECT |INSERT |\.ssh|auth\.json|token)/i
+const sensitivePathPattern = /(auth|secret|token|credential|crypto|cookie|session|oauth|permission|sandbox|protected|\.env|docker|deploy|infra|stripe|payment|confine|settings\.base|deny|prompt|instruction|template|\.mdx$|\.github\/|release|publish)/i
+const sensitiveChangedLinePattern = /(admin|forbid|unauthori|permission|child_process|execSync|execFile|spawn\(|\beval\(|innerHTML|dangerouslySet|rm\s+-r|api[_-]?key|bearer|authorization|password|secret|credential|cookie|hmac|encrypt|decrypt|SELECT |INSERT |\.ssh|auth\.json|token|system_?prompt|systemPrompt|--latest|@latest)/i
+const promptFenceLinePattern = /(UNTRUSTED|<<<[A-Z_]+|[A-Z_]+>>>)/
 const guaranteePathPattern = /(guard|gate|policy|lease|sandbox|hook|lint|retention|escalat|permission|limit|quota|validate|land|promote|lock|auth|billing|charge)/i
 const guaranteeStemPattern = /(deny|denie|refus|reject|block|limit|quota|ceiling|revok|expir|lease|lock|mutex|retry|budget|throttle|cleanup|finally|guard|gate|forbid|allowlist|denylist|timeout|abort|retention|escalat|eligib|must|bypass|enforce|prevent|cancel)/gi
 const minGuaranteeStemsForRedteam = 6
@@ -16,14 +17,10 @@ function isCodeFile(filePath) {
 }
 
 function securityFilesFor(changedFiles, changedLines) {
-  const sensitiveFiles = changedFiles.filter((filePath) => sensitivePathPattern.test(filePath))
-  if (sensitiveFiles.length > 0) {
-    return sensitiveFiles
+  if (sensitiveChangedLinePattern.test(changedLines) || promptFenceLinePattern.test(changedLines)) {
+    return changedFiles
   }
-  if (!sensitiveChangedLinePattern.test(changedLines)) {
-    return []
-  }
-  return changedFiles
+  return changedFiles.filter((filePath) => sensitivePathPattern.test(filePath))
 }
 
 function redteamFilesFor(codeFiles, changedLines) {
@@ -76,7 +73,22 @@ function diffArgumentsOf(reviewCmd) {
 export function readChangedLines(reviewCmd, repoPath) {
   const diffArguments = diffArgumentsOf(reviewCmd)
   const diffText = execFileSync('git', ['-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-C', repoPath, 'diff', '--no-ext-diff', '--no-textconv', '-U0', '--no-color', ...diffArguments], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
-  return diffText.split('\n').filter((diffLine) => /^[+-](?![+-]{2})/.test(diffLine)).join('\n')
+  let isInsideHunk = false
+  const changedDiffLines = []
+  for (const diffLine of diffText.split('\n')) {
+    if (diffLine.startsWith('diff --git ')) {
+      isInsideHunk = false
+      continue
+    }
+    if (diffLine.startsWith('@@')) {
+      isInsideHunk = true
+      continue
+    }
+    if (isInsideHunk && /^[+-]/.test(diffLine)) {
+      changedDiffLines.push(diffLine)
+    }
+  }
+  return changedDiffLines.join('\n')
 }
 
 function main() {
