@@ -130,9 +130,51 @@
       "name": "wizard-workbench",
       "path": "{{HOME}}/Projects/wizard-workbench",
       "dangerouslySkipPermissions": true
+    },
+    {
+      "id": "a5b161dd-384f-428c-ac13-b7bd5d7cd88b",
+      "name": "goals",
+      "path": "{{HOME}}/Projects/goals",
+      "dangerouslySkipPermissions": true
     }
   ],
   "millEnabled": false,
   "scrollback": 50000,
-  "teams": []
+  "teams": [],
+  "workflows": {
+    "rules": [
+      {
+        "id": "wizard-docs-plan",
+        "name": "Wizard and Docs plan",
+        "enabled": true,
+        "repos": [
+          "PostHog/posthog",
+          "PostHog/posthog.com",
+          "PostHog/wizard",
+          "PostHog/context-mill"
+        ],
+        "filters": {
+          "authors": [
+            "edwinyjlim",
+            "gewenyu99",
+            "sarahxsanders",
+            "johncwaters"
+          ]
+        },
+        "trigger": "merged",
+        "actions": [
+          {
+            "type": "spawn",
+            "promptTemplate": "Update the Wizard and Docs goal plan from pull request {{url}} ({{repo}}#{{number}}, title {{title}}, by {{author}}), merged into {{base}}.\n\nRead ./target/goals/README.md and follow its update rules for ./target/goals/wizard-and-docs/. Read the pull request in ./repo to judge what it moved forward. If it serves no goal, commit nothing. Otherwise make one commit on the checked-out branch in ./target.",
+            "writes": {
+              "repo": "johncwaters/goals",
+              "paths": [
+                "goals/wizard-and-docs/"
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
 }
