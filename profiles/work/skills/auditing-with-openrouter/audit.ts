@@ -4,7 +4,7 @@ import { copyFileSync, cpSync, createWriteStream, existsSync, lstatSync, mkdirSy
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createSocketServer, type AddressInfo, type Server } from "node:net";
 import { homedir, userInfo } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -17,6 +17,9 @@ const severityOrder = ["info", "low", "medium", "high", "critical"];
 const jobNames = ["threat-model", "poc-build", "poc-verify", "chain-search"];
 const testedOpencodeVersionPrefix = "1.19.";
 const loopbackPortsPerJob = 4;
+const maxExcerptsPerFinding = 8;
+const maxProofOutputCharacters = 32768;
+const findingIdPattern = /^[A-Za-z0-9_-]+$/;
 const proofOutputNames = ["build-run.txt", "verify-run.txt", "verify.json", "verify-edits.diff"];
 const opencodeEnvironmentNames = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR"];
 const unbilledUsage: Usage = { prompt_tokens: 0, completion_tokens: 0, cost: 0 };
@@ -24,6 +27,7 @@ const rubricStepNames = ["rate", "rate-with-proof", ...jobNames];
 const usageText = `usage:
   audit.ts rate <finding.json|finding.md> [--file <path>[:<start>-<end>]]... [--poc-output <path>] [--votes <n>]
   audit.ts job <threat-model|poc-build|poc-verify|chain-search> --target <repo path> --audit-dir <dir> [--finding <file>] [--poc-dir <dir>]
+  audit.ts pipeline --target <repo path> --audit-dir <new dir> [--parallel <n>] [--votes <n>]
   common flags: --rubric-config <file> --model <id> --budget-usd <n> --max-price-prompt <usd per 1M> --max-price-completion <usd per 1M> --output-cap <tokens>`;
 
 type RouteOptions = {
@@ -64,6 +68,8 @@ function forceRouting(body: JsonObject, route: RouteOptions): JsonObject {
   return routedBody;
 }
 
+type CallCharge = { usd: number; promptTokens: number; completionTokens: number; isEstimate: boolean };
+
 class SpendLedger {
   spentUsd = 0;
   reservedUsd = 0;
@@ -71,10 +77,21 @@ class SpendLedger {
   completionTokens = 0;
   calls = 0;
   hasEstimatedCost = false;
+  readonly settleWaiters: (() => void)[] = [];
   readonly route: RouteOptions;
+  readonly parent: SpendLedger | undefined;
 
-  constructor(route: RouteOptions) {
+  constructor(route: RouteOptions, parent?: SpendLedger) {
     this.route = route;
+    this.parent = parent;
+  }
+
+  private lineage(): SpendLedger[] {
+    return this.parent ? [this, ...this.parent.lineage()] : [this];
+  }
+
+  private budgetHolder(): SpendLedger {
+    return this.parent ? this.parent.budgetHolder() : this;
   }
 
   worstCaseUsd(bodyBytes: number): number {
@@ -83,39 +100,48 @@ class SpendLedger {
 
   refuseUnlessCovered(bodyBytes: number, callCount: number): void {
     const worstCaseUsd = this.worstCaseUsd(bodyBytes) * callCount;
-    if (this.spentUsd + this.reservedUsd + worstCaseUsd <= this.route.budgetUsd) return;
-    throw new BudgetExceeded(`budget: ${callCount} calls needing up to $${worstCaseUsd.toFixed(4)} would pass the $${this.route.budgetUsd} budget; raise --budget-usd or lower --votes. Nothing was sent.`);
+    const budgetHolder = this.budgetHolder();
+    if (budgetHolder.spentUsd + worstCaseUsd <= budgetHolder.route.budgetUsd) return;
+    throw new BudgetExceeded(`budget: ${callCount} calls needing up to $${worstCaseUsd.toFixed(4)} would pass the $${budgetHolder.route.budgetUsd} budget; raise --budget-usd, lower --output-cap or lower --votes. Nothing was sent.`);
   }
 
-  reserve(bodyBytes: number): number {
+  async reserve(bodyBytes: number): Promise<number> {
     const worstCaseUsd = this.worstCaseUsd(bodyBytes);
-    if (this.spentUsd + this.reservedUsd + worstCaseUsd > this.route.budgetUsd) {
+    const budgetHolder = this.budgetHolder();
+    if (budgetHolder.spentUsd + worstCaseUsd > budgetHolder.route.budgetUsd) {
       throw new BudgetExceeded(
-        `budget: a call needing up to $${worstCaseUsd.toFixed(4)} would pass the $${this.route.budgetUsd} budget ($${this.spentUsd.toFixed(4)} spent); raise --budget-usd to continue`,
+        `budget: a call needing up to $${worstCaseUsd.toFixed(4)} would pass the $${budgetHolder.route.budgetUsd} budget ($${budgetHolder.spentUsd.toFixed(4)} spent); raise --budget-usd to continue`,
       );
     }
-    this.reservedUsd += worstCaseUsd;
+    if (budgetHolder.spentUsd + budgetHolder.reservedUsd + worstCaseUsd > budgetHolder.route.budgetUsd) {
+      await new Promise<void>((wake) => budgetHolder.settleWaiters.push(wake));
+      return this.reserve(bodyBytes);
+    }
+    for (const ledger of this.lineage()) ledger.reservedUsd += worstCaseUsd;
     return worstCaseUsd;
   }
 
-  settle(reservationUsd: number, callUsage: Usage | undefined): void {
-    this.reservedUsd -= reservationUsd;
-    this.calls += 1;
-    if (!callUsage) {
-      this.spentUsd += reservationUsd;
-      this.hasEstimatedCost = true;
-      return;
-    }
+  private priceCall(reservationUsd: number, callUsage: Usage | undefined): CallCharge {
+    if (!callUsage) return { usd: reservationUsd, promptTokens: 0, completionTokens: 0, isEstimate: true };
     const promptTokens = callUsage.prompt_tokens ?? 0;
     const completionTokens = callUsage.completion_tokens ?? 0;
-    this.promptTokens += promptTokens;
-    this.completionTokens += completionTokens;
-    if (typeof callUsage.cost === "number") {
-      this.spentUsd += callUsage.cost;
-      return;
+    if (typeof callUsage.cost === "number") return { usd: callUsage.cost, promptTokens, completionTokens, isEstimate: false };
+    const estimatedUsd = (promptTokens * this.route.maxPricePromptUsdPerMillion + completionTokens * this.route.maxPriceCompletionUsdPerMillion) / 1e6;
+    return { usd: estimatedUsd, promptTokens, completionTokens, isEstimate: true };
+  }
+
+  settle(reservationUsd: number, callUsage: Usage | undefined): void {
+    const charge = this.priceCall(reservationUsd, callUsage);
+    for (const ledger of this.lineage()) {
+      ledger.reservedUsd -= reservationUsd;
+      ledger.calls += 1;
+      ledger.promptTokens += charge.promptTokens;
+      ledger.completionTokens += charge.completionTokens;
+      ledger.spentUsd += charge.usd;
+      ledger.hasEstimatedCost ||= charge.isEstimate;
     }
-    this.hasEstimatedCost = true;
-    this.spentUsd += (promptTokens * this.route.maxPricePromptUsdPerMillion + completionTokens * this.route.maxPriceCompletionUsdPerMillion) / 1e6;
+    const budgetHolder = this.budgetHolder();
+    for (const wake of budgetHolder.settleWaiters.splice(0)) wake();
   }
 
   summary(): string {
@@ -126,7 +152,7 @@ class SpendLedger {
 
 async function callChat(body: JsonObject, ledger: SpendLedger, apiKey: string): Promise<JsonObject> {
   const routedBody = JSON.stringify(forceRouting({ ...body, stream: false }, ledger.route));
-  const reservationUsd = ledger.reserve(Buffer.byteLength(routedBody));
+  const reservationUsd = await ledger.reserve(Buffer.byteLength(routedBody));
   let callUsage: Usage | undefined;
   try {
     const response = await fetch(ledger.route.endpointUrl, {
@@ -194,7 +220,7 @@ async function relayChatRequest(request: IncomingMessage, response: ServerRespon
   const routedBody = JSON.stringify(forceRouting(requestBody, ledger.route));
   let reservationUsd: number;
   try {
-    reservationUsd = ledger.reserve(Buffer.byteLength(routedBody));
+    reservationUsd = await ledger.reserve(Buffer.byteLength(routedBody));
   } catch (error) {
     onBudgetRefusal((error as Error).message);
     refuseRequest(response, 402, (error as Error).message);
@@ -389,29 +415,16 @@ function pickMedianRating(ratings: JsonObject[]): JsonObject {
   return ratingsBySeverity[Math.floor((ratingsBySeverity.length - 1) / 2)];
 }
 
-async function rateFinding(commandArguments: string[], apiKey: string, ledgerHolder: { ledger?: SpendLedger }): Promise<number> {
-  const { values: flags, positionals } = parseArgs({
-    args: commandArguments,
-    allowPositionals: true,
-    options: { ...commonFlags, file: { type: "string", multiple: true }, "poc-output": { type: "string" }, votes: { type: "string" } },
-  });
-  const voteCount = readCountFlag(flags.votes, 3, "votes");
-  if (positionals.length !== 1) throw new UsageError("rate takes exactly one finding file");
-  const route = readRoute(flags, 0.25, 65536);
-  const findingText = readFindingWithoutClaim(positionals[0]);
-  const codeExcerpts = (flags.file ?? []).map(readCodeExcerpt);
-  const pocOutputPath = flags["poc-output"];
-  const pocOutput = pocOutputPath ? readFileSync(pocOutputPath, "utf8") : undefined;
-  const rubricConfig = readRubricConfig(flags["rubric-config"]);
-  const rubricTexts = fetchRubricTexts(rubricConfig, pocOutput ? ["rate", "rate-with-proof"] : ["rate"]);
-  const systemPrompt = [readPrompt("safety.md"), readPrompt("rate.md"), ...rubricTexts].join("\n\n");
+type BlindRateRequest = { findingPath: string; codeExcerpts: string[]; pocOutput: string | undefined; rubricTexts: string[]; voteCount: number };
+type BlindVote = { rating: JsonObject; ratings: JsonObject[] };
+
+async function rateBlind(request: BlindRateRequest, ledger: SpendLedger, apiKey: string): Promise<BlindVote> {
+  const systemPrompt = [readPrompt("safety.md"), readPrompt("rate.md"), ...request.rubricTexts].join("\n\n");
   const userPrompt = [
-    `## Finding\n${findingText}`,
-    ...(codeExcerpts.length ? [`## Code excerpts\n${codeExcerpts.join("\n\n")}`] : []),
-    ...(pocOutput ? [`## Output of an independent run of the proof\n\`\`\`\n${pocOutput}\n\`\`\``] : []),
+    `## Finding\n${readFindingWithoutClaim(request.findingPath)}`,
+    ...(request.codeExcerpts.length ? [`## Code excerpts\n${request.codeExcerpts.join("\n\n")}`] : []),
+    ...(request.pocOutput ? [`## Output of an independent run of the proof\n\`\`\`\n${request.pocOutput}\n\`\`\``] : []),
   ].join("\n\n");
-  const ledger = new SpendLedger(route);
-  ledgerHolder.ledger = ledger;
   const ratingRequest = {
     messages: [
       { role: "system", content: systemPrompt },
@@ -420,12 +433,35 @@ async function rateFinding(commandArguments: string[], apiKey: string, ledgerHol
     response_format: { type: "json_object" },
     reasoning_effort: "high",
   };
-  ledger.refuseUnlessCovered(Buffer.byteLength(JSON.stringify(forceRouting({ ...ratingRequest, stream: false }, route))), voteCount);
+  ledger.refuseUnlessCovered(Buffer.byteLength(JSON.stringify(forceRouting({ ...ratingRequest, stream: false }, ledger.route))), request.voteCount);
   const ratings: JsonObject[] = [];
-  for (let voteIndex = 0; voteIndex < voteCount; voteIndex++) ratings.push(parseRating(await callChat(ratingRequest, ledger, apiKey)));
-  const rating = pickMedianRating(ratings);
-  const voteList = ratings.map((vote) => vote.severity).join(", ");
-  process.stdout.write(`severity: ${rating.severity} (votes: ${voteList})  impact_class: ${rating.impact_class}  access: ${rating.access}\nevidence: ${rating.evidence}\n`);
+  for (let voteIndex = 0; voteIndex < request.voteCount; voteIndex++) ratings.push(parseRating(await callChat(ratingRequest, ledger, apiKey)));
+  return { rating: pickMedianRating(ratings), ratings };
+}
+
+const listVotes = (vote: BlindVote) => vote.ratings.map((rating) => rating.severity).join(", ");
+
+async function rateFinding(commandArguments: string[], apiKey: string, ledgerHolder: { ledger?: SpendLedger }): Promise<number> {
+  const { values: flags, positionals } = parseArgs({
+    args: commandArguments,
+    allowPositionals: true,
+    options: { ...commonFlags, file: { type: "string", multiple: true }, "poc-output": { type: "string" }, votes: { type: "string" } },
+  });
+  if (positionals.length !== 1) throw new UsageError("rate takes exactly one finding file");
+  const route = readRoute(flags, 0.25, 65536);
+  const pocOutputPath = flags["poc-output"];
+  const pocOutput = pocOutputPath ? readFileSync(pocOutputPath, "utf8") : undefined;
+  const request = {
+    findingPath: positionals[0],
+    codeExcerpts: (flags.file ?? []).map(readCodeExcerpt),
+    pocOutput,
+    rubricTexts: fetchRubricTexts(readRubricConfig(flags["rubric-config"]), pocOutput ? ["rate", "rate-with-proof"] : ["rate"]),
+    voteCount: readCountFlag(flags.votes, 3, "votes"),
+  };
+  const ledger = new SpendLedger(route);
+  ledgerHolder.ledger = ledger;
+  const vote = await rateBlind(request, ledger, apiKey);
+  process.stdout.write(`severity: ${vote.rating.severity} (votes: ${listVotes(vote)})  impact_class: ${vote.rating.impact_class}  access: ${vote.rating.access}\nevidence: ${vote.rating.evidence}\n`);
   return 0;
 }
 
@@ -560,35 +596,34 @@ function signalProcessGroup(processGroupId: number | undefined, signal: NodeJS.S
   }
 }
 
-async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: { ledger?: SpendLedger }): Promise<number> {
-  const { values: flags, positionals } = parseArgs({
-    args: commandArguments,
-    allowPositionals: true,
-    options: { ...commonFlags, target: { type: "string" }, "audit-dir": { type: "string" }, finding: { type: "string" }, "poc-dir": { type: "string" } },
-  });
+function checkJobHost(): void {
   if (process.env.OPENROUTER_API_KEY) {
-    throw new UsageError(`job reads the key from the login Keychain item ${keychainService} only: any process of yours, the sandboxed agent included, can read an environment variable of audit.ts or its parents, so unset OPENROUTER_API_KEY`);
+    throw new UsageError(`jobs read the key from the login Keychain item ${keychainService} only: any process of yours, the sandboxed agent included, can read an environment variable of audit.ts or its parents, so unset OPENROUTER_API_KEY`);
   }
-  const [jobName] = positionals;
-  if (positionals.length !== 1 || !jobNames.includes(jobName)) throw new UsageError(`job takes one of ${jobNames.join(", ")}`);
-  if (jobName === "poc-build" && !flags.finding) throw new UsageError("poc-build needs --finding");
-  if (jobName === "poc-verify" && !flags["poc-dir"]) throw new UsageError("poc-verify needs --poc-dir");
-  if (jobName === "poc-verify" && flags.finding) throw new UsageError("poc-verify takes no --finding: the verifier works from the proof alone");
-  const targetDirectory = requireDirectory(flags.target, "target");
-  if (!flags["audit-dir"]) throw new UsageError("--audit-dir is required");
-  mkdirSync(resolve(flags["audit-dir"]), { recursive: true });
-  const auditDirectory = realpathSync(resolve(flags["audit-dir"]));
-  const pocDirectory = flags["poc-dir"] ? requireDirectory(flags["poc-dir"], "poc-dir") : undefined;
   if (spawnSync("sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"], { stdio: "ignore" }).status !== 0) {
     throw new UsageError("sandbox-exec is unavailable; job mode runs only on macOS, inside a sandbox that keeps the agent off the Keychain and the internet");
   }
-  const findingPath = flags.finding ? resolve(flags.finding) : undefined;
   const opencodeVersion = spawnSync("opencode", ["--version"], { encoding: "utf8" });
   if (opencodeVersion.status !== 0) throw new UsageError("opencode is not on PATH; converge the work profile's packages topic, which installs opencode-ai");
   if (!opencodeVersion.stdout.trim().startsWith(testedOpencodeVersionPrefix)) {
     throw new UsageError(`opencode ${opencodeVersion.stdout.trim()} is untested here; audit.ts writes the ${testedOpencodeVersionPrefix}x config and flags, so install that (npm i -g opencode-ai@${testedOpencodeVersionPrefix}6) or update audit.ts`);
   }
-  const route = readRoute(flags, 2, 32768);
+}
+
+type JobRequest = {
+  jobName: string;
+  targetDirectory: string;
+  auditDirectory: string;
+  findingPath?: string;
+  pocDirectory?: string;
+  route: RouteOptions;
+  rubricTexts: string[];
+  echoesOutput: boolean;
+};
+type JobOutcome = { exitCode: number; runDirectory: string };
+
+async function runOpencodeJob(request: JobRequest, ledger: SpendLedger, apiKey: string): Promise<JobOutcome> {
+  const { jobName, targetDirectory, auditDirectory, findingPath, pocDirectory, route } = request;
   const loopbackPorts = await allocateLoopbackPorts(loopbackPortsPerJob);
   const runsRoot = `${auditDirectory}.runs`;
   mkdirSync(runsRoot, { recursive: true });
@@ -603,16 +638,8 @@ async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: 
     ...(pocDirectory && !proofCopyDirectory ? [`- proof directory: ${pocDirectory}`] : []),
     `- loopback ports open to this job, also in $AUDIT_LOOPBACK_PORTS: ${loopbackPorts.join(",")}`,
   ];
-  const prompt = [
-    readPrompt("safety.md"),
-    readPrompt(`jobs/${jobName}.md`),
-    readPrompt("jobs/common.md"),
-    `## Inputs\n${inputLines.join("\n")}`,
-    ...fetchRubricTexts(readRubricConfig(flags["rubric-config"]), [jobName]),
-  ].join("\n\n");
+  const prompt = [readPrompt("safety.md"), readPrompt(`jobs/${jobName}.md`), readPrompt("jobs/common.md"), `## Inputs\n${inputLines.join("\n")}`, ...request.rubricTexts].join("\n\n");
   writeFileSync(join(runDirectory, "prompt.md"), prompt);
-  const ledger = new SpendLedger(route);
-  ledgerHolder.ledger = ledger;
   let budgetRefusal: string | undefined;
   let stopOpencode = () => {};
   const proxy = await startProxy(ledger, apiKey, (message) => {
@@ -652,7 +679,7 @@ async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: 
     process.once("SIGINT", stopOpencode);
     for (const output of [opencode.stdout, opencode.stderr]) {
       output.on("data", (chunk: Buffer) => {
-        process.stdout.write(chunk);
+        if (request.echoesOutput) process.stdout.write(chunk);
         transcript.write(chunk);
       });
     }
@@ -663,17 +690,205 @@ async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: 
     opencode.stderr.destroy();
     transcript.end();
     if (proofCopyDirectory && pocDirectory) recordVerifyResults(pocDirectory, proofCopyDirectory);
-    process.stdout.write(`run directory: ${runDirectory}\n`);
-    if (budgetRefusal) throw new BudgetExceeded(budgetRefusal);
-    return opencodeExitCode;
+    if (budgetRefusal) throw new BudgetExceeded(`${budgetRefusal} (run directory: ${runDirectory})`);
+    return { exitCode: opencodeExitCode, runDirectory };
   } finally {
     await proxy.close();
   }
 }
 
+async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: { ledger?: SpendLedger }): Promise<number> {
+  const { values: flags, positionals } = parseArgs({
+    args: commandArguments,
+    allowPositionals: true,
+    options: { ...commonFlags, target: { type: "string" }, "audit-dir": { type: "string" }, finding: { type: "string" }, "poc-dir": { type: "string" } },
+  });
+  checkJobHost();
+  const [jobName] = positionals;
+  if (positionals.length !== 1 || !jobNames.includes(jobName)) throw new UsageError(`job takes one of ${jobNames.join(", ")}`);
+  if (jobName === "poc-build" && !flags.finding) throw new UsageError("poc-build needs --finding");
+  if (jobName === "poc-verify" && !flags["poc-dir"]) throw new UsageError("poc-verify needs --poc-dir");
+  if (jobName === "poc-verify" && flags.finding) throw new UsageError("poc-verify takes no --finding: the verifier works from the proof alone");
+  const targetDirectory = requireDirectory(flags.target, "target");
+  if (!flags["audit-dir"]) throw new UsageError("--audit-dir is required");
+  mkdirSync(resolve(flags["audit-dir"]), { recursive: true });
+  const route = readRoute(flags, 2, 32768);
+  const ledger = new SpendLedger(route);
+  ledgerHolder.ledger = ledger;
+  const request: JobRequest = {
+    jobName,
+    targetDirectory,
+    auditDirectory: realpathSync(resolve(flags["audit-dir"])),
+    findingPath: flags.finding ? resolve(flags.finding) : undefined,
+    pocDirectory: flags["poc-dir"] ? requireDirectory(flags["poc-dir"], "poc-dir") : undefined,
+    route,
+    rubricTexts: fetchRubricTexts(readRubricConfig(flags["rubric-config"]), [jobName]),
+    echoesOutput: true,
+  };
+  const outcome = await runOpencodeJob(request, ledger, apiKey);
+  process.stdout.write(`run directory: ${outcome.runDirectory}\n`);
+  return outcome.exitCode;
+}
+
+type FindingRow = { id: string; build: string; verify: string; severity: string; ledger: SpendLedger };
+
+function readVerdictLine(runOutputPath: string): string | undefined {
+  if (!existsSync(runOutputPath)) return undefined;
+  const verdictLines = readFileSync(runOutputPath, "utf8")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /^(NOT )?VULNERABLE:/.test(line));
+  return verdictLines.at(-1);
+}
+
+function excerptLocations(locations: unknown, targetDirectory: string): string[] {
+  if (!Array.isArray(locations)) return [];
+  return locations
+    .flatMap((location) => {
+      const locationMatch = typeof location === "string" ? /^([^\s:]+):(\d+)(?:-(\d+))?/.exec(location) : null;
+      if (!locationMatch) return [];
+      const filePath = resolve(targetDirectory, locationMatch[1]);
+      if (!existsSync(filePath) || !statSync(filePath).isFile() || !realpathSync(filePath).startsWith(`${targetDirectory}${sep}`)) return [];
+      const firstLine = Math.max(1, Number(locationMatch[2]) - 5);
+      const lastLine = Number(locationMatch[3] ?? locationMatch[2]) + 5;
+      return [readCodeExcerpt(`${filePath}:${firstLine}-${lastLine}`)];
+    })
+    .slice(0, maxExcerptsPerFinding);
+}
+
+async function runWithConcurrency<Item>(items: Item[], concurrency: number, work: (item: Item) => Promise<void>): Promise<void> {
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < items.length) await work(items[nextIndex++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+}
+
+function readProofOutputForRating(runOutputPath: string): string {
+  const runOutput = readFileSync(runOutputPath, "utf8");
+  if (runOutput.length <= maxProofOutputCharacters) return runOutput;
+  const keptHead = runOutput.slice(0, maxProofOutputCharacters / 4);
+  const keptTail = runOutput.slice(-maxProofOutputCharacters / 2);
+  return `${keptHead}\n[audit.ts cut ${runOutput.length - keptHead.length - keptTail.length} characters of run output here]\n${keptTail}`;
+}
+
+const truncateCell = (text: string, maxLength: number) => (text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text).replaceAll("|", "\\|").replaceAll("\n", " ");
+
+function formatTable(rows: FindingRow[]): string {
+  const header = ["| id | build | verify | severity (votes) | spend |", "|---|---|---|---|---|"];
+  const lines = rows.map((row) => `| ${row.id} | ${truncateCell(row.build, 90)} | ${truncateCell(row.verify, 60)} | ${truncateCell(row.severity, 60)} | $${row.ledger.spentUsd.toFixed(4)} |`);
+  return [...header, ...lines].join("\n");
+}
+
+async function runPipeline(commandArguments: string[], apiKey: string, ledgerHolder: { ledger?: SpendLedger }): Promise<number> {
+  const { values: flags } = parseArgs({
+    args: commandArguments,
+    options: { ...commonFlags, target: { type: "string" }, "audit-dir": { type: "string" }, parallel: { type: "string" }, votes: { type: "string" } },
+  });
+  checkJobHost();
+  const targetDirectory = requireDirectory(flags.target, "target");
+  if (!flags["audit-dir"]) throw new UsageError("--audit-dir is required");
+  const requestedAuditDirectory = resolve(flags["audit-dir"]);
+  if (existsSync(requestedAuditDirectory) && readdirSync(requestedAuditDirectory).length) throw new UsageError(`--audit-dir ${flags["audit-dir"]} is not empty; a pipeline starts in a new audit directory`);
+  mkdirSync(requestedAuditDirectory, { recursive: true });
+  const auditDirectory = realpathSync(requestedAuditDirectory);
+  const parallelJobs = readCountFlag(flags.parallel, 4, "parallel");
+  const voteCount = readCountFlag(flags.votes, 3, "votes");
+  const route = readRoute(flags, 2, 32768);
+  const rateRoute = { ...route, outputCapTokens: flags["output-cap"] ? route.outputCapTokens : 65536 };
+  const rubricConfig = readRubricConfig(flags["rubric-config"]);
+  const rubricTextsByStep = new Map(jobNames.map((jobName) => [jobName, fetchRubricTexts(rubricConfig, [jobName])]));
+  const rateRubricTexts = fetchRubricTexts(rubricConfig, ["rate", "rate-with-proof"]);
+  const rootLedger = new SpendLedger(route);
+  ledgerHolder.ledger = rootLedger;
+  const log = (line: string) => process.stdout.write(`pipeline: ${line}\n`);
+  const runStep = async (jobName: string, stepLabel: string, ledger: SpendLedger, inputs: Pick<JobRequest, "findingPath" | "pocDirectory"> = {}) => {
+    log(`${stepLabel} started`);
+    const outcome = await runOpencodeJob({ jobName, targetDirectory, auditDirectory, route, rubricTexts: rubricTextsByStep.get(jobName) ?? [], echoesOutput: false, ...inputs }, ledger, apiKey);
+    const transcriptPath = join(outcome.runDirectory, "transcript.txt");
+    log(`${stepLabel} exited ${outcome.exitCode}, transcript ${transcriptPath}`);
+    if (outcome.exitCode !== 0) throw new Error(`${jobName} exited ${outcome.exitCode}; see ${transcriptPath}`);
+  };
+  let isInterrupted = false;
+  process.once("SIGINT", () => {
+    isInterrupted = true;
+  });
+
+  const threatModelLedger = new SpendLedger(route, rootLedger);
+  try {
+    await runStep("threat-model", "threat-model", threatModelLedger);
+  } catch (error) {
+    log(`threat-model failed: ${(error as Error).message}`);
+    return 1;
+  }
+  const findingsDirectory = join(auditDirectory, "findings");
+  const findingIds = existsSync(findingsDirectory) ? readdirSync(findingsDirectory).filter((name) => name.endsWith(".json")).map((name) => basename(name, ".json")).sort() : [];
+  if (!findingIds.length) {
+    log("threat-model wrote no findings/*.json, so there is nothing to build");
+    return 1;
+  }
+  log(`${findingIds.length} findings: ${findingIds.join(", ")}`);
+
+  const rows: FindingRow[] = findingIds.map((id) => ({ id, build: "not run", verify: "-", severity: "-", ledger: new SpendLedger(route, rootLedger) }));
+  const buildVerifyAndRate = async (row: FindingRow): Promise<void> => {
+    if (isInterrupted) return;
+    const findingPath = join(findingsDirectory, `${row.id}.json`);
+    const pocDirectory = join(auditDirectory, "pocs", row.id);
+    const finding = readJsonObject(findingPath);
+    if (finding.id !== row.id || !findingIdPattern.test(row.id) || typeof finding.title !== "string") {
+      row.build = "skipped: the finding needs a title and an id of letters, digits, - or _ equal to its file name";
+      return;
+    }
+    let failingColumn: "build" | "verify" | "severity" = "build";
+    try {
+      await runStep("poc-build", `${row.id} poc-build`, row.ledger, { findingPath });
+      row.build = readVerdictLine(join(pocDirectory, "build-run.txt")) ?? (existsSync(pocDirectory) ? "no verdict in build-run.txt" : "no proof written");
+      if (!existsSync(pocDirectory) || isInterrupted) return;
+      failingColumn = "verify";
+      if (realpathSync(pocDirectory) !== pocDirectory || !statSync(pocDirectory).isDirectory()) throw new Error(`${pocDirectory} is a link or not a directory`);
+      await runStep("poc-verify", `${row.id} poc-verify`, row.ledger, { pocDirectory });
+      const verifyResult = readJsonObject(join(pocDirectory, "verify.json")).result;
+      row.verify = typeof verifyResult === "string" ? `${verifyResult}${existsSync(join(pocDirectory, "verify-edits.diff")) ? " (proof edited)" : ""}` : "no verify.json";
+      const verifyRunPath = join(pocDirectory, "verify-run.txt");
+      if (!existsSync(verifyRunPath) || isInterrupted) return;
+      failingColumn = "severity";
+      const vote = await rateBlind(
+        {
+          findingPath,
+          codeExcerpts: excerptLocations(finding.locations, targetDirectory),
+          pocOutput: readProofOutputForRating(verifyRunPath),
+          rubricTexts: rateRubricTexts,
+          voteCount,
+        },
+        new SpendLedger(rateRoute, row.ledger),
+        apiKey,
+      );
+      row.severity = `${vote.rating.severity} (${listVotes(vote)})`;
+      log(`${row.id} rated ${row.severity}`);
+    } catch (error) {
+      row[failingColumn] = isInterrupted ? "interrupted" : `failed: ${(error as Error).message}`;
+      log(`${row.id} ${failingColumn} ${row[failingColumn]}`);
+    }
+  };
+  await runWithConcurrency(rows, parallelJobs, buildVerifyAndRate);
+  for (const row of rows.filter((unfinishedRow) => isInterrupted && unfinishedRow.build === "not run")) row.build = "interrupted";
+
+  const chainSearchLedger = new SpendLedger(route, rootLedger);
+  if (findingIds.length > 1 && !isInterrupted) {
+    try {
+      await runStep("chain-search", "chain-search", chainSearchLedger);
+    } catch (error) {
+      log(`chain-search failed: ${(error as Error).message}`);
+    }
+  }
+  const chainsPath = join(auditDirectory, "chains.md");
+  process.stdout.write(`\n${formatTable(rows)}\n\nthreat-model $${threatModelLedger.spentUsd.toFixed(4)}, chain-search $${chainSearchLedger.spentUsd.toFixed(4)}\nchains: ${existsSync(chainsPath) ? chainsPath : "none written"}\n`);
+  return isInterrupted ? 130 : 0;
+}
+
 async function main(commandLine: string[]): Promise<number> {
   const [command, ...commandArguments] = commandLine;
-  const commandHandler = new Map([["rate", rateFinding], ["job", runJob]]).get(command ?? "");
+  const commandHandler = new Map([["rate", rateFinding], ["job", runJob], ["pipeline", runPipeline]]).get(command ?? "");
   if (!commandHandler) {
     process.stderr.write(`${usageText}\n`);
     return 2;
