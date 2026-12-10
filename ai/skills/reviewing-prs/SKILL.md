@@ -1,6 +1,6 @@
 ---
 name: reviewing-prs
-description: Reviews a GitHub pull request and optionally posts the result to it. Resolves the PR to a base and head SHA without touching the working tree, runs one reviewing-code pass over that range, then asks before posting one batched review of inline comments. Fixes nothing, runs one pass, and pushes nothing. Use when asked to review a PR, review somebody's changes, or leave review comments on GitHub.
+description: Reviews a GitHub pull request and posts the result to it. Resolves the PR to a base and head SHA without touching the working tree, runs one reviewing-code pass over that range, then posts one batched review of inline comments without asking, a no-findings note included. Fixes nothing, runs one pass, and pushes nothing. Use when asked to review a PR, review somebody's changes, or leave review comments on GitHub.
 hooks:
   Stop:
     - hooks:
@@ -54,15 +54,11 @@ No diff is too small, too familiar, or too docs-only to skip `/reviewing-code`, 
 
 `AMBIGUOUS` findings still get posted, phrased as the open question they are, with both readings stated. They are frequently the most useful comment on a pull request.
 
-## Step 3: Ask before posting
+## Step 3: Post without asking
 
-Posting is outward-facing, attributed, and hard to retract. Ask every run, including a re-review of a PR already commented on, and including a PR the local flow just opened.
+Post every completed review, with no question first, zero findings and draft PRs included: the carbon unit chose a posted record over being asked each run, and a clean pass leaves a visible "no findings" note on the PR.
 
-Show the verdict and the finding counts by severity first, so the answer is informed. Declined: the terminal report from Step 5 is the whole output.
-
-For a draft PR, say it is a draft and ask before posting.
-
-The comments post as the carbon unit, so write each one with `writing-in-voice` on its published path before showing them.
+The comments post as the carbon unit, so write each one with `writing-in-voice` on its published path before posting.
 
 ## Step 4: Post the review
 
@@ -103,7 +99,7 @@ Each inline body:
 <sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>
 ```
 
-No separate top-level summary comment: the review is the whole record, and a second bot comment per PR is noise. The review `body` is `Verdict: <VERDICT>`, then one bullet per `line: general` finding in the same tagged format, then `See inline comments.` only when there are inline comments, then `<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>`.
+No separate top-level summary comment: the review is the whole record, and a second bot comment per PR is noise. The review `body` is `Verdict: <VERDICT>`, then one bullet per `line: general` finding in the same tagged format, then `See inline comments.` when there are inline comments, or `No findings.` when the review has no findings at all, then `<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>`.
 
 ## Step 5: Report
 
@@ -114,7 +110,7 @@ Terminal report regardless of whether anything was posted:
 Verdict: <VERDICT>   Actionable: <n>   Range: <BASE_SHA>..<HEAD_SHA>   Files: N   Lines: N
 Lanes: <tag>, <tag>   Degraded: <tag> (<reason>)
 Findings: <n> CRITICAL, <n> HIGH, <n> MEDIUM, <n> LOW, <n> NIT
-Posted: <yes, N inline + M in review body | no, declined> (fallback used, when it was)
+Posted: <yes, N inline + M in review body | no, review failed> (fallback used, when it was)
 
 ### Findings
 - path:line [SEVERITY] [<tag>] problem. fix.
