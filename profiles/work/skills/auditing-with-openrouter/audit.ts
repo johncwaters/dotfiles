@@ -13,7 +13,7 @@ const defaultModel = "deepseek/deepseek-v4.1-flash-1017";
 const defaultEndpointUrl = "https://openrouter.ai/api/v1/chat/completions";
 const keychainService = "openrouter-api-key";
 const blindFindingFieldNames = ["title", "summary", "description", "details", "locations", "reproduction", "code", "cwe", "component", "endpoint"];
-const severityValues = new Set(["critical", "high", "medium", "low", "info"]);
+const severityOrder = ["info", "low", "medium", "high", "critical"];
 const jobNames = ["threat-model", "poc-build", "poc-verify", "chain-search"];
 const testedOpencodeVersionPrefix = "1.19.";
 const loopbackPortsPerJob = 4;
@@ -22,7 +22,7 @@ const opencodeEnvironmentNames = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "L
 const unbilledUsage: Usage = { prompt_tokens: 0, completion_tokens: 0, cost: 0 };
 const rubricStepNames = ["rate", "rate-with-proof", ...jobNames];
 const usageText = `usage:
-  audit.ts rate <finding.json|finding.md> [--file <path>[:<start>-<end>]]... [--poc-output <path>]
+  audit.ts rate <finding.json|finding.md> [--file <path>[:<start>-<end>]]... [--poc-output <path>] [--votes <n>]
   audit.ts job <threat-model|poc-build|poc-verify|chain-search> --target <repo path> --audit-dir <dir> [--finding <file>] [--poc-dir <dir>]
   common flags: --rubric-config <file> --model <id> --budget-usd <n> --max-price-prompt <usd per 1M> --max-price-completion <usd per 1M> --output-cap <tokens>`;
 
@@ -77,8 +77,18 @@ class SpendLedger {
     this.route = route;
   }
 
+  worstCaseUsd(bodyBytes: number): number {
+    return (bodyBytes * this.route.maxPricePromptUsdPerMillion + this.route.outputCapTokens * this.route.maxPriceCompletionUsdPerMillion) / 1e6;
+  }
+
+  refuseUnlessCovered(bodyBytes: number, callCount: number): void {
+    const worstCaseUsd = this.worstCaseUsd(bodyBytes) * callCount;
+    if (this.spentUsd + this.reservedUsd + worstCaseUsd <= this.route.budgetUsd) return;
+    throw new BudgetExceeded(`budget: ${callCount} calls needing up to $${worstCaseUsd.toFixed(4)} would pass the $${this.route.budgetUsd} budget; raise --budget-usd or lower --votes. Nothing was sent.`);
+  }
+
   reserve(bodyBytes: number): number {
-    const worstCaseUsd = (bodyBytes * this.route.maxPricePromptUsdPerMillion + this.route.outputCapTokens * this.route.maxPriceCompletionUsdPerMillion) / 1e6;
+    const worstCaseUsd = this.worstCaseUsd(bodyBytes);
     if (this.spentUsd + this.reservedUsd + worstCaseUsd > this.route.budgetUsd) {
       throw new BudgetExceeded(
         `budget: a call needing up to $${worstCaseUsd.toFixed(4)} would pass the $${this.route.budgetUsd} budget ($${this.spentUsd.toFixed(4)} spent); raise --budget-usd to continue`,
@@ -325,6 +335,12 @@ function readCodeExcerpt(fileArgument: string): string {
   return `### ${filePath}:${firstLine}-${lastLine}\n\`\`\`\n${numberedLines.join("\n")}\n\`\`\``;
 }
 
+function readCountFlag(flagValue: string | undefined, fallback: number, flagName: string): number {
+  const count = readNumberFlag(flagValue, fallback, flagName);
+  if (!Number.isInteger(count)) throw new UsageError(`--${flagName} must be a positive whole number`);
+  return count;
+}
+
 function readNumberFlag(flagValue: string | undefined, fallback: number, flagName: string): number {
   if (flagValue === undefined) return fallback;
   const parsedNumber = Number(flagValue);
@@ -364,16 +380,22 @@ function parseRating(answer: JsonObject): JsonObject {
   if (jsonStart < 0 || jsonEnd < jsonStart) throw new Error(`the model answered without a JSON rating: ${content.slice(0, 300)}`);
   const rating = JSON.parse(content.slice(jsonStart, jsonEnd + 1)) as JsonObject;
   const hasEveryField = ["impact_class", "access", "evidence"].every((fieldName) => typeof rating[fieldName] === "string" && rating[fieldName] !== "");
-  if (!severityValues.has(rating.severity as string) || !hasEveryField) throw new Error(`the model's rating is incomplete or off the rubric: ${content.slice(0, 300)}`);
+  if (!severityOrder.includes(rating.severity as string) || !hasEveryField) throw new Error(`the model's rating is incomplete or off the rubric: ${content.slice(0, 300)}`);
   return rating;
+}
+
+function pickMedianRating(ratings: JsonObject[]): JsonObject {
+  const ratingsBySeverity = [...ratings].sort((first, second) => severityOrder.indexOf(first.severity as string) - severityOrder.indexOf(second.severity as string));
+  return ratingsBySeverity[Math.floor((ratingsBySeverity.length - 1) / 2)];
 }
 
 async function rateFinding(commandArguments: string[], apiKey: string, ledgerHolder: { ledger?: SpendLedger }): Promise<number> {
   const { values: flags, positionals } = parseArgs({
     args: commandArguments,
     allowPositionals: true,
-    options: { ...commonFlags, file: { type: "string", multiple: true }, "poc-output": { type: "string" } },
+    options: { ...commonFlags, file: { type: "string", multiple: true }, "poc-output": { type: "string" }, votes: { type: "string" } },
   });
+  const voteCount = readCountFlag(flags.votes, 3, "votes");
   if (positionals.length !== 1) throw new UsageError("rate takes exactly one finding file");
   const route = readRoute(flags, 0.25, 65536);
   const findingText = readFindingWithoutClaim(positionals[0]);
@@ -390,20 +412,20 @@ async function rateFinding(commandArguments: string[], apiKey: string, ledgerHol
   ].join("\n\n");
   const ledger = new SpendLedger(route);
   ledgerHolder.ledger = ledger;
-  const answer = await callChat(
-    {
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-      response_format: { type: "json_object" },
-      reasoning_effort: "high",
-    },
-    ledger,
-    apiKey,
-  );
-  const rating = parseRating(answer);
-  process.stdout.write(`severity: ${rating.severity}  impact_class: ${rating.impact_class}  access: ${rating.access}\nevidence: ${rating.evidence}\n`);
+  const ratingRequest = {
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    response_format: { type: "json_object" },
+    reasoning_effort: "high",
+  };
+  ledger.refuseUnlessCovered(Buffer.byteLength(JSON.stringify(forceRouting({ ...ratingRequest, stream: false }, route))), voteCount);
+  const ratings: JsonObject[] = [];
+  for (let voteIndex = 0; voteIndex < voteCount; voteIndex++) ratings.push(parseRating(await callChat(ratingRequest, ledger, apiKey)));
+  const rating = pickMedianRating(ratings);
+  const voteList = ratings.map((vote) => vote.severity).join(", ");
+  process.stdout.write(`severity: ${rating.severity} (votes: ${voteList})  impact_class: ${rating.impact_class}  access: ${rating.access}\nevidence: ${rating.evidence}\n`);
   return 0;
 }
 

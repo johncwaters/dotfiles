@@ -18,12 +18,12 @@ Keep a JSON file outside this repo at `~/.config/openrouter-audit/rubric.json`, 
 ## Blind severity vote
 
 ```
-node ~/.claude/skills/auditing-with-openrouter/audit.ts rate <finding.json|finding.md> [--file <path>[:<start>-<end>]]... [--poc-output <run output>]
+node ~/.claude/skills/auditing-with-openrouter/audit.ts rate <finding.json|finding.md> [--file <path>[:<start>-<end>]]... [--poc-output <run output>] [--votes 3]
 ```
 
 - From a JSON finding the tool sends only `title`, `summary`, `description`, `details`, `locations`, `reproduction`, `code`, `cwe`, `component` and `endpoint`, and names every field it kept back, so the vote is blind. A Markdown finding goes out as written, so remove its rating first.
 - Pass the code the finding cites with `--file`. With `--poc-output`, the model rates no higher than what that independent run showed. This is the pipeline's severity recheck.
-- The output is `severity`, `impact_class`, `access`, and `evidence`. Report it beside the Claude rating as a separate vote.
+- It asks `--votes` times, 3 by default, and reports the median severity with every vote beside it, since one answer swings between runs. Before the first call it refuses when the budget cannot cover every vote's worst case. The output is `severity`, `impact_class`, `access`, and `evidence`. Report it beside the Claude rating as a separate vote.
 
 ## Proof fallback
 

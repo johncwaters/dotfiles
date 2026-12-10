@@ -141,14 +141,15 @@ test("rate sends a blind, privacy-routed request carrying the safety rules and p
     assert.match(systemMessage.content, /loopback/);
     assert.match(systemMessage.content, /stub rubric text for repos\/example\/rubrics\/contents\/rubric\/severity\.md\?ref=0123456789abcdef/);
     assert.doesNotMatch(userMessage.content, /mass_data_access|unauthenticated|critical|severity/i);
-    assert.match(run.stdout, /severity: high {2}impact_class: cross_tenant_access {2}access: any_user/);
-    assert.match(run.stdout, /spend: \$0\.0012 over 1 call \(prompt 1000 tok, completion 200 tok\)/);
+    assert.equal(fakeOpenRouter.requestBodies.length, 3);
+    assert.match(run.stdout, /severity: high \(votes: high, high, high\) {2}impact_class: cross_tenant_access {2}access: any_user/);
+    assert.match(run.stdout, /spend: \$0\.0036 over 3 calls \(prompt 3000 tok, completion 600 tok\)/);
   } finally {
     fakeOpenRouter.close();
   }
 });
 
-test("rate refuses a call its budget cannot cover and still prints spend", async () => {
+test("rate refuses before sending when its budget cannot cover every vote, and still prints spend", async () => {
   const { binDirectory } = makeStubCommands();
   const fakeOpenRouter = await startFakeOpenRouter();
   try {
@@ -156,6 +157,9 @@ test("rate refuses a call its budget cannot cover and still prints spend", async
     assert.equal(run.exitCode, 1);
     assert.match(run.stderr, /would pass the \$0\.0001 budget/);
     assert.match(run.stdout, /spend: \$0\.0000 over 0 calls/);
+    const twoVoteBudgetRun = await runAudit(["rate", findingFixture, "--budget-usd", "0.2"], { OPENROUTER_API_KEY: "test-key", OPENROUTER_CHAT_URL: fakeOpenRouter.url, PATH: `${binDirectory}:${process.env.PATH}` });
+    assert.equal(twoVoteBudgetRun.exitCode, 1);
+    assert.match(twoVoteBudgetRun.stderr, /3 calls needing up to/);
     assert.equal(fakeOpenRouter.requestBodies.length, 0);
   } finally {
     fakeOpenRouter.close();
