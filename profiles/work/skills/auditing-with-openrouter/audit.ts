@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createSocketServer, type AddressInfo, type Server } from "node:net";
 import { homedir, userInfo } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -17,6 +17,7 @@ const severityValues = new Set(["critical", "high", "medium", "low", "info"]);
 const jobNames = ["threat-model", "poc-build", "poc-verify", "chain-search"];
 const testedOpencodeVersionPrefix = "1.19.";
 const loopbackPortsPerJob = 4;
+const proofOutputNames = ["build-run.txt", "verify-run.txt", "verify.json", "verify-edits.diff"];
 const opencodeEnvironmentNames = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR"];
 const unbilledUsage: Usage = { prompt_tokens: 0, completion_tokens: 0, cost: 0 };
 const rubricStepNames = ["rate", "rate-with-proof", ...jobNames];
@@ -455,9 +456,11 @@ function allocateLoopbackPorts(count: number): Promise<number[]> {
   });
 }
 
-function writeSandboxProfile(runDirectory: string, runsRoot: string, proxyPort: string, loopbackPorts: number[]): string {
+type SandboxPaths = { runDirectory: string; runsRoot: string; ownRunDirectoryNames: string[]; deniedDirectories: string[]; readOnlyPaths: string[] };
+
+function writeSandboxProfile({ runDirectory, runsRoot, ownRunDirectoryNames, deniedDirectories, readOnlyPaths }: SandboxPaths, proxyPort: string, loopbackPorts: number[]): string {
   const profilePath = join(runDirectory, "sandbox.sb");
-  const ownRunPaths = ["opencode-data", "opencode-state"].map((name) => `(subpath ${quoteForSandbox(join(runDirectory, name))})`).join(" ");
+  const ownRunPaths = ownRunDirectoryNames.map((name) => `(subpath ${quoteForSandbox(join(runDirectory, name))})`).join(" ");
   const profile = [
     "(version 1)",
     "(allow default)",
@@ -465,12 +468,65 @@ function writeSandboxProfile(runDirectory: string, runsRoot: string, proxyPort: 
     ...[proxyPort, ...loopbackPorts].map((port) => `(allow network-outbound (remote ip "localhost:${port}"))`),
     '(deny mach-lookup (global-name "com.apple.mDNSResponder") (global-name "com.apple.mDNSResponderHelper") (global-name "com.apple.dnssd.service"))',
     '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd") (global-name "com.apple.security.agent"))',
-    `(deny file-read* file-write* (subpath ${quoteForSandbox(runsRoot)}))`,
+    ...[runsRoot, ...deniedDirectories].map((directory) => `(deny file-read* file-write* (subpath ${quoteForSandbox(directory)}))`),
     `(allow file-read* file-write* ${ownRunPaths})`,
     `(allow file-read* (literal ${quoteForSandbox(join(runDirectory, "opencode.json"))}) (literal ${quoteForSandbox(runsRoot)}) (literal ${quoteForSandbox(runDirectory)}))`,
+    ...readOnlyPaths.map((path) => `(deny file-write* (literal ${quoteForSandbox(path)}))`),
   ].join("\n");
   writeFileSync(profilePath, `${profile}\n`);
   return profilePath;
+}
+
+function isProofSource(pocDirectory: string, sourcePath: string): boolean {
+  const pathInProof = relative(pocDirectory, sourcePath);
+  return !proofOutputNames.includes(pathInProof) && pathInProof.split(sep)[0] !== "run";
+}
+
+function listProofEntries(proofDirectory: string): string[] {
+  return (readdirSync(proofDirectory, { recursive: true }) as string[]).filter((pathInProof) => isProofSource(proofDirectory, join(proofDirectory, pathInProof))).sort();
+}
+
+const isRegularFile = (path: string) => existsSync(path) && lstatSync(path).isFile();
+
+function readJsonObject(path: string): JsonObject {
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+    return isJsonObject(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function findProofEdits(pocDirectory: string, proofCopyDirectory: string): string[] {
+  const originalFiles = listProofEntries(pocDirectory).filter((pathInProof) => isRegularFile(join(pocDirectory, pathInProof)));
+  const changedFiles = originalFiles.filter((pathInProof) => {
+    const copiedPath = join(proofCopyDirectory, pathInProof);
+    return !isRegularFile(copiedPath) || !readFileSync(copiedPath).equals(readFileSync(join(pocDirectory, pathInProof)));
+  });
+  const originalEntries = new Set(listProofEntries(pocDirectory));
+  const addedEntries = listProofEntries(proofCopyDirectory).filter((pathInProof) => !originalEntries.has(pathInProof));
+  const irregularOutputs = ["verify-run.txt", "verify.json"].filter((outputName) => existsSync(join(proofCopyDirectory, outputName)) && !isRegularFile(join(proofCopyDirectory, outputName)));
+  return [...changedFiles, ...addedEntries, ...irregularOutputs];
+}
+
+function describeEdit(pocDirectory: string, proofCopyDirectory: string, pathInProof: string): string {
+  const originalPath = join(pocDirectory, pathInProof);
+  const copiedPath = join(proofCopyDirectory, pathInProof);
+  if (!isRegularFile(copiedPath)) return `${pathInProof} was deleted or replaced by something other than a regular file\n`;
+  return spawnSync("diff", ["-u", isRegularFile(originalPath) ? originalPath : "/dev/null", copiedPath], { encoding: "utf8" }).stdout;
+}
+
+function recordVerifyResults(pocDirectory: string, proofCopyDirectory: string): void {
+  const editedFiles = findProofEdits(pocDirectory, proofCopyDirectory);
+  const editsPath = join(pocDirectory, "verify-edits.diff");
+  for (const outputName of ["verify-run.txt", "verify.json", "verify-edits.diff"]) rmSync(join(pocDirectory, outputName), { force: true });
+  for (const outputName of ["verify-run.txt", "verify.json"]) {
+    if (isRegularFile(join(proofCopyDirectory, outputName))) copyFileSync(join(proofCopyDirectory, outputName), join(pocDirectory, outputName));
+  }
+  if (!editedFiles.length) return;
+  writeFileSync(editsPath, editedFiles.map((pathInProof) => describeEdit(pocDirectory, proofCopyDirectory, pathInProof)).join(""));
+  const verifyPath = join(pocDirectory, "verify.json");
+  writeFileSync(verifyPath, `${JSON.stringify({ ...readJsonObject(verifyPath), result: "inconclusive", edited_files: editedFiles }, null, 2)}\n`);
 }
 
 function signalProcessGroup(processGroupId: number | undefined, signal: NodeJS.Signals): void {
@@ -495,6 +551,7 @@ async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: 
   if (positionals.length !== 1 || !jobNames.includes(jobName)) throw new UsageError(`job takes one of ${jobNames.join(", ")}`);
   if (jobName === "poc-build" && !flags.finding) throw new UsageError("poc-build needs --finding");
   if (jobName === "poc-verify" && !flags["poc-dir"]) throw new UsageError("poc-verify needs --poc-dir");
+  if (jobName === "poc-verify" && flags.finding) throw new UsageError("poc-verify takes no --finding: the verifier works from the proof alone");
   const targetDirectory = requireDirectory(flags.target, "target");
   if (!flags["audit-dir"]) throw new UsageError("--audit-dir is required");
   mkdirSync(resolve(flags["audit-dir"]), { recursive: true });
@@ -511,11 +568,17 @@ async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: 
   }
   const route = readRoute(flags, 2, 32768);
   const loopbackPorts = await allocateLoopbackPorts(loopbackPortsPerJob);
+  const runsRoot = `${auditDirectory}.runs`;
+  mkdirSync(runsRoot, { recursive: true });
+  const runDirectory = mkdtempSync(join(runsRoot, `${new Date().toISOString().replace(/[:.]/g, "-")}-${jobName}-`));
+  const proofCopyDirectory = jobName === "poc-verify" && pocDirectory ? join(runDirectory, "proof") : undefined;
+  if (proofCopyDirectory && pocDirectory) cpSync(pocDirectory, proofCopyDirectory, { recursive: true, filter: (sourcePath) => isProofSource(pocDirectory, sourcePath) });
+  const workDirectory = proofCopyDirectory ?? auditDirectory;
   const inputLines = [
     `- target repository: ${targetDirectory}`,
-    `- audit directory: ${auditDirectory}`,
+    ...(proofCopyDirectory ? [`- proof directory: ${proofCopyDirectory}`] : [`- audit directory: ${auditDirectory}`]),
     ...(findingPath ? [`- finding: ${findingPath}\n\n\`\`\`\n${readFileSync(findingPath, "utf8")}\n\`\`\``] : []),
-    ...(pocDirectory ? [`- proof directory: ${pocDirectory}`] : []),
+    ...(pocDirectory && !proofCopyDirectory ? [`- proof directory: ${pocDirectory}`] : []),
     `- loopback ports open to this job, also in $AUDIT_LOOPBACK_PORTS: ${loopbackPorts.join(",")}`,
   ];
   const prompt = [
@@ -525,9 +588,6 @@ async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: 
     `## Inputs\n${inputLines.join("\n")}`,
     ...fetchRubricTexts(readRubricConfig(flags["rubric-config"]), [jobName]),
   ].join("\n\n");
-  const runsRoot = `${auditDirectory}.runs`;
-  mkdirSync(runsRoot, { recursive: true });
-  const runDirectory = mkdtempSync(join(runsRoot, `${new Date().toISOString().replace(/[:.]/g, "-")}-${jobName}-`));
   writeFileSync(join(runDirectory, "prompt.md"), prompt);
   const ledger = new SpendLedger(route);
   ledgerHolder.ledger = ledger;
@@ -540,18 +600,28 @@ async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: 
   try {
     const opencodeEnvironment = {
       ...Object.fromEntries(opencodeEnvironmentNames.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]])),
-      OPENCODE_CONFIG: writeOpencodeConfig(runDirectory, route, proxy, [auditDirectory, targetDirectory, ...(pocDirectory ? [pocDirectory] : [])]),
+      OPENCODE_CONFIG: writeOpencodeConfig(runDirectory, route, proxy, proofCopyDirectory ? [proofCopyDirectory, targetDirectory] : [auditDirectory, targetDirectory, ...(pocDirectory ? [pocDirectory] : [])]),
       XDG_DATA_HOME: join(runDirectory, "opencode-data"),
       XDG_STATE_HOME: join(runDirectory, "opencode-state"),
-      PWD: auditDirectory,
+      PWD: workDirectory,
       AUDIT_LOOPBACK_PORTS: loopbackPorts.join(","),
       OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
       OPENCODE_DISABLE_CLAUDE_CODE: "1",
     };
     const transcript = createWriteStream(join(runDirectory, "transcript.txt"));
-    const sandboxProfilePath = writeSandboxProfile(runDirectory, runsRoot, new URL(proxy.baseUrl).port, loopbackPorts);
-    const opencode = spawn("sandbox-exec", ["-f", sandboxProfilePath, "opencode", "run", "--pure", "--dir", auditDirectory, "--model", `auditor/${route.model}`, prompt], {
-      cwd: auditDirectory,
+    const sandboxProfilePath = writeSandboxProfile(
+      {
+        runDirectory,
+        runsRoot,
+        ownRunDirectoryNames: ["opencode-data", "opencode-state", ...(proofCopyDirectory ? ["proof"] : [])],
+        deniedDirectories: proofCopyDirectory && pocDirectory ? [auditDirectory, pocDirectory] : [],
+        readOnlyPaths: proofCopyDirectory ? [proofCopyDirectory, ...listProofEntries(proofCopyDirectory).map((pathInProof) => join(proofCopyDirectory, pathInProof))] : [],
+      },
+      new URL(proxy.baseUrl).port,
+      loopbackPorts,
+    );
+    const opencode = spawn("sandbox-exec", ["-f", sandboxProfilePath, "opencode", "run", "--pure", "--dir", workDirectory, "--model", `auditor/${route.model}`, prompt], {
+      cwd: workDirectory,
       env: opencodeEnvironment,
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
@@ -570,6 +640,7 @@ async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: 
     opencode.stdout.destroy();
     opencode.stderr.destroy();
     transcript.end();
+    if (proofCopyDirectory && pocDirectory) recordVerifyResults(pocDirectory, proofCopyDirectory);
     process.stdout.write(`run directory: ${runDirectory}\n`);
     if (budgetRefusal) throw new BudgetExceeded(budgetRefusal);
     return opencodeExitCode;

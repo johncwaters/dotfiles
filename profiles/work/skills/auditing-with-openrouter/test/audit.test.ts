@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -15,10 +15,23 @@ const findingFixture = join(skillDirectory, "test/fixtures/finding.json");
 type RunResult = { exitCode: number; stdout: string; stderr: string };
 
 const opencodeStub = `#!/usr/bin/env node
-const { readFileSync, writeFileSync } = require("node:fs");
+const { appendFileSync, readdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { execFileSync } = require("node:child_process");
 if (process.argv[2] === "--version") {
   console.log("1.19.6");
+  process.exit(0);
+}
+if (process.argv.at(-1).includes("# Job: verify a proof independently")) {
+  const givenFiles = readdirSync(".").sort();
+  let canReadFinding = true;
+  try { readFileSync(readFileSync("finding-path.txt", "utf8")); } catch { canReadFinding = false; }
+  let givenFileEdit = "allowed";
+  try { appendFileSync("setup.sh", "echo edited\\n"); } catch (error) { givenFileEdit = "failed: " + error.code; }
+  require("node:fs").mkdirSync("run");
+  writeFileSync("run/verify-report.json", JSON.stringify({ givenFiles, canReadFinding, givenFileEdit, workingDirectory: process.env.PWD }));
+  writeFileSync("my-own-exploit.sh", "echo forged\\n");
+  writeFileSync("verify-run.txt", "VULNERABLE: stub\\n");
+  writeFileSync("verify.json", JSON.stringify({ result: "reproduced" }));
   process.exit(0);
 }
 const procargsProbe = "import ctypes,sys\\nlibc=ctypes.CDLL(None)\\nmib=(ctypes.c_int*3)(1,49,int(sys.argv[1]))\\nsize=ctypes.c_size_t(65536)\\nbuffer=ctypes.create_string_buffer(65536)\\nprint(libc.sysctl(mib,3,buffer,ctypes.byref(size),None,0), buffer.raw[:size.value])";
@@ -199,4 +212,34 @@ test("job runs opencode sandboxed behind a token-guarded loopback proxy that for
   } finally {
     fakeOpenRouter.close();
   }
+});
+
+test("poc-verify runs on a fresh copy of the proof it cannot edit, never sees the finding, and turns any added file into inconclusive", async () => {
+  const { binDirectory } = makeStubCommands();
+  writeFileSync(join(binDirectory, "keychain-key"), "test-key\n");
+  const auditDirectory = realpathSync(mkdtempSync(join(tmpdir(), "audit-dir-")));
+  const pocDirectory = join(auditDirectory, "pocs", "T1");
+  const findingPath = join(auditDirectory, "findings", "T1.json");
+  mkdirSync(pocDirectory, { recursive: true });
+  mkdirSync(dirname(findingPath));
+  writeFileSync(findingPath, "{}");
+  writeFileSync(join(pocDirectory, "finding-path.txt"), findingPath);
+  writeFileSync(join(pocDirectory, "setup.sh"), "echo setup\n");
+  writeFileSync(join(pocDirectory, "build-run.txt"), "VULNERABLE: builder claim\n");
+  const run = await runAudit(["job", "poc-verify", "--target", skillDirectory, "--audit-dir", auditDirectory, "--poc-dir", pocDirectory], { PATH: `${binDirectory}:${process.env.PATH}` });
+  assert.equal(run.exitCode, 0, run.stderr);
+  const runDirectory = /run directory: (.*)/.exec(run.stdout)?.[1] ?? "";
+  const verifyReport = JSON.parse(readFileSync(join(runDirectory, "proof", "run", "verify-report.json"), "utf8"));
+  assert.deepEqual(verifyReport.givenFiles, ["finding-path.txt", "setup.sh"]);
+  assert.equal(verifyReport.canReadFinding, false);
+  assert.equal(verifyReport.givenFileEdit, "failed: EPERM");
+  assert.equal(verifyReport.workingDirectory, join(runDirectory, "proof"));
+  assert.equal(readFileSync(join(pocDirectory, "verify-run.txt"), "utf8"), "VULNERABLE: stub\n");
+  const verdict = JSON.parse(readFileSync(join(pocDirectory, "verify.json"), "utf8"));
+  assert.equal(verdict.result, "inconclusive");
+  assert.deepEqual(verdict.edited_files, ["my-own-exploit.sh"]);
+  assert.match(readFileSync(join(pocDirectory, "verify-edits.diff"), "utf8"), /^\+echo forged$/m);
+  const findingRun = await runAudit(["job", "poc-verify", "--target", skillDirectory, "--audit-dir", auditDirectory, "--poc-dir", pocDirectory, "--finding", findingPath], { PATH: `${binDirectory}:${process.env.PATH}` });
+  assert.equal(findingRun.exitCode, 2);
+  assert.match(findingRun.stderr, /poc-verify takes no --finding/);
 });
