@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 import { allow, denyPreToolUse, readPayload, SPAWN_TOOLS } from "./hook-io.mjs";
+import { childTemplateHandOffDenial } from "./skill-run.mjs";
+
+const GLIMMERVOID_SESSION_TOOL = "mcp__glimmervoid__session";
 
 const REQUIRED_PROMPT_MARKERS = [
   { label: "Scope:", pattern: /^\s*(?:#{1,6}\s*)?scope:/im },
@@ -20,9 +23,24 @@ const PIN_HINT =
   'mechanical slices), or "haiku" (one-shot basics whose whole output is a ' +
   'short checkable answer).';
 
-function main() {
+function childPromptOf(input) {
+  if (input.action === "spawn" && typeof input.prompt === "string") return input.prompt;
+  if (input.action === "send" && typeof input.text === "string") return input.text;
+  return "";
+}
+
+async function guardSkillHandOff(payload) {
+  const input = payload.tool_input;
+  if (!input || typeof input !== "object" || typeof payload.transcript_path !== "string") allow();
+  const denial = await childTemplateHandOffDenial(childPromptOf(input), payload.transcript_path);
+  if (denial) denyPreToolUse(denial);
+  allow();
+}
+
+async function main() {
   const payload = readPayload();
   if (!payload || typeof payload !== "object") allow();
+  if (payload.tool_name === GLIMMERVOID_SESSION_TOOL) await guardSkillHandOff(payload);
   if (!SPAWN_TOOLS.has(payload.tool_name)) allow();
 
   const input = payload.tool_input;
@@ -57,7 +75,7 @@ function main() {
 }
 
 try {
-  main();
+  await main();
 } catch {
   allow();
 }

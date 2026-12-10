@@ -99,7 +99,7 @@
         ]
       },
       {
-        "matcher": "^(Agent|Task)$",
+        "matcher": "^(Agent|Task|mcp__glimmervoid__session)$",
         "hooks": [
           {
             "type": "command",

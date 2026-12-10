@@ -7,7 +7,7 @@ import v8 from "node:v8";
 import { allow, COMMAND_START, COMMAND_WRAPPERS, denyPreToolUse, isAttendedMainLoopCall, nearestExistingDirectory, readPayload } from "./hook-io.mjs";
 import { importOrReport } from "./lazy-import.mjs";
 import { declaredAgent, fileChangesOf } from "./agent-payload.mjs";
-import { isSkillRun } from "./skill-run.mjs";
+import { childTemplateHandOffDenial, hasSkillRunInSession, isSkillRun } from "./skill-run.mjs";
 import { NO_UPSTREAM, specsDirectory } from "../skills/specifying/lib/spec-location.mjs";
 
 v8.setFlagsFromString("--enable-experimental-regexp-engine");
@@ -28,6 +28,7 @@ const GIT_HOOK_BYPASS = new RegExp(
   String.raw`${GIT_INVOCATION}(?:(?:commit|push)\b${SAME_COMMAND_TEXT}\s--no-veri(?:fy?)?|commit\b${SAME_COMMAND_TEXT}\s-[aqsv]*n[A-Za-z]*)(?=[\s=;&|)'"]|$)`,
   "m",
 );
+const GLIMMERVOID_SPAWN_OR_SEND = new RegExp(String.raw`${COMMAND_START}\s*${COMMAND_WRAPPERS}['"\\]*(?:\S*/)?glimmervoid['"]?\s+(?:spawn|send)(?=\s|$)`, "m");
 const HOOKS_DISABLED_SETTING = /\bcore\.hooksPath\b|\bHUSKY=0\b/;
 const LANDING_SKILLS = ["landing", "opening-prs"];
 const GH_CALL = new RegExp(String.raw`${COMMAND_START}\s*${COMMAND_WRAPPERS}['"\\]*(?:\S*/)?gh['"]?(?=\s|$)([^;&|\n]*)`, "gm");
@@ -510,13 +511,6 @@ function isEveryCommitOrPushThrowaway(command) {
   return wordsOfEachStatement.every((words) => words[0] === "git" && words.every((word) => INERT_WORD.test(word)) && isThrowawayGitCall(words));
 }
 
-async function hasSkillRunInSession(transcriptPath, skillName) {
-  for await (const event of sessionEvents(transcriptPath)) {
-    if (isSkillRun(event, skillName)) return true;
-  }
-  return false;
-}
-
 function ghApiMethodOf(words) {
   const methodFlagIndex = words.findIndex((word) => GH_API_METHOD_FLAG.test(word));
   if (methodFlagIndex === -1) return words.some((word) => GH_API_WRITE_FLAG.test(word)) ? "POST" : "GET";
@@ -961,6 +955,12 @@ function guardForegroundBuild(toolInput) {
   );
 }
 
+async function guardGlimmervoidHandOff(command, transcriptPath) {
+  if (!GLIMMERVOID_SPAWN_OR_SEND.test(command)) return;
+  const denial = await childTemplateHandOffDenial(command, transcriptPath);
+  if (denial) denyPreToolUse(denial);
+}
+
 async function main() {
   const payload = readPayload();
   if (!payload || typeof payload !== "object") allow();
@@ -970,6 +970,7 @@ async function main() {
   const toolInput = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input : {};
   if (payload.tool_name === "Bash") await guardRawCommit(String(toolInput.command || ""), payload.transcript_path);
   if (payload.tool_name === "Bash") await guardProsePost(String(toolInput.command || ""), payload.transcript_path);
+  if (payload.tool_name === "Bash") await guardGlimmervoidHandOff(String(toolInput.command || ""), payload.transcript_path);
   if (payload.tool_name === "Bash") guardCommentFooter(String(toolInput.command || ""), typeof payload.cwd === "string" && path.isAbsolute(payload.cwd) ? payload.cwd : process.cwd());
   if (!isAttendedMainLoopCall(payload) || !fs.existsSync(payload.transcript_path)) allow();
   const sessionDirectory = typeof payload.cwd === "string" && path.isAbsolute(payload.cwd) ? payload.cwd : process.cwd();

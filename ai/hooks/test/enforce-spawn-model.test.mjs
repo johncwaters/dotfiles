@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { runHook } from "./harness.mjs";
 
@@ -80,4 +83,41 @@ test("a Codex spawn_agent carrying its task in items is held to the scope marker
     tool_input: { items: [{ type: "text", text: "Run ls." }] },
   }, {}, process.cwd(), ["--agent=codex"]);
   assert.match(JSON.parse(hookProcess.stdout).hookSpecificOutput.permissionDecisionReason, /missing required scope markers/);
+});
+
+test("a Glimmervoid child prompt, through the session tool or the CLI, naming a skill with a child template needs that skill run first", () => {
+  const transcriptDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "spawn-skill-"));
+  const writeTranscript = (fileName, entries) => {
+    const transcriptPath = path.join(transcriptDirectory, fileName);
+    fs.writeFileSync(transcriptPath, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+    return transcriptPath;
+  };
+  const userPrompt = { type: "user", message: { role: "user", content: "shepherd these" } };
+  const shepherdingRun = [
+    { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tool-Skill", name: "Skill", input: { skill: "shepherding-prs" } }] } },
+    { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tool-Skill", content: "Launching skill: shepherding-prs" }] } },
+  ];
+  const skippedSkill = writeTranscript("skipped.jsonl", [userPrompt]);
+  const ranSkill = writeTranscript("ran.jsonl", [userPrompt, ...shepherdingRun]);
+  const sessionCall = (transcriptPath, toolInput) => runHook("enforce-spawn-model.mjs", {
+    tool_name: "mcp__glimmervoid__session",
+    transcript_path: transcriptPath,
+    tool_input: toolInput,
+  });
+
+  const deniedSpawn = sessionCall(skippedSkill, { action: "spawn", prompt: "Run /shepherding-prs as the child for PostHog/posthog#1." });
+  assert.equal(JSON.parse(deniedSpawn.stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.match(JSON.parse(deniedSpawn.stdout).hookSpecificOutput.permissionDecisionReason, /Run \/shepherding-prs first/);
+  const deniedSend = sessionCall(skippedSkill, { action: "send", child: "c1", text: "Keep going with /shepherding-prs." });
+  assert.equal(JSON.parse(deniedSend.stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(sessionCall(ranSkill, { action: "spawn", prompt: "Run /shepherding-prs as the child for PostHog/posthog#1." }).stdout, "");
+  assert.equal(sessionCall(skippedSkill, { action: "spawn", prompt: "Hand this to /specifying in /tmp/shepherding-prs." }).stdout, "");
+  const cliSpawn = (transcriptPath) => runHook("guard-workflow.mjs", {
+    tool_name: "Bash",
+    transcript_path: transcriptPath,
+    tool_input: { command: 'glimmervoid spawn "Run /shepherding-prs as the child for PostHog/posthog#1."' },
+  });
+  assert.equal(JSON.parse(cliSpawn(skippedSkill).stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(cliSpawn(ranSkill).stdout, "");
+  fs.rmSync(transcriptDirectory, { recursive: true, force: true });
 });
