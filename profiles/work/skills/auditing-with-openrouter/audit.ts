@@ -17,6 +17,9 @@ const severityOrder = ["info", "low", "medium", "high", "critical"];
 const jobNames = ["threat-model", "poc-build", "poc-verify", "chain-search"];
 const testedOpencodeVersionPrefix = "1.19.";
 const loopbackPortsPerJob = 4;
+const isMacHost = process.platform === "darwin";
+const linuxSandboxImage = process.env.AUDIT_SANDBOX_IMAGE ?? `openrouter-audit-sandbox:${testedOpencodeVersionPrefix}6`;
+const containerDefaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const maxExcerptsPerFinding = 8;
 const maxProofOutputCharacters = 32768;
 const findingIdPattern = /^[A-Za-z0-9_-]+$/;
@@ -260,7 +263,9 @@ async function relayChatRequest(request: IncomingMessage, response: ServerRespon
 
 type RunningProxy = { baseUrl: string; token: string; close(): Promise<void> };
 
-async function startProxy(ledger: SpendLedger, apiKey: string, onBudgetRefusal: (message: string) => void): Promise<RunningProxy> {
+type ProxyListener = { kind: "loopback" } | { kind: "socket"; socketPath: string; containerPort: number };
+
+async function startProxy(ledger: SpendLedger, apiKey: string, onBudgetRefusal: (message: string) => void, listener: ProxyListener): Promise<RunningProxy> {
   const token = randomBytes(24).toString("hex");
   const server = createServer((request, response) => {
     if (request.headers.authorization !== `Bearer ${token}`) {
@@ -275,8 +280,12 @@ async function startProxy(ledger: SpendLedger, apiKey: string, onBudgetRefusal: 
       if (!response.headersSent) refuseRequest(response, 500, error.message);
     });
   });
-  await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
-  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once("error", rejectListen);
+    if (listener.kind === "socket") server.listen(listener.socketPath, resolveListen);
+    if (listener.kind === "loopback") server.listen(0, "127.0.0.1", resolveListen);
+  });
+  const port = listener.kind === "socket" ? listener.containerPort : (server.address() as AddressInfo).port;
   return {
     baseUrl: `http://127.0.0.1:${port}/v1`,
     token,
@@ -325,6 +334,7 @@ function fetchRubricTexts(config: RubricConfig | undefined, stepNames: string[])
 
 function resolveApiKey(): string | undefined {
   if (process.env.OPENROUTER_API_KEY) return process.env.OPENROUTER_API_KEY;
+  if (!isMacHost) return undefined;
   const keychainProcess = spawnSync("security", ["find-generic-password", "-a", userInfo().username, "-s", keychainService, "-w"], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
@@ -597,17 +607,69 @@ function signalProcessGroup(processGroupId: number | undefined, signal: NodeJS.S
 }
 
 function checkJobHost(): void {
+  if (!isMacHost) {
+    checkLinuxJobHost();
+    return;
+  }
   if (process.env.OPENROUTER_API_KEY) {
     throw new UsageError(`jobs read the key from the login Keychain item ${keychainService} only: any process of yours, the sandboxed agent included, can read an environment variable of audit.ts or its parents, so unset OPENROUTER_API_KEY`);
   }
   if (spawnSync("sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"], { stdio: "ignore" }).status !== 0) {
-    throw new UsageError("sandbox-exec is unavailable; job mode runs only on macOS, inside a sandbox that keeps the agent off the Keychain and the internet");
+    throw new UsageError("sandbox-exec is unavailable; on macOS job mode runs inside a sandbox that keeps the agent off the Keychain and the internet");
   }
-  const opencodeVersion = spawnSync("opencode", ["--version"], { encoding: "utf8" });
-  if (opencodeVersion.status !== 0) throw new UsageError("opencode is not on PATH; converge the work profile's packages topic, which installs opencode-ai");
-  if (!opencodeVersion.stdout.trim().startsWith(testedOpencodeVersionPrefix)) {
-    throw new UsageError(`opencode ${opencodeVersion.stdout.trim()} is untested here; audit.ts writes the ${testedOpencodeVersionPrefix}x config and flags, so install that (npm i -g opencode-ai@${testedOpencodeVersionPrefix}6) or update audit.ts`);
+  requireTestedOpencode(spawnSync("opencode", ["--version"], { encoding: "utf8" }), "opencode is not on PATH; converge the work profile's packages topic, which installs opencode-ai");
+}
+
+function requireTestedOpencode(opencodeVersion: ReturnType<typeof spawnSync>, missingMessage: string): void {
+  if (opencodeVersion.status !== 0) throw new UsageError(missingMessage);
+  const versionText = String(opencodeVersion.stdout).trim();
+  if (!versionText.startsWith(testedOpencodeVersionPrefix)) {
+    throw new UsageError(`opencode ${versionText} is untested here; audit.ts writes the ${testedOpencodeVersionPrefix}x config and flags, so install that (npm i -g opencode-ai@${testedOpencodeVersionPrefix}6) or update audit.ts`);
   }
+}
+
+function checkLinuxJobHost(): void {
+  if (spawnSync("docker", ["info"], { stdio: "ignore" }).status !== 0) {
+    throw new UsageError("docker is unavailable; on Linux job mode runs each job in a container with no network, which keeps the agent off the key and the internet");
+  }
+  if (spawnSync("docker", ["image", "inspect", linuxSandboxImage], { stdio: "ignore" }).status !== 0) {
+    process.stderr.write(`audit.ts: building the job sandbox image ${linuxSandboxImage}\n`);
+    const build = spawnSync("docker", ["build", "-q", "-t", linuxSandboxImage, join(skillDirectory, "sandbox")], { stdio: ["ignore", "ignore", "inherit"] });
+    if (build.status !== 0) throw new UsageError(`could not build ${linuxSandboxImage} from ${join(skillDirectory, "sandbox")}`);
+  }
+  requireTestedOpencode(
+    spawnSync("docker", ["run", "--rm", "--network", "none", linuxSandboxImage, "opencode", "--version"], { encoding: "utf8" }),
+    `opencode does not run in ${linuxSandboxImage}; rebuild it with docker build -t ${linuxSandboxImage} ${join(skillDirectory, "sandbox")}`,
+  );
+}
+
+type ContainerMount = { path: string; isReadOnly: boolean };
+
+function findNixToolDirectories(): string[] {
+  const toolDirectories = ["python3", "node", "git"].flatMap((tool) => {
+    const lookup = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" });
+    if (lookup.status !== 0) return [];
+    const resolvedTool = realpathSync(lookup.stdout.trim());
+    return resolvedTool.startsWith("/nix/") ? [dirname(resolvedTool)] : [];
+  });
+  return [...new Set(toolDirectories)];
+}
+
+function buildDockerRunArguments(containerName: string, mounts: ContainerMount[], environment: Record<string, string>, workDirectory: string, proxySocketPath: string, proxyPort: number, command: string[]): string[] {
+  const unmountablePath = mounts.find((mount) => /[,\n]/.test(mount.path))?.path;
+  if (unmountablePath) throw new UsageError(`cannot bind-mount ${JSON.stringify(unmountablePath)} into the job container: rename it without commas or line breaks`);
+  const bridgeScript = `socat TCP-LISTEN:${proxyPort},bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:${proxySocketPath} & until (exec 3<>/dev/tcp/127.0.0.1/${proxyPort}) 2>/dev/null; do sleep 0.05; done; exec "$@"`;
+  return [
+    "run", "--rm", "--init", "--name", containerName,
+    "--network", "none", "--read-only", "--tmpfs", "/tmp:exec,mode=1777",
+    "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    "--user", `${userInfo().uid}:${userInfo().gid}`,
+    "--workdir", workDirectory,
+    ...mounts.flatMap((mount) => ["--mount", `type=bind,source=${mount.path},target=${mount.path}${mount.isReadOnly ? ",readonly" : ""}`]),
+    ...Object.entries(environment).flatMap(([name, value]) => ["--env", `${name}=${value}`]),
+    linuxSandboxImage,
+    "bash", "-c", bridgeScript, "audit-sandbox", ...command,
+  ];
 }
 
 type JobRequest = {
@@ -622,6 +684,37 @@ type JobRequest = {
 };
 type JobOutcome = { exitCode: number; runDirectory: string };
 
+function listContainerMounts(request: JobRequest, runDirectory: string, proofCopyDirectory: string | undefined, proxySocketDirectory: string): ContainerMount[] {
+  const ownRunDirectories = ["opencode-data", "opencode-state", "opencode-home"].map((name) => join(runDirectory, name));
+  for (const directory of ownRunDirectories) mkdirSync(directory, { recursive: true });
+  const workMounts = proofCopyDirectory
+    ? [proofCopyDirectory]
+    : [request.auditDirectory, ...(request.pocDirectory ? [request.pocDirectory] : [])];
+  const proofReadOnlyMounts = proofCopyDirectory ? listProofEntries(proofCopyDirectory).map((pathInProof) => ({ path: join(proofCopyDirectory, pathInProof), isReadOnly: true })) : [];
+  return [
+    ...(existsSync("/nix") ? [{ path: "/nix", isReadOnly: true }] : []),
+    { path: request.targetDirectory, isReadOnly: false },
+    ...workMounts.map((path) => ({ path, isReadOnly: false })),
+    ...proofReadOnlyMounts,
+    ...ownRunDirectories.map((path) => ({ path, isReadOnly: false })),
+    { path: join(runDirectory, "opencode.json"), isReadOnly: true },
+    { path: proxySocketDirectory, isReadOnly: false },
+  ];
+}
+
+function linuxContainerEnvironment(opencodeEnvironment: Record<string, string | undefined>, runDirectory: string): Record<string, string> {
+  const home = join(runDirectory, "opencode-home");
+  const passedEnvironment = Object.fromEntries(Object.entries(opencodeEnvironment).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  return {
+    ...passedEnvironment,
+    PATH: [...findNixToolDirectories(), containerDefaultPath].join(":"),
+    HOME: home,
+    TMPDIR: "/tmp",
+    XDG_CACHE_HOME: join(home, ".cache"),
+    XDG_CONFIG_HOME: join(home, ".config"),
+  };
+}
+
 async function runOpencodeJob(request: JobRequest, ledger: SpendLedger, apiKey: string): Promise<JobOutcome> {
   const { jobName, targetDirectory, auditDirectory, findingPath, pocDirectory, route } = request;
   const loopbackPorts = await allocateLoopbackPorts(loopbackPortsPerJob);
@@ -629,7 +722,7 @@ async function runOpencodeJob(request: JobRequest, ledger: SpendLedger, apiKey: 
   mkdirSync(runsRoot, { recursive: true });
   const runDirectory = mkdtempSync(join(runsRoot, `${new Date().toISOString().replace(/[:.]/g, "-")}-${jobName}-`));
   const proofCopyDirectory = jobName === "poc-verify" && pocDirectory ? join(runDirectory, "proof") : undefined;
-  if (proofCopyDirectory && pocDirectory) cpSync(pocDirectory, proofCopyDirectory, { recursive: true, filter: (sourcePath) => isProofSource(pocDirectory, sourcePath) });
+  if (proofCopyDirectory && pocDirectory) cpSync(pocDirectory, proofCopyDirectory, { recursive: true, filter: (sourcePath) => isProofSource(pocDirectory, sourcePath) && !lstatSync(sourcePath).isSymbolicLink() });
   const workDirectory = proofCopyDirectory ?? auditDirectory;
   const inputLines = [
     `- target repository: ${targetDirectory}`,
@@ -642,10 +735,14 @@ async function runOpencodeJob(request: JobRequest, ledger: SpendLedger, apiKey: 
   writeFileSync(join(runDirectory, "prompt.md"), prompt);
   let budgetRefusal: string | undefined;
   let stopOpencode = () => {};
+  const proxySocketDirectory = mkdtempSync(join("/tmp", "openrouter-audit-"));
+  const [containerProxyPort] = isMacHost ? [0] : await allocateLoopbackPorts(1);
+  const proxySocketPath = join(proxySocketDirectory, "proxy.sock");
+  const proxyListener: ProxyListener = isMacHost ? { kind: "loopback" } : { kind: "socket", socketPath: proxySocketPath, containerPort: containerProxyPort };
   const proxy = await startProxy(ledger, apiKey, (message) => {
     budgetRefusal = message;
     stopOpencode();
-  });
+  }, proxyListener);
   try {
     const opencodeEnvironment = {
       ...Object.fromEntries(opencodeEnvironmentNames.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]])),
@@ -658,24 +755,32 @@ async function runOpencodeJob(request: JobRequest, ledger: SpendLedger, apiKey: 
       OPENCODE_DISABLE_CLAUDE_CODE: "1",
     };
     const transcript = createWriteStream(join(runDirectory, "transcript.txt"));
-    const sandboxProfilePath = writeSandboxProfile(
-      {
-        runDirectory,
-        runsRoot,
-        ownRunDirectoryNames: ["opencode-data", "opencode-state", ...(proofCopyDirectory ? ["proof"] : [])],
-        deniedDirectories: proofCopyDirectory && pocDirectory ? [auditDirectory, pocDirectory] : [],
-        readOnlyPaths: proofCopyDirectory ? [proofCopyDirectory, ...listProofEntries(proofCopyDirectory).map((pathInProof) => join(proofCopyDirectory, pathInProof))] : [],
-      },
-      new URL(proxy.baseUrl).port,
-      loopbackPorts,
-    );
-    const opencode = spawn("sandbox-exec", ["-f", sandboxProfilePath, "opencode", "run", "--pure", "--dir", workDirectory, "--model", `auditor/${route.model}`, prompt], {
-      cwd: workDirectory,
-      env: opencodeEnvironment,
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: true,
-    });
-    stopOpencode = () => signalProcessGroup(opencode.pid, "SIGTERM");
+    const opencodeArguments = ["run", "--pure", "--dir", workDirectory, "--model", `auditor/${route.model}`, prompt];
+    const sandboxPaths: SandboxPaths = {
+      runDirectory,
+      runsRoot,
+      ownRunDirectoryNames: ["opencode-data", "opencode-state", ...(proofCopyDirectory ? ["proof"] : [])],
+      deniedDirectories: proofCopyDirectory && pocDirectory ? [auditDirectory, pocDirectory] : [],
+      readOnlyPaths: proofCopyDirectory ? [proofCopyDirectory, ...listProofEntries(proofCopyDirectory).map((pathInProof) => join(proofCopyDirectory, pathInProof))] : [],
+    };
+    const containerName = `openrouter-audit-${basename(runDirectory).toLowerCase().replace(/[^a-z0-9_.-]/g, "-")}`;
+    const opencode = isMacHost
+      ? spawn("sandbox-exec", ["-f", writeSandboxProfile(sandboxPaths, new URL(proxy.baseUrl).port, loopbackPorts), "opencode", ...opencodeArguments], {
+          cwd: workDirectory,
+          env: opencodeEnvironment,
+          stdio: ["ignore", "pipe", "pipe"],
+          detached: true,
+        })
+      : spawn("docker", buildDockerRunArguments(containerName, listContainerMounts(request, runDirectory, proofCopyDirectory, proxySocketDirectory), linuxContainerEnvironment(opencodeEnvironment, runDirectory), workDirectory, proxySocketPath, containerProxyPort, ["opencode", ...opencodeArguments]), {
+          cwd: workDirectory,
+          env: Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "OPENROUTER_API_KEY")),
+          stdio: ["ignore", "pipe", "pipe"],
+          detached: true,
+        });
+    stopOpencode = () => {
+      signalProcessGroup(opencode.pid, "SIGTERM");
+      if (!isMacHost) spawnSync("docker", ["kill", containerName], { stdio: "ignore" });
+    };
     process.once("SIGINT", stopOpencode);
     for (const output of [opencode.stdout, opencode.stderr]) {
       output.on("data", (chunk: Buffer) => {
@@ -685,7 +790,7 @@ async function runOpencodeJob(request: JobRequest, ledger: SpendLedger, apiKey: 
     }
     const opencodeExitCode = await new Promise<number>((resolveExit) => opencode.on("exit", (exitCode) => resolveExit(exitCode ?? 1)));
     process.removeListener("SIGINT", stopOpencode);
-    signalProcessGroup(opencode.pid, "SIGTERM");
+    stopOpencode();
     opencode.stdout.destroy();
     opencode.stderr.destroy();
     transcript.end();
@@ -694,6 +799,7 @@ async function runOpencodeJob(request: JobRequest, ledger: SpendLedger, apiKey: 
     return { exitCode: opencodeExitCode, runDirectory };
   } finally {
     await proxy.close();
+    rmSync(proxySocketDirectory, { recursive: true, force: true });
   }
 }
 
@@ -895,7 +1001,10 @@ async function main(commandLine: string[]): Promise<number> {
   }
   const apiKey = resolveApiKey();
   if (!apiKey) {
-    process.stderr.write(`audit.ts: OPENROUTER_API_KEY is not set and the login Keychain has no ${keychainService} item; export it or add it with \`security add-generic-password -a "$USER" -s ${keychainService} -w\`. Nothing was sent.\n`);
+    const keyHint = isMacHost
+      ? `the login Keychain has no ${keychainService} item; export it or add it with \`security add-generic-password -a "$USER" -s ${keychainService} -w\``
+      : "run audit.ts under `glimmervoid secrets run --` with OPENROUTER_API_KEY in the vault";
+    process.stderr.write(`audit.ts: OPENROUTER_API_KEY is not set and ${keyHint}. Nothing was sent.\n`);
     return 2;
   }
   const ledgerHolder: { ledger?: SpendLedger } = {};

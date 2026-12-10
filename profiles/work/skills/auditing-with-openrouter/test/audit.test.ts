@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { chmodSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -25,6 +25,7 @@ if (process.argv.at(-1).includes("# Job: verify a proof independently")) {
   const givenFiles = readdirSync(".").sort();
   let canReadFinding = true;
   try { readFileSync(readFileSync("finding-path.txt", "utf8")); } catch { canReadFinding = false; }
+  try { readFileSync("linked-finding.json"); canReadFinding = true; } catch {}
   let givenFileEdit = "allowed";
   try { appendFileSync("setup.sh", "echo edited\\n"); } catch (error) { givenFileEdit = "failed: " + error.code; }
   require("node:fs").mkdirSync("run");
@@ -53,7 +54,9 @@ const send = (authorization) => fetch(baseURL + "/chat/completions", {
     configText: readFileSync(process.env.OPENCODE_CONFIG, "utf8"),
     hasKeyInEnvironment: "OPENROUTER_API_KEY" in process.env,
     hasCallerCanary: "AUDIT_TEST_CANARY" in process.env,
-    parentProcessListing: attempt(() => execFileSync("/usr/bin/python3", ["-c", procargsProbe, String(process.ppid)], { encoding: "utf8" })),
+    parentProcessListing: process.platform === "darwin"
+      ? attempt(() => execFileSync("/usr/bin/python3", ["-c", procargsProbe, String(process.ppid)], { encoding: "utf8" }))
+      : readdirSync("/proc").filter((entry) => /^\\d+$/.test(entry)).map((pid) => attempt(() => readFileSync("/proc/" + pid + "/environ", "latin1") + readFileSync("/proc/" + pid + "/cmdline", "latin1"))).join("\\n"),
     otherLoopbackStatus: await fetch(readFileSync("other-loopback-url.txt", "utf8")).then((response) => response.status, (error) => "failed: " + error.cause?.code),
     publicNameLookup: await require("node:dns").promises.lookup("example.com").then((answer) => answer.address, (error) => "failed: " + error.code),
     allowedLoopbackAnswer: await serveAndFetch(Number(process.env.AUDIT_LOOPBACK_PORTS.split(",")[0])),
@@ -76,6 +79,17 @@ function makeStubCommands(): { binDirectory: string; ghCallMarker: string } {
   chmodSync(join(binDirectory, "gh"), 0o755);
   chmodSync(join(binDirectory, "security"), 0o755);
   return { binDirectory, ghCallMarker };
+}
+
+const isMacHost = process.platform === "darwin";
+function sandboxEnvironmentFor(binDirectory: string): Record<string, string> {
+  if (isMacHost) return {};
+  const baseImage = "openrouter-audit-sandbox:1.19.6";
+  execFileSync("docker", ["build", "-q", "-t", baseImage, join(skillDirectory, "sandbox")]);
+  const stubImage = `openrouter-audit-sandbox-stub:${Date.now()}`;
+  writeFileSync(join(binDirectory, "Dockerfile"), `FROM ${baseImage}\nCOPY opencode /usr/local/bin/opencode\n`);
+  execFileSync("docker", ["build", "-q", "-t", stubImage, binDirectory]);
+  return { AUDIT_SANDBOX_IMAGE: stubImage, OPENROUTER_API_KEY: "test-key" };
 }
 
 function runAudit(commandArguments: string[], environment: Record<string, string | undefined>): Promise<RunResult> {
@@ -186,13 +200,15 @@ test("job runs opencode sandboxed behind a token-guarded loopback proxy that for
   const stubReportPath = join(auditDirectory, "stub-report.json");
   try {
     const jobArguments = ["job", "threat-model", "--target", skillDirectory, "--audit-dir", auditDirectory];
-    const environmentKeyRun = await runAudit(jobArguments, { OPENROUTER_API_KEY: "test-key", PATH: `${binDirectory}:${process.env.PATH}` });
-    assert.equal(environmentKeyRun.exitCode, 2);
-    assert.match(environmentKeyRun.stderr, /Keychain item openrouter-api-key only/);
+    if (isMacHost) {
+      const environmentKeyRun = await runAudit(jobArguments, { OPENROUTER_API_KEY: "test-key", PATH: `${binDirectory}:${process.env.PATH}` });
+      assert.equal(environmentKeyRun.exitCode, 2);
+      assert.match(environmentKeyRun.stderr, /Keychain item openrouter-api-key only/);
+    }
     writeFileSync(join(binDirectory, "keychain-key"), "test-key\n");
     writeFileSync(join(auditDirectory, "other-loopback-url.txt"), fakeOpenRouter.url);
     const run = await runAudit(jobArguments, {
-      OPENROUTER_CHAT_URL: fakeOpenRouter.url, AUDIT_TEST_CANARY: "canary", PATH: `${binDirectory}:${process.env.PATH}`,
+      OPENROUTER_CHAT_URL: fakeOpenRouter.url, AUDIT_TEST_CANARY: "canary", PATH: `${binDirectory}:${process.env.PATH}`, ...sandboxEnvironmentFor(binDirectory),
     });
     assert.equal(run.exitCode, 0, run.stderr);
     const stubReport = JSON.parse(readFileSync(stubReportPath, "utf8"));
@@ -229,21 +245,23 @@ test("poc-verify runs on a fresh copy of the proof it cannot edit, never sees th
   writeFileSync(findingPath, "{}");
   writeFileSync(join(pocDirectory, "finding-path.txt"), findingPath);
   writeFileSync(join(pocDirectory, "setup.sh"), "echo setup\n");
+  symlinkSync(findingPath, join(pocDirectory, "linked-finding.json"));
   writeFileSync(join(pocDirectory, "build-run.txt"), "VULNERABLE: builder claim\n");
-  const run = await runAudit(["job", "poc-verify", "--target", skillDirectory, "--audit-dir", auditDirectory, "--poc-dir", pocDirectory], { PATH: `${binDirectory}:${process.env.PATH}` });
+  const sandboxEnvironment = sandboxEnvironmentFor(binDirectory);
+  const run = await runAudit(["job", "poc-verify", "--target", skillDirectory, "--audit-dir", auditDirectory, "--poc-dir", pocDirectory], { PATH: `${binDirectory}:${process.env.PATH}`, ...sandboxEnvironment });
   assert.equal(run.exitCode, 0, run.stderr);
   const runDirectory = /run directory: (.*)/.exec(run.stdout)?.[1] ?? "";
   const verifyReport = JSON.parse(readFileSync(join(runDirectory, "proof", "run", "verify-report.json"), "utf8"));
   assert.deepEqual(verifyReport.givenFiles, ["finding-path.txt", "setup.sh"]);
   assert.equal(verifyReport.canReadFinding, false);
-  assert.equal(verifyReport.givenFileEdit, "failed: EPERM");
+  assert.equal(verifyReport.givenFileEdit, isMacHost ? "failed: EPERM" : "failed: EROFS");
   assert.equal(verifyReport.workingDirectory, join(runDirectory, "proof"));
   assert.equal(readFileSync(join(pocDirectory, "verify-run.txt"), "utf8"), "VULNERABLE: stub\n");
   const verdict = JSON.parse(readFileSync(join(pocDirectory, "verify.json"), "utf8"));
   assert.equal(verdict.result, "inconclusive");
   assert.deepEqual(verdict.edited_files, ["my-own-exploit.sh"]);
   assert.match(readFileSync(join(pocDirectory, "verify-edits.diff"), "utf8"), /^\+echo forged$/m);
-  const findingRun = await runAudit(["job", "poc-verify", "--target", skillDirectory, "--audit-dir", auditDirectory, "--poc-dir", pocDirectory, "--finding", findingPath], { PATH: `${binDirectory}:${process.env.PATH}` });
+  const findingRun = await runAudit(["job", "poc-verify", "--target", skillDirectory, "--audit-dir", auditDirectory, "--poc-dir", pocDirectory, "--finding", findingPath], { PATH: `${binDirectory}:${process.env.PATH}`, ...sandboxEnvironment });
   assert.equal(findingRun.exitCode, 2);
   assert.match(findingRun.stderr, /poc-verify takes no --finding/);
 });
