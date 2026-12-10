@@ -1,0 +1,14 @@
+{
+  "$schema": "https://glimmervoid.dev/schema/pack.v1.json",
+  "name": "goals",
+  "version": 1,
+  "description": "Every session can read the team quarterly goal plan in johncwaters/goals.",
+  "requires": {
+    "programs": [
+      "git"
+    ]
+  },
+  "agent": {
+    "context": "context.md"
+  }
+}
