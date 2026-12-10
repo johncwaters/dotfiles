@@ -675,8 +675,33 @@ test("posting prose with gh is denied until writing-in-voice has run in the sess
   for (const command of ["gh pr comment 12 --body-file reply.md", "gh api -X POST repos/o/r/pulls/7/comments/99/replies -F body=@reply.md"]) {
     assert.equal(decisionFor(bashCall(command, withVoice, { cwd: footerDirectory })).decision, "allow", `footer file: ${command}`);
   }
+  fs.writeFileSync(path.join(footerDirectory, "note.json"), '{"event":"APPROVE","body":"Nice."}');
+  for (const bodyFile of ["reply.md", "note.json"]) {
+    const isFootered = bodyFile === "reply.md";
+    for (const command of [
+      `D=${footerDirectory} && gh api -X POST repos/o/r/pulls/7/reviews --input "$D/${bodyFile}"`,
+      `cd ${footerDirectory} && gh api -X POST repos/o/r/pulls/7/reviews --input ${bodyFile}`,
+    ]) {
+      assert.equal(decisionFor(bashCall(command, withVoice)).decision, isFootered ? "allow" : "deny", `resolved body file: ${command}`);
+    }
+  }
+  const bareDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "footerless-"));
+  fs.writeFileSync(path.join(bareDirectory, "reply.md"), "Fixed.\n");
+  for (const command of [
+    `echo "note; gh api"; gh pr comment 1 --body-file reply.md; cd ${footerDirectory} && gh pr view 1`,
+    `gh api -X POST repos/o/r/pulls/7/reviews -F body=@reply.md -F x=@${footerDirectory}/reply.md`,
+    `env -C ${bareDirectory} gh pr comment 1 --body-file reply.md`,
+    `c\\d ${bareDirectory} && gh pr comment 1 --body-file reply.md`,
+  ]) {
+    const cwd = command.startsWith("echo") || command.includes("-F body") ? bareDirectory : footerDirectory;
+    assert.equal(decisionFor(bashCall(command, withVoice, { cwd })).decision, "deny", `footerless body file: ${command}`);
+  }
+  fs.rmSync(bareDirectory, { recursive: true, force: true });
   fs.rmSync(footerDirectory, { recursive: true, force: true });
-  for (const command of ['gh issue reopen 7 --comment "reopening"', "gh pr review 7 --approve", "gh api repos/o/r/pulls/7/comments", "gh pr create --title T --body-file b.md", "gh api -X DELETE repos/o/r/issues/comments/123", 'gh api -X POST repos/o/r/pulls/7/reviews --input "$BODY"']) {
+  const unresolvedDecision = decisionFor(bashCall('gh api -X POST repos/o/r/pulls/7/reviews --input "$BODY"', withVoice));
+  assert.equal(unresolvedDecision.decision, "deny", "unresolvable body file");
+  assert.match(unresolvedDecision.reason, /literal absolute path/);
+  for (const command of ['gh issue reopen 7 --comment "reopening"', "gh pr review 7 --approve", "gh api repos/o/r/pulls/7/comments", "gh pr create --title T --body-file b.md", "gh api -X DELETE repos/o/r/issues/comments/123"]) {
     assert.doesNotMatch(decisionFor(bashCall(command, withVoice)).reason ?? "", /Glimmervoid footer/, command);
   }
 });

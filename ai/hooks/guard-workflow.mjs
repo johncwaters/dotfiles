@@ -50,10 +50,12 @@ const AGENT_FOOTER_TEXT = "Not written by a human";
 const AGENT_FOOTER_LINE = "<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>";
 const FOOTER_REASON =
   `A pull request comment, review, or review-thread reply an agent posts ends with the Glimmervoid footer, so readers know an agent wrote it. Append this line to the body, then post: ${AGENT_FOOTER_LINE}`;
+const UNRESOLVED_BODY_FILE_REASON =
+  "The footer check cannot tell which file this gh comment or review posts. Name its body file by a literal absolute path, or one assigned in this same command, so the check can read it for the Glimmervoid footer.";
+const UNPARSED_DIRECTORY_CHANGE = /\b(?:env|sudo)\b[^;&|\n]*\s(?:-C|-D|--chdir)\b|(?:^|[\s;&|(])\S*\\\S*(?=\s)/;
 const GH_COMMENT_API_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/\d+(?:\/events)?)?(?:\?|$)/;
 const GH_COMMENT_MUTATION = /\b(?:add|submit|update)\w*(?:Comment|Review)\w*/;
 const GH_BODY_WRITE_METHODS = new Set(["POST", "PATCH", "PUT"]);
-const UNRESOLVABLE_PATH_WORD = /[$~`]/;
 const GH_BODY_FILE_FLAG = /^(?:--body-file|-F|--field|--input)$/;
 const GH_FIELD_FILE_VALUE = /^(?:-F|--field=?)?[^=@\s-][^=@\s]*=@(.+)$/;
 const UPSTREAM_CLAUSE = /\bUpstream:[ \t]*(.*)$/gm;
@@ -588,24 +590,41 @@ function ghCallPostsComment(argumentText, cwd) {
   return GH_COMMENT_MUTATION.test(argumentText) || GH_COMMENT_MUTATION.test(queryFileText);
 }
 
-function commentCallHasFooter(argumentText, callSegment, command, cwd) {
-  if (callSegment.includes(AGENT_FOOTER_TEXT)) return true;
+function bodyFileCandidates(bodyFileWord, writeScanCallIndex, writeScanCommand, valueByName, cwd) {
+  const expandedWord = expandAssignedVariables(bodyFileWord, valueByName);
+  const isFolderKnown = writeScanCallIndex !== null && !UNPARSED_DIRECTORY_CHANGE.test(writeScanCommand);
+  const folders = isFolderKnown ? candidateFoldersAt(writeScanCallIndex, writeScanCommand, topLevelStatements(writeScanCommand), valueByName, cwd) : null;
+  if (folders === null && !expandedWord.startsWith("/")) return null;
+  const candidatePaths = (folders ?? [cwd]).map((folder) => resolveShellPath(expandedWord, folder));
+  return candidatePaths.includes(null) ? null : candidatePaths;
+}
+
+function commentCallFooterState(argumentText, callSegment, writeScanCallIndex, command, scannedCommand, cwd) {
+  if (callSegment.includes(AGENT_FOOTER_TEXT)) return "footered";
   const bodyFiles = namedBodyFiles(argumentText);
-  if (bodyFiles.includes("-")) return command.includes(AGENT_FOOTER_TEXT);
-  if (bodyFiles.some((filePath) => UNRESOLVABLE_PATH_WORD.test(filePath)) || /(?:^|[;&|(\s])cd\s/.test(command)) return true;
-  return bodyFiles.some((filePath) => readFileText(path.resolve(cwd, filePath)).includes(AGENT_FOOTER_TEXT));
+  if (bodyFiles.includes("-")) return command.includes(AGENT_FOOTER_TEXT) ? "footered" : "missing";
+  if (bodyFiles.length === 0) return "missing";
+  const writeScanCommand = maskQuotedTextForWriteScan(scannedCommand);
+  const valueByName = provenVariableValues(scannedCommand);
+  const candidatePathsByFile = bodyFiles.map((bodyFileWord) => bodyFileCandidates(bodyFileWord, writeScanCallIndex, writeScanCommand, valueByName, cwd));
+  if (candidatePathsByFile.includes(null)) return "unresolved";
+  const isEveryFileFootered = candidatePathsByFile.flat().every((filePath) => readFileText(filePath).includes(AGENT_FOOTER_TEXT));
+  return isEveryFileFootered ? "footered" : "missing";
 }
 
 function guardCommentFooter(command, cwd) {
   const scannedCommand = maskLiteralHeredocBodies(command.replace(/\\\r?\n/g, " "));
   const ghCalls = [...scannedCommand.matchAll(GH_CALL)];
-  const isEveryCommentFootered = ghCalls.every((match, callIndex) => {
-    if (!ghCallPostsComment(match[1], cwd)) return true;
+  const writeScanCalls = [...maskQuotedTextForWriteScan(scannedCommand).matchAll(GH_CALL)];
+  const isCallOrderShared = writeScanCalls.length === ghCalls.length;
+  const footerStates = ghCalls.map((match, callIndex) => {
+    if (!ghCallPostsComment(match[1], cwd)) return "footered";
     const callSegment = scannedCommand.slice(match.index, ghCalls[callIndex + 1]?.index ?? scannedCommand.length);
-    return commentCallHasFooter(match[1], callSegment, command, cwd);
+    const writeScanCallIndex = isCallOrderShared ? writeScanCalls[callIndex].index : null;
+    return commentCallFooterState(match[1], callSegment, writeScanCallIndex, command, scannedCommand, cwd);
   });
-  if (isEveryCommentFootered) return;
-  denyPreToolUse(FOOTER_REASON);
+  if (footerStates.includes("missing")) denyPreToolUse(FOOTER_REASON);
+  if (footerStates.includes("unresolved")) denyPreToolUse(UNRESOLVED_BODY_FILE_REASON);
 }
 
 async function guardProsePost(command, transcriptPath) {
