@@ -176,14 +176,15 @@ function chosenAnswers(questionResultText) {
 
 const AGENTS_WITH_REPLY_EVENTS = new Set(["claude", "agy"]);
 const UNRESOLVED_BASH_TARGET_RULE = "A Bash write whose target path or folder the gate cannot resolve counts as a repo edit wherever the session runs, so a write outside the repo spells its whole path out literally.";
+const BESIDE_RETRY_TIMING = "text sent beside a denied retry counts from the next attempt";
 const SPEC_GATE_REASON =
   `${SPEC_GATE_MARKER} This is the first repo edit in a session that never ran /specifying. ` +
   "Any change that involves a choice goes through /specifying first: a feature, a behavior change, a refactor, a new skill, hook, agent, or config, a non-trivial bug fix, or a multi-file change. Run /specifying now. " +
-  "Retry this same edit only for a typo or mechanical edit with no decision in it, an edit the carbon unit dictated verbatim, or when the carbon unit said to skip /specifying, and name which in your reply before the retry; \"small\" or \"obvious\" is not an exemption. " +
+  `Retry this same edit only for a typo or mechanical edit with no decision in it, an edit the carbon unit dictated verbatim, or when the carbon unit said to skip /specifying, and name which in a reply before the retry, since ${BESIDE_RETRY_TIMING}; "small" or "obvious" is not an exemption. ` +
   `${SPEC_FILE_RULE} ${UNRESOLVED_BASH_TARGET_RULE}`;
 const SPEC_GATE_UNSTATED_REASON =
   `${SPEC_GATE_RETRY_OPENING} follows a spec-gate denial with no reply naming a case where /specifying does not apply. ${SPEC_FILE_RULE} ` +
-  `Name the case (a typo or mechanical edit, an edit the carbon unit dictated verbatim, or the carbon unit said to skip /specifying) in a reply; text sent beside a denied retry counts from the next attempt. Otherwise run /specifying. ${UNRESOLVED_BASH_TARGET_RULE}`;
+  `Name the case (a typo or mechanical edit, an edit the carbon unit dictated verbatim, or the carbon unit said to skip /specifying) in a reply; ${BESIDE_RETRY_TIMING}. Otherwise run /specifying. ${UNRESOLVED_BASH_TARGET_RULE}`;
 
 async function* sessionEvents(transcriptPath) {
   const sessionTranscript = await importOrReport(() => import("./session-transcript.mjs"));
