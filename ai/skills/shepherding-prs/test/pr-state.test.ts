@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chooseNextAction, type PullRequestFacts } from "../pr-state.ts";
+import { chooseNextAction, isThumbedUpSinceLastEdit, type PullRequestFacts } from "../pr-state.ts";
 
 const readyToMerge: PullRequestFacts = {
   repo: "owner/repo",
@@ -19,10 +19,12 @@ const readyToMerge: PullRequestFacts = {
   failingChecks: [],
   pendingCheckNames: [],
   unresolvedThreads: [],
+  unansweredComments: [],
   mergePath: "directSquash",
   isInMergeQueue: false,
 };
 
+const unansweredComment = { id: "C1", kind: "reviewBody" as const, author: "reviewer", isBot: false, url: "", body: "LGTM, but rename this" };
 const openThread = { id: "T1", author: "bot", isBot: true, path: "a.ts", firstComment: "finding" };
 
 test("a PR merges only once checks, threads, approval, and mergeability all clear", () => {
@@ -31,6 +33,7 @@ test("a PR merges only once checks, threads, approval, and mergeability all clea
     [{ mergeable: "CONFLICTING" }, "resolveConflict"],
     [{ failingChecks: [{ name: "test", link: "" }] }, "fixChecks"],
     [{ unresolvedThreads: [openThread] }, "answerThreads"],
+    [{ unansweredComments: [unansweredComment] }, "answerThreads"],
     [{ reviewDecision: "CHANGES_REQUESTED" }, "answerThreads"],
     [{ reviewDecision: "REVIEW_REQUIRED" }, "requestApproval"],
     [{ pendingCheckNames: ["test"] }, "waitChecks"],
@@ -47,4 +50,13 @@ test("a PR merges only once checks, threads, approval, and mergeability all clea
   }
   assert.equal(chooseNextAction(readyToMerge).next, "merge");
   assert.equal(chooseNextAction({ ...readyToMerge, mergePath: "repoSkill", mergeStateStatus: "BLOCKED" }).next, "merge");
+});
+
+test("a comment counts as answered only by the viewer's thumbs-up given after its last edit", () => {
+  const viewerThumbsUp = { createdAt: "2026-12-09T10:00:00Z", user: { login: "viewer" } };
+  const otherThumbsUp = { createdAt: "2026-12-11T10:00:00Z", user: { login: "someone" } };
+  assert.equal(isThumbedUpSinceLastEdit({ lastEditedAt: null, reactions: { nodes: [viewerThumbsUp] } }, "viewer"), true);
+  assert.equal(isThumbedUpSinceLastEdit({ lastEditedAt: "2026-12-10T10:00:00Z", reactions: { nodes: [viewerThumbsUp] } }, "viewer"), false);
+  assert.equal(isThumbedUpSinceLastEdit({ lastEditedAt: null, reactions: { nodes: [otherThumbsUp] } }, "viewer"), false);
+  assert.equal(isThumbedUpSinceLastEdit({ lastEditedAt: null, reactions: null }, "viewer"), false);
 });

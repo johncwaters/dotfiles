@@ -1,6 +1,6 @@
 ---
 name: shepherding-prs
-description: Shepherds the carbon unit's open pull requests to merged once opened. Fixes red checks at the root cause, merges the base into conflicts, answers and resolves human and bot review threads, requests approval, and merges through each repo's own path, handing back only decisions that are the carbon unit's. Use for /shepherding-prs, "get it merged", "watch pr", "shepherd these", or "usher my PRs to merged".
+description: Shepherds the carbon unit's open pull requests to merged once opened. Fixes red checks at the root cause, merges the base into conflicts, answers every human and bot review thread, review body, and conversation comment, approved or not, requests approval, and merges through each repo's own path, handing back only decisions that are the carbon unit's. Use for /shepherding-prs, "get it merged", "watch pr", "shepherd these", or "usher my PRs to merged".
 ---
 
 # Shepherd PRs
@@ -44,11 +44,11 @@ Waiting happens only through these wakes, so it survives the session going idle 
 
 ## Scripts
 
-- `pr-state.ts`: prints one JSON entry per PR with its checks, threads, human approvals of the head, merge path (`repoSkill`, `githubQueue`, `directSquash`), and the typed `next` action; exits 2 when a PR cannot be read.
+- `pr-state.ts`: prints one JSON entry per PR with its checks, threads, unanswered comments and review bodies (no thumbs-up from the carbon unit since their last edit), human approvals of the head, merge path (`repoSkill`, `githubQueue`, `directSquash`), and the typed `next` action; exits 2 when a PR cannot be read.
 
 ## Check
 
 - Every PR in the run is merged with its merge commit shown, or listed as handed back with its decision.
-- No unresolved thread remains on a merged PR.
+- No unresolved thread and no unanswered comment or review body remains on a merged PR, approved or not.
 - A wake is scheduled whenever a PR is still open.
 - Every child session is closed once its PR merged.

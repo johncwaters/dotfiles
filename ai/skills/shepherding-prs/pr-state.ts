@@ -16,6 +16,7 @@ export type NextAction =
   | "waitQueue"
   | "merge";
 export type UnresolvedThread = { id: string; author: string; isBot: boolean; path: string | null; firstComment: string };
+export type UnansweredComment = { id: string; kind: "conversation" | "reviewBody"; author: string; isBot: boolean; url: string; body: string };
 export type CheckSummary = { name: string; link: string };
 export type PullRequestFacts = {
   repo: string;
@@ -34,6 +35,7 @@ export type PullRequestFacts = {
   failingChecks: CheckSummary[];
   pendingCheckNames: string[];
   unresolvedThreads: UnresolvedThread[];
+  unansweredComments: UnansweredComment[];
   mergePath: MergePath;
   isInMergeQueue: boolean;
 };
@@ -53,6 +55,7 @@ export function chooseNextAction(facts: PullRequestFacts): { next: NextAction; r
   if (facts.mergeable === "CONFLICTING") return { next: "resolveConflict", reason: `conflicts with ${facts.baseBranch}` };
   if (facts.failingChecks.length > 0) return { next: "fixChecks", reason: `failing: ${facts.failingChecks.map((check) => check.name).join(", ")}` };
   if (facts.unresolvedThreads.length > 0) return { next: "answerThreads", reason: `${facts.unresolvedThreads.length} unresolved thread(s)` };
+  if (facts.unansweredComments.length > 0) return { next: "answerThreads", reason: `${facts.unansweredComments.length} unanswered comment(s) or review body(ies)` };
   if (facts.reviewDecision === "CHANGES_REQUESTED") return { next: "answerThreads", reason: "changes requested; answer the review body, then re-request that reviewer" };
   if (facts.isInMergeQueue) return { next: "waitQueue", reason: "in the merge queue" };
   if (facts.reviewDecision === "REVIEW_REQUIRED") return { next: "requestApproval", reason: "required approval missing" };
@@ -92,6 +95,14 @@ commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$cursor)
 const REVIEW_THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){
 reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{id isResolved path comments(first:1){nodes{body author{__typename login}}}}}}}}`;
 
+const COMMENT_FIELDS = "id url body lastEditedAt viewerDidAuthor isMinimized author{__typename login} reactions(last:100,content:THUMBS_UP){nodes{createdAt user{login}}}";
+
+const CONVERSATION_COMMENTS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){
+comments(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{${COMMENT_FIELDS}}}}}}`;
+
+const REVIEWS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){
+reviews(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{${COMMENT_FIELDS}}}}}}`;
+
 const WRITE_ACCESS_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 type Page<Node> = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Node[] };
@@ -112,6 +123,17 @@ type ReviewThreadNode = {
   isResolved: boolean;
   path: string | null;
   comments: { nodes: { body: string; author: { __typename: string; login: string } | null }[] };
+};
+
+type CommentNode = {
+  id: string;
+  url: string;
+  body: string;
+  viewerDidAuthor: boolean;
+  isMinimized: boolean;
+  author: { __typename: string; login: string } | null;
+  lastEditedAt: string | null;
+  reactions: { nodes: { createdAt: string; user: { login: string } | null }[] } | null;
 };
 
 type LatestReview = {
@@ -186,7 +208,27 @@ function listHumanApproversOfHead(latestReviews: LatestReview[], headSha: string
     .map((review) => review.author?.login ?? "");
 }
 
-function readPullRequest(reference: PullRequestReference): PullRequestState {
+export function isThumbedUpSinceLastEdit(comment: Pick<CommentNode, "lastEditedAt" | "reactions">, viewerLogin: string): boolean {
+  const lastEditedAt = comment.lastEditedAt ?? "";
+  return (comment.reactions?.nodes ?? []).some((reaction) => reaction.user?.login === viewerLogin && reaction.createdAt >= lastEditedAt);
+}
+
+function listUnansweredComments(commentNodes: CommentNode[], kind: UnansweredComment["kind"], viewerLogin: string): UnansweredComment[] {
+  return commentNodes
+    .filter((comment) => comment.body.trim().length > 0)
+    .filter((comment) => !comment.viewerDidAuthor && !comment.isMinimized)
+    .filter((comment) => !isThumbedUpSinceLastEdit(comment, viewerLogin))
+    .map((comment) => ({
+      id: comment.id,
+      kind,
+      author: comment.author?.login ?? "ghost",
+      isBot: comment.author?.__typename === "Bot",
+      url: comment.url,
+      body: comment.body.slice(0, 300),
+    }));
+}
+
+function readPullRequest(reference: PullRequestReference, viewerLogin: string): PullRequestState {
   const repo = `${reference.owner}/${reference.name}`;
   const pullRequest = queryPullRequest(PULL_REQUEST_QUERY, reference, null);
   const contexts = readAllPages<CheckContext>(CHECK_CONTEXTS_QUERY, reference, (page) => page.commits.nodes[0]?.commit.statusCheckRollup?.contexts);
@@ -203,6 +245,10 @@ function readPullRequest(reference: PullRequestReference): PullRequestState {
         firstComment: (firstComment?.body ?? "").slice(0, 300),
       };
     });
+  const unansweredComments = [
+    ...listUnansweredComments(readAllPages<CommentNode>(CONVERSATION_COMMENTS_QUERY, reference, (page) => page.comments), "conversation", viewerLogin),
+    ...listUnansweredComments(readAllPages<CommentNode>(REVIEWS_QUERY, reference, (page) => page.reviews), "reviewBody", viewerLogin),
+  ];
   const facts: PullRequestFacts = {
     repo,
     number: pullRequest.number,
@@ -219,6 +265,7 @@ function readPullRequest(reference: PullRequestReference): PullRequestState {
     humanApproversOfHead: listHumanApproversOfHead(pullRequest.latestReviews.nodes, pullRequest.headRefOid),
     ...summarizeChecks(contexts),
     unresolvedThreads,
+    unansweredComments,
     mergePath: readMergePath(repo, pullRequest.baseRefName),
     isInMergeQueue: pullRequest.isInMergeQueue,
   };
@@ -231,6 +278,16 @@ function readCurrentRepo(): string {
   return response.stdout.trim();
 }
 
+let cachedViewerLogin: string | null = null;
+
+function readViewerLogin(): string {
+  if (cachedViewerLogin) return cachedViewerLogin;
+  const response = runGh(["api", "user", "-q", ".login"]);
+  if (!response.ok || !response.stdout.trim()) throw new Error(`no viewer login: ${response.stderr.trim()}`);
+  cachedViewerLogin = response.stdout.trim();
+  return cachedViewerLogin;
+}
+
 function runCommandLine(references: string[]): void {
   if (references.length === 0) {
     process.stderr.write("usage: node pr-state.ts <pr-url|owner/repo#n|n>...\n");
@@ -238,7 +295,7 @@ function runCommandLine(references: string[]): void {
   }
   const states: (PullRequestState | { reference: string; error: string })[] = references.map((reference) => {
     try {
-      return readPullRequest(parseReference(reference, readCurrentRepo));
+      return readPullRequest(parseReference(reference, readCurrentRepo), readViewerLogin());
     } catch (error) {
       return { reference, error: error instanceof Error ? error.message : String(error) };
     }
