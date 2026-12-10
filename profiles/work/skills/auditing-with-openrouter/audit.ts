@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createSocketServer, type AddressInfo, type Server } from "node:net";
 import { homedir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ const blindFindingFieldNames = ["title", "summary", "description", "details", "l
 const severityValues = new Set(["critical", "high", "medium", "low", "info"]);
 const jobNames = ["threat-model", "poc-build", "poc-verify", "chain-search"];
 const testedOpencodeVersionPrefix = "1.19.";
+const loopbackPortsPerJob = 4;
 const opencodeEnvironmentNames = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR"];
 const unbilledUsage: Usage = { prompt_tokens: 0, completion_tokens: 0, cost: 0 };
 const rubricStepNames = ["rate", "rate-with-proof", ...jobNames];
@@ -441,14 +442,27 @@ function writeOpencodeConfig(runDirectory: string, route: RouteOptions, proxy: R
 
 const quoteForSandbox = (path: string) => JSON.stringify(path);
 
-function writeSandboxProfile(runDirectory: string, runsRoot: string, proxyPort: string): string {
+function allocateLoopbackPorts(count: number): Promise<number[]> {
+  const listenOnFreePort = () =>
+    new Promise<Server>((resolveListen, rejectListen) => {
+      const server = createSocketServer();
+      server.once("error", rejectListen);
+      server.listen(0, "127.0.0.1", () => resolveListen(server));
+    });
+  return Promise.all(Array.from({ length: count }, listenOnFreePort)).then((servers) => {
+    const ports = servers.map((server) => (server.address() as AddressInfo).port);
+    return Promise.all(servers.map((server) => new Promise<void>((resolveClose) => server.close(() => resolveClose())))).then(() => ports);
+  });
+}
+
+function writeSandboxProfile(runDirectory: string, runsRoot: string, proxyPort: string, loopbackPorts: number[]): string {
   const profilePath = join(runDirectory, "sandbox.sb");
   const ownRunPaths = ["opencode-data", "opencode-state"].map((name) => `(subpath ${quoteForSandbox(join(runDirectory, name))})`).join(" ");
   const profile = [
     "(version 1)",
     "(allow default)",
     "(deny network-outbound)",
-    `(allow network-outbound (remote ip "localhost:${proxyPort}"))`,
+    ...[proxyPort, ...loopbackPorts].map((port) => `(allow network-outbound (remote ip "localhost:${port}"))`),
     '(deny mach-lookup (global-name "com.apple.mDNSResponder") (global-name "com.apple.mDNSResponderHelper") (global-name "com.apple.dnssd.service"))',
     '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd") (global-name "com.apple.security.agent"))',
     `(deny file-read* file-write* (subpath ${quoteForSandbox(runsRoot)}))`,
@@ -496,11 +510,13 @@ async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: 
     throw new UsageError(`opencode ${opencodeVersion.stdout.trim()} is untested here; audit.ts writes the ${testedOpencodeVersionPrefix}x config and flags, so install that (npm i -g opencode-ai@${testedOpencodeVersionPrefix}6) or update audit.ts`);
   }
   const route = readRoute(flags, 2, 32768);
+  const loopbackPorts = await allocateLoopbackPorts(loopbackPortsPerJob);
   const inputLines = [
     `- target repository: ${targetDirectory}`,
     `- audit directory: ${auditDirectory}`,
     ...(findingPath ? [`- finding: ${findingPath}\n\n\`\`\`\n${readFileSync(findingPath, "utf8")}\n\`\`\``] : []),
     ...(pocDirectory ? [`- proof directory: ${pocDirectory}`] : []),
+    `- loopback ports open to this job, also in $AUDIT_LOOPBACK_PORTS: ${loopbackPorts.join(",")}`,
   ];
   const prompt = [
     readPrompt("safety.md"),
@@ -510,8 +526,8 @@ async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: 
     ...fetchRubricTexts(readRubricConfig(flags["rubric-config"]), [jobName]),
   ].join("\n\n");
   const runsRoot = `${auditDirectory}.runs`;
-  const runDirectory = join(runsRoot, `${new Date().toISOString().replace(/[:.]/g, "-")}-${jobName}`);
-  mkdirSync(runDirectory, { recursive: true });
+  mkdirSync(runsRoot, { recursive: true });
+  const runDirectory = mkdtempSync(join(runsRoot, `${new Date().toISOString().replace(/[:.]/g, "-")}-${jobName}-`));
   writeFileSync(join(runDirectory, "prompt.md"), prompt);
   const ledger = new SpendLedger(route);
   ledgerHolder.ledger = ledger;
@@ -528,9 +544,12 @@ async function runJob(commandArguments: string[], apiKey: string, ledgerHolder: 
       XDG_DATA_HOME: join(runDirectory, "opencode-data"),
       XDG_STATE_HOME: join(runDirectory, "opencode-state"),
       PWD: auditDirectory,
+      AUDIT_LOOPBACK_PORTS: loopbackPorts.join(","),
+      OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
+      OPENCODE_DISABLE_CLAUDE_CODE: "1",
     };
     const transcript = createWriteStream(join(runDirectory, "transcript.txt"));
-    const sandboxProfilePath = writeSandboxProfile(runDirectory, runsRoot, new URL(proxy.baseUrl).port);
+    const sandboxProfilePath = writeSandboxProfile(runDirectory, runsRoot, new URL(proxy.baseUrl).port, loopbackPorts);
     const opencode = spawn("sandbox-exec", ["-f", sandboxProfilePath, "opencode", "run", "--pure", "--dir", auditDirectory, "--model", `auditor/${route.model}`, prompt], {
       cwd: auditDirectory,
       env: opencodeEnvironment,

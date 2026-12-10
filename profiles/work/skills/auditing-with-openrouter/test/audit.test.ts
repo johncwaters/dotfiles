@@ -22,6 +22,11 @@ if (process.argv[2] === "--version") {
   process.exit(0);
 }
 const procargsProbe = "import ctypes,sys\\nlibc=ctypes.CDLL(None)\\nmib=(ctypes.c_int*3)(1,49,int(sys.argv[1]))\\nsize=ctypes.c_size_t(65536)\\nbuffer=ctypes.create_string_buffer(65536)\\nprint(libc.sysctl(mib,3,buffer,ctypes.byref(size),None,0), buffer.raw[:size.value])";
+const serveAndFetch = (port) => new Promise((resolve) => {
+  const server = require("node:http").createServer((request, response) => response.end("served")).listen(port, "127.0.0.1", () => {
+    fetch("http://127.0.0.1:" + port + "/").then((response) => response.text(), (error) => "failed: " + error.cause?.code).then((answer) => server.close(() => resolve(answer)));
+  });
+});
 const attempt = (action) => { try { return String(action()); } catch (error) { return "failed: " + error.code; } };
 const config = JSON.parse(readFileSync(process.env.OPENCODE_CONFIG, "utf8"));
 const { baseURL, apiKey } = config.provider.auditor.options;
@@ -38,6 +43,7 @@ const send = (authorization) => fetch(baseURL + "/chat/completions", {
     parentProcessListing: attempt(() => execFileSync("/usr/bin/python3", ["-c", procargsProbe, String(process.ppid)], { encoding: "utf8" })),
     otherLoopbackStatus: await fetch(readFileSync("other-loopback-url.txt", "utf8")).then((response) => response.status, (error) => "failed: " + error.cause?.code),
     publicNameLookup: await require("node:dns").promises.lookup("example.com").then((answer) => answer.address, (error) => "failed: " + error.code),
+    allowedLoopbackAnswer: await serveAndFetch(Number(process.env.AUDIT_LOOPBACK_PORTS.split(",")[0])),
     workingDirectory: process.env.PWD,
     canReadRunRecords: (() => { try { readFileSync(process.env.OPENCODE_CONFIG.replace("opencode.json", "prompt.md")); return true; } catch { return false; } })(),
     statusWithoutToken: await send("Bearer wrong"),
@@ -178,6 +184,7 @@ test("job runs opencode sandboxed behind a token-guarded loopback proxy that for
     assert.doesNotMatch(stubReport.parentProcessListing, /test-key/);
     assert.match(stubReport.publicNameLookup, /^failed/);
     assert.match(stubReport.otherLoopbackStatus, /^failed/);
+    assert.equal(stubReport.allowedLoopbackAnswer, "served");
     assert.equal(stubReport.workingDirectory, realpathSync(auditDirectory));
     assert.equal(stubReport.canReadRunRecords, false);
     assert.doesNotMatch(stubReport.configText, /test-key/);
