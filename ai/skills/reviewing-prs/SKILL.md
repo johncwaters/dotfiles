@@ -36,7 +36,7 @@ BASE_SHA=$(git merge-base "origin/<baseRefName>" "refs/remotes/pr/<number>")
 HEAD_SHA=<headRefOid>
 ```
 
-`merge-base` and not the base branch tip: diffing against the tip includes every commit that landed on the base since the PR forked, and those are not this PR's changes to review.
+`merge-base`, not the base tip: the tip adds every commit landed on the base since the PR forked.
 
 No PR found: say so and stop, keeping the working tree outside the review; it is a different thing than the carbon unit asked about.
 
@@ -48,11 +48,11 @@ Invoke `/reviewing-code` with the base and head SHAs, the repo path, and context
 
 No diff is too small, too familiar, or too docs-only to skip `/reviewing-code`, re-reviews included: a hand read is not this review, and the `engine-gate.mjs` Stop hook sends a run that stops before launching the engine back to this step.
 
-`VERDICT: FAILED` means the review did not complete. Re-run it once, since the usual cause is a dead lane process rather than anything about the code. Failing twice: report the failure and post nothing. Posting a partial review as though it were a complete one misrepresents how much of the pull request was actually looked at.
+`VERDICT: FAILED` means the review did not complete. Re-run it once, since the usual cause is a dead lane process rather than anything about the code. Failing twice: report the failure and post nothing. A partial review posted as complete misstates what was looked at.
 
 **The `ACTIONABLE` count and disposition change nothing here.** They gate a writer, and this skill has none: nothing is fixed. A disposition on somebody else's pull request is advice about what the author should do, and it becomes the tone of the comment rather than an instruction to this session.
 
-`AMBIGUOUS` findings still get posted, phrased as the open question they are, with both readings stated. They are frequently the most useful comment on a pull request.
+`AMBIGUOUS` findings still get posted, phrased as the open question they are, with both readings stated.
 
 ## Step 3: Post without asking
 
@@ -68,7 +68,7 @@ Post every finding with a real file and line as one batched review, not one API 
 
 ```
 {
-  "event": "COMMENT",
+  "event": "<APPROVE or COMMENT>",
   "body": "<review body>",
   "commit_id": "<HEAD_SHA>",
   "comments": [
@@ -85,7 +85,7 @@ gh api repos/{owner}/{repo}/pulls/{number}/reviews --method POST --input <body.j
 
 Build that JSON only with a script (`jq`, or `json.dumps`) that reads the findings from the `REVIEW_FILE` `/reviewing-code` returned, keeping finding text out of hand-spliced templates and out of the Bash command, where Safety Net blocks a finding that names a secret path. Bodies contain quotes, backticks, and newlines, and a hand-built body produces invalid JSON or a mangled comment.
 
-`event` stays `COMMENT`, reserving `APPROVE` and `REQUEST_CHANGES` for the carbon unit under their own name; an automated pass leaves their review approval unspent.
+`event` is `APPROVE` for a verdict of `APPROVE` or `APPROVE WITH NITS`, since the carbon unit wants a passing review to approve, else `COMMENT`; on their own PR it is `COMMENT`, as GitHub refuses an author's approval.
 
 Failure of the batched call falls back to `gh api repos/{owner}/{repo}/pulls/{number}/comments` per anchored finding, plus one `reviews` call with the review body and no `comments` when there are `line: general` findings (the `comments` endpoint needs a path and line, so they would otherwise be lost), and the report says the fallback was used.
 

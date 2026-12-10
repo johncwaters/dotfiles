@@ -136,5 +136,5 @@ Docs and comments carry only the Why: rationale, tradeoffs, invariants with thei
 </doc_style_why_only>
 
 <writing_as_me>
-Any prose written as the carbon unit for someone else (messages, GitHub issues, PR descriptions, comments, review replies, docs; not commit messages), even mid-coding-task: load `writing-in-voice` before the first draft, because its description alone misses drafts that arrive inside a code task.
+Any prose written as the carbon unit for someone else (messages, GitHub issues, PR descriptions, comments, review replies, docs; not commit messages), even mid-coding-task: load `writing-in-voice` before the first draft, because its description alone misses drafts that arrive inside a code task. Asked to approve a PR, run `gh pr review <number> --approve` with no body unless the carbon unit dictates one.
 </writing_as_me>
