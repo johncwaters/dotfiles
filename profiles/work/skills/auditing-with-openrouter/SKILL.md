@@ -39,7 +39,7 @@ node ~/.claude/skills/auditing-with-openrouter/audit.ts job <threat-model|poc-bu
 ## Every run
 
 - Every call sends `provider: {data_collection: "deny", max_price}` and omits OpenRouter's `models` fallback list, so the model stays fixed. `--max-price-prompt` and `--max-price-completion` set the USD-per-1M-token ceiling, 0.3 and 1.2 by default. When `--model` names another model, set its ceiling as well.
-- `--budget-usd` caps the run, 0.25 by default for `rate` and 2 for `job`; `--output-cap` caps each answer, 8192 and 32768 tokens. The tool reserves the worst case for each call, refuses any call that would pass the cap, and always ends by printing a `spend:` line.
+- `--budget-usd` caps the run, 0.25 by default for `rate` and 2 for `job`; `--output-cap` caps each answer, 65536 and 32768 tokens. The tool reserves the worst case for each call, refuses any call that would pass the cap, and always ends by printing a `spend:` line.
 - [prompts/safety.md](prompts/safety.md) begins every prompt. Read it before you hand the tool a target. [prompts/rate.md](prompts/rate.md) is the rater's job text; [prompts/jobs/common.md](prompts/jobs/common.md) maps the rubric texts' tools to files, beside [threat-model](prompts/jobs/threat-model.md), [poc-build](prompts/jobs/poc-build.md), [poc-verify](prompts/jobs/poc-verify.md) and [chain-search](prompts/jobs/chain-search.md).
 
 ## Scripts

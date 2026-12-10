@@ -373,7 +373,7 @@ async function rateFinding(commandArguments: string[], apiKey: string, ledgerHol
     options: { ...commonFlags, file: { type: "string", multiple: true }, "poc-output": { type: "string" } },
   });
   if (positionals.length !== 1) throw new UsageError("rate takes exactly one finding file");
-  const route = readRoute(flags, 0.25, 8192);
+  const route = readRoute(flags, 0.25, 65536);
   const findingText = readFindingWithoutClaim(positionals[0]);
   const codeExcerpts = (flags.file ?? []).map(readCodeExcerpt);
   const pocOutputPath = flags["poc-output"];
