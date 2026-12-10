@@ -29,6 +29,7 @@ const ENGAGEMENT_BAIT = new RegExp(String.raw`^(?:[\p{Extended_Pictographic}\uFE
 const SHARED_PATTERN_RULES = [
   { rule: "filler-word", pattern: /\b(?:just|basically|finally)\b/i },
   { rule: "em-dash", pattern: /—/ },
+  { rule: "bullet-dot", pattern: /\u2022/ },
   { rule: "machine-tell", pattern: /\b(?:delv(?:e|es|ed|ing)|tapestry|landscape|game-changer|unlock(?:s|ed|ing)?|navigate the complexities|in today['’]s world|have you ever wondered|here are (?:\d+|two|three|four|five|six|seven|eight|nine|ten) )|^\s*(?:in conclusion|ultimately)\b/i },
   { rule: "corporate-opener", pattern: /\bhope this (?:email|message|note) finds you well\b|\bfriendly reminder\b/i },
   { rule: "teaser", pattern: /\b(?:(?:shows|explains) why|here['’]s (?:why|how|the thing))\s*[.!?:]*\s*$/i },
@@ -179,6 +180,7 @@ async function runCommandLine(argumentList) {
   const flags = flagsBySource.flat();
   for (const flag of flags) console.log(`${draftPaths.length > 1 ? `${flag.source}:` : ""}${flag.line}: ${flag.rule}: ${flag.text}`);
   if (flags.some((flag) => flag.rule === "comma-splice")) console.log("comma-splice: delete the whole sentence. A spliced line is usually a fluff acknowledgement, and splitting it with a period or joining it with 'and' keeps the fluff. Rewrite it only when it carries a fact the reader needs.");
+  if (flags.some((flag) => flag.rule === "bullet-dot")) console.log("bullet-dot: replace each bullet dot with a `-` line or a sentence. The dot does not survive a copy into Slack.");
   if (flags.some((flag) => flag.rule === "teaser")) console.log("teaser: delete the whole sentence. It announces a reason without giving one, so open the next sentence with the reason itself.");
   if (flags.some((flag) => flag.rule === "kicker")) console.log("kicker: end the sentence at the fact. Delete the clause after ', and' or state its fact plainly in a sentence of its own.");
   if (flags.some((flag) => flag.rule === "engagement-bait")) console.log("engagement-bait: delete the sentence. Asking for the like or share reads as bait, so let the post earn the reply.");

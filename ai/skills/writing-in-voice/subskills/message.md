@@ -28,10 +28,9 @@ Lead with a hedge, end with humor or a trailing softener.
 > Pretty sure its X. Not Y.
 
 ### 4. Technical Explain
-Use flow arrows (`>`) or bullet points. Clinical, clear, no filler.
+Use flow arrows (`>`) or `-` lines, never bullet dots, which do not survive a copy into Slack. Clinical, clear, no filler.
 
 > Phone > Mobile API > Portal API > return
-> Checked: • X • Y • Z. What likely happened: ...
 
 ### 5. Directive (Warm)
 Pattern: `Heyo` + reason + ask. Full sentences, friendly but clear.
