@@ -28,7 +28,7 @@ Lead with a hedge, end with humor or a trailing softener.
 > Pretty sure its X. Not Y.
 
 ### 4. Technical Explain
-Use flow arrows (`>`) or `-` lines, never bullet dots, which do not survive a copy into Slack. Clinical, clear, no filler.
+Use flow arrows (`>`) or `-` lines, which survive a copy into Slack where bullet dots get lost. Clinical, clear, no filler.
 
 > Phone > Mobile API > Portal API > return
 
@@ -71,6 +71,8 @@ When the situation is ambiguous, default to casual.
 **Qualifiers:** genuinely, technically, proooobably (stretch vowels for emphasis).
 
 **Closer:** `ty` / `thanks` / `sounds good` / or just end.
+
+**Audience:** draft an ask aimed at one carbon unit for their team channel with an @-mention to them, in place of a Slack DM.
 
 **Length:** tight; the carbon unit undershoots and lets the reader fill in context. Bullets appear only in a technical explain.
 
