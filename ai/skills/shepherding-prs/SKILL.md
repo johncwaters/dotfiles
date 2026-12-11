@@ -15,13 +15,13 @@ Each PR merged and confirmed, or handed back with the one decision the carbon un
 
 ## Step 1: Take the PRs and the approval
 
-Running this skill on named PRs is the carbon unit's explicit approval to merge exactly those PRs, which satisfies repo rules asking for approval in the conversation (PostHog/posthog `AGENTS.md`). Open the first checklist with the line `Merge approved by the carbon unit for: <refs>`, and add to it each PR handed over later. Merge only PRs this run was given. A stack is one unit: list its layers with `gh api repos/<repo>/stacks` and hold them together.
+Running this skill on named PRs is the carbon unit's explicit approval to merge exactly those PRs, which satisfies repo rules asking for approval in the conversation (PostHog/posthog `AGENTS.md`). Open the first checklist with the line `May merge when ready: <refs>`, and add to it each PR handed over later. Merge only PRs this run was given. A stack is one unit: list its layers with `gh api repos/<repo>/stacks` and hold them together.
 
 ## Step 2: Hand each PR to a child
 
 The invoking chat is the coordinator. Decide who works each PR or stack once, when it enters the run, and keep that choice until it merges. With Glimmervoid present and two or more PRs or stacks held at that moment, spawn a child for it through its `session` tool (`spawn`, done line `<ref> merged`) with this prompt:
 
-`Run /shepherding-prs as the child for <ref>. Merge approved by the carbon unit for <ref> in the coordinator chat. Start with glimmervoid checkout <owner/repo>, gh pr checkout <n>, glimmervoid link-pr <url>. Send the coordinator one status line per pass, and end with "merged <sha>" or "handBack: <decision>".`
+`Run /shepherding-prs as the child for <ref>. You may merge <ref> when it is ready. Start with glimmervoid checkout <owner/repo>, gh pr checkout <n>, glimmervoid link-pr <url>. Send the coordinator one status line per pass, and end with "merged <sha>" or "handBack: <decision>".`
 
 A child skips Steps 1, 2, and 4: it runs Step 3 and Step 5 for its own PR and reports with `send`. The coordinator runs Step 3 itself, one after another, for every PR given no child: one PR or one stack held alone, or any PR without Glimmervoid.
 
