@@ -475,6 +475,44 @@ printf '{"mcpServers":[]}\n' > "$sandbox/.kimi-code/mcp.json"
 arrayServersOutput="$(runTopicInstall "$stagedTopicDir" work)" || true
 check "a Kimi mcp.json whose mcpServers is not an object warns instead of converging" \
   outputHas "$arrayServersOutput" "could not read mcp.json"
+printf '{"mcpServers":{"foreign":{"serverUrl":"https://unmanaged.invalid/mcp","disabled":false},"posthog":{"disabled":false,"serverUrl":"https://mcp.posthog.com/mcp"}}}\n' \
+  > "$sandbox/.gemini/config/mcp_config.json"
+agyMcpServersMatch() {
+  node - "$sandbox/.gemini/config/mcp_config.json" "$1" <<'NODE'
+const fs = require('node:fs');
+const { isDeepStrictEqual } = require('node:util');
+const [mcpConfigPath, expectsWorkServers] = process.argv.slice(2);
+const mcpConfig = JSON.parse(fs.readFileSync(mcpConfigPath, 'utf8'));
+const expectedServers = { foreign: { serverUrl: 'https://unmanaged.invalid/mcp', disabled: false } };
+if (expectsWorkServers === 'work') expectedServers.posthog = { serverUrl: 'https://mcp.posthog.com/mcp', disabled: false };
+if (expectsWorkServers === 'work') expectedServers.gauge = { serverUrl: 'https://app.withgauge.com/mcp', disabled: false };
+process.exit(isDeepStrictEqual(mcpConfig.mcpServers, expectedServers) ? 0 : 1);
+NODE
+}
+agyWorkOutput="$(runTopicInstall "$stagedTopicDir" work)" || true
+check "work agy mcp_config.json gains the declared servers in agy's shape and keeps hand-added ones" \
+  agyMcpServersMatch work
+check "a hand-added agy server matching the declaration is adopted without a warning" \
+  bash -c '! grep -qF "agy MCP posthog" <<< "$1" && grep -qx posthog "$2"' _ "$agyWorkOutput" "$XDG_STATE_HOME/dotfiles/ai-managed-agy-mcp-servers"
+setAgyPosthogToggle() {
+  node -e 'const fs = require("node:fs"); const mcpConfig = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); delete mcpConfig.mcpServers.gauge; delete mcpConfig.mcpServers.posthog.disabled; if (process.argv[2] === "disabled") mcpConfig.mcpServers.posthog.disabled = true; fs.writeFileSync(process.argv[1], JSON.stringify(mcpConfig))' "$sandbox/.gemini/config/mcp_config.json" "$1"
+}
+agyConvergeKeptPosthogToggle() {
+  node -e 'const { mcpServers } = require(process.argv[1]); const toggleHeld = process.argv[2] === "disabled" ? mcpServers.posthog.disabled === true : !("disabled" in mcpServers.posthog); process.exit(mcpServers.gauge && toggleHeld ? 0 : 1)' "$sandbox/.gemini/config/mcp_config.json" "$1"
+}
+setAgyPosthogToggle disabled
+runTopicInstall "$stagedTopicDir" work > /dev/null || true
+check "a converge that rewrites agy mcp_config.json keeps a server agy mcp disable turned off" \
+  agyConvergeKeptPosthogToggle disabled
+setAgyPosthogToggle absent
+agyEnabledOutput="$(runTopicInstall "$stagedTopicDir" work)" || true
+check "a converge keeps a server agy mcp enable left with no disabled key" \
+  agyConvergeKeptPosthogToggle absent
+check "a converge warns nothing about an agy server agy mcp enable left with no disabled key" \
+  outputLacks "$agyEnabledOutput" "agy MCP posthog"
+runTopicInstall "$stagedTopicDir" personal > /dev/null || true
+check "personal agy mcp_config.json drops the work servers and keeps hand-added ones" agyMcpServersMatch personal
+rm -f "$sandbox/.gemini/config/mcp_config.json"
 rm -f "$skillDependencyStubBin/kimi"
 rm -rf "$sandbox/.kimi-code"
 kimilessBin="$sandbox/kimiless-bin"

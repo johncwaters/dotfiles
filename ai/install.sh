@@ -403,6 +403,15 @@ const serverNames = new Set([...managedNameSet, ...Object.keys(declaredServers)]
 function kimiServerConfig({ type, ...serverConfig }) {
   return type === 'sse' ? { ...serverConfig, transport: 'sse' } : serverConfig;
 }
+// Shape `agy mcp add` writes; agy speaks only stdio and http, and owns `disabled` through `agy mcp enable|disable`.
+function agyServerConfig({ type, url, ...serverConfig }, currentConfig) {
+  if (type === 'sse') return undefined;
+  const transportConfig = url === undefined ? serverConfig : { serverUrl: url, ...serverConfig };
+  if (currentConfig === undefined) return { ...transportConfig, disabled: false };
+  const hasDisabledToggle = Boolean(currentConfig) && typeof currentConfig === 'object' && Object.hasOwn(currentConfig, 'disabled');
+  return hasDisabledToggle ? { ...transportConfig, disabled: currentConfig.disabled } : transportConfig;
+}
+const runtimeServerConfigByShape = { kimi: kimiServerConfig, agy: agyServerConfig };
 const plan = [];
 for (const serverName of serverNames) {
   if (!serverName || /[\t\r\n]/.test(serverName)) process.exit(1);
@@ -414,7 +423,13 @@ for (const serverName of serverNames) {
   }
   const declaredConfig = declaredServers[serverName];
   if (!declaredConfig || typeof declaredConfig !== 'object' || Array.isArray(declaredConfig)) process.exit(1);
-  const serverConfig = runtimeShape === 'kimi' ? kimiServerConfig(declaredConfig) : declaredConfig;
+  const toRuntimeConfig = runtimeServerConfigByShape[runtimeShape] ?? (config => config);
+  const serverConfig = toRuntimeConfig(declaredConfig, isPresent ? currentServers[serverName] : undefined);
+  if (serverConfig === undefined) {
+    if (isPresent && managedNameSet.has(serverName)) plan.push([serverName, 'remove', '']);
+    plan.push([serverName, 'unsupported', '']);
+    continue;
+  }
   const matchesDeclaration = isPresent && isDeepStrictEqual(currentServers[serverName], serverConfig);
   if (isPresent && !matchesDeclaration && !managedNameSet.has(serverName)) {
     plan.push([serverName, 'blocked', '']);
@@ -486,8 +501,11 @@ convergeMcpServers() {
   writeDotfilesState ai-managed-mcp-servers "$remainingNames"
 }
 
-convergeKimiMcpServers() {
-  local mcpConfigPath="$kimiHome/mcp.json"
+convergeFileMcpServers() {
+  local label="$1" mcpConfigPath="$2" stateName="$3" runtimeShape="$4"
+  local configDirectory configFileName
+  configDirectory="$(dirname -- "$mcpConfigPath")"
+  configFileName="$(basename -- "$mcpConfigPath")"
   local convergencePlan
   local managedNames
   local recordedNames=""
@@ -496,11 +514,11 @@ convergeKimiMcpServers() {
   local serverAction
   local serverConfig
   if ! command -v node > /dev/null 2>&1; then
-    noteWarned "Kimi MCP servers" "node not found, convergence skipped"
+    noteWarned "$label" "node not found, convergence skipped"
     return 0
   fi
   if ! pathIsPlainFileOrAbsent "$mcpConfigPath"; then
-    noteWarned "Kimi MCP servers" "mcp.json is not a plain file, convergence skipped"
+    noteWarned "$label" "$configFileName is not a plain file, convergence skipped"
     return 0
   fi
   # The planner reads an unparseable file as empty and would claim hand-added names before the write fails.
@@ -508,18 +526,22 @@ convergeKimiMcpServers() {
 const isPlainObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const mcpConfig = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
 process.exit(isPlainObject(mcpConfig) && (mcpConfig.mcpServers === undefined || isPlainObject(mcpConfig.mcpServers)) ? 0 : 1)' "$mcpConfigPath" 2>/dev/null; then
-    noteWarned "Kimi MCP servers" "could not read mcp.json, convergence skipped"
+    noteWarned "$label" "could not read $configFileName, convergence skipped"
     return 0
   fi
-  managedNames="$(readDotfilesState ai-managed-kimi-mcp-servers || true)"
-  if ! convergencePlan="$(planMcpConvergence "$mcpConfigPath" "$managedNames" kimi)"; then
-    noteWarned "Kimi MCP servers" "could not read profile declarations, convergence skipped"
+  managedNames="$(readDotfilesState "$stateName" || true)"
+  if ! convergencePlan="$(planMcpConvergence "$mcpConfigPath" "$managedNames" "$runtimeShape")"; then
+    noteWarned "$label" "could not read profile declarations, convergence skipped"
     return 0
   fi
   while IFS=$'\t' read -r serverName serverAction serverConfig; do
     [[ -n "$serverName" ]] || continue
     if [[ "$serverAction" == blocked ]]; then
-      noteWarned "Kimi MCP $serverName" "an unmanaged server with this name blocks convergence"
+      noteWarned "${label% servers} $serverName" "an unmanaged server with this name blocks convergence"
+      continue
+    fi
+    if [[ "$serverAction" == unsupported ]]; then
+      noteWarned "${label% servers} $serverName" "its declared transport is not supported here, convergence skipped"
       continue
     fi
     recordedNames+="${recordedNames:+$'\n'}$serverName"
@@ -527,14 +549,14 @@ process.exit(isPlainObject(mcpConfig) && (mcpConfig.mcpServers === undefined || 
       keep | add | replace) remainingNames+="${remainingNames:+$'\n'}$serverName" ;;
     esac
   done <<< "$convergencePlan"
-  writeDotfilesState ai-managed-kimi-mcp-servers "$recordedNames"
-  if [[ "$(readDotfilesState ai-managed-kimi-mcp-servers || true)" != "$recordedNames" ]]; then
-    noteWarned "Kimi MCP servers" "could not record managed names, convergence skipped"
+  writeDotfilesState "$stateName" "$recordedNames"
+  if [[ "$(readDotfilesState "$stateName" || true)" != "$recordedNames" ]]; then
+    noteWarned "$label" "could not record managed names, convergence skipped"
     return 0
   fi
-  mkdir -p -- "$kimiHome"
+  mkdir -p -- "$configDirectory"
   local stagedPath
-  stagedPath="$(mktemp "$kimiHome/.dotfiles-mcp.XXXXXX")"
+  stagedPath="$(mktemp "$configDirectory/.dotfiles-mcp.XXXXXX")"
   if ! node - "$mcpConfigPath" "$stagedPath" "$convergencePlan" 2>/dev/null <<'NODE'
 const fs = require('node:fs');
 const [mcpConfigPath, stagedPath, convergencePlan] = process.argv.slice(2);
@@ -550,18 +572,18 @@ fs.writeFileSync(stagedPath, `${JSON.stringify(mcpConfig, null, 2)}\n`);
 NODE
   then
     rm -f -- "$stagedPath"
-    noteWarned "Kimi MCP servers" "could not read mcp.json, convergence skipped"
+    noteWarned "$label" "could not read $configFileName, convergence skipped"
     return 0
   fi
   chmod 600 "$stagedPath"
   if [[ ! -f "$mcpConfigPath" && -z "$remainingNames" ]] || filesAreIdentical "$stagedPath" "$mcpConfigPath"; then
     rm -f -- "$stagedPath"
-    writeDotfilesState ai-managed-kimi-mcp-servers "$remainingNames"
+    writeDotfilesState "$stateName" "$remainingNames"
     return 0
   fi
   mv -f -- "$stagedPath" "$mcpConfigPath"
-  writeDotfilesState ai-managed-kimi-mcp-servers "$remainingNames"
-  noteApplied "Kimi MCP servers" "converged"
+  writeDotfilesState "$stateName" "$remainingNames"
+  noteApplied "$label" "converged"
 }
 
 renderAgentHooks() {
@@ -656,8 +678,9 @@ renderAgyHooks
 repairSyntaxEngine
 convergeMcpServers
 if command -v kimi > /dev/null 2>&1; then
-  convergeKimiMcpServers
+  convergeFileMcpServers "Kimi MCP servers" "$kimiHome/mcp.json" ai-managed-kimi-mcp-servers kimi
 fi
+convergeFileMcpServers "agy MCP servers" "$agySkillsHome/mcp_config.json" ai-managed-agy-mcp-servers agy
 
 upgradeEnabledClaudePlugins() {
   [[ -n "${DOTFILES_UPGRADE:-}" ]] || return 0
