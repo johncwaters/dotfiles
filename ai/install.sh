@@ -628,6 +628,51 @@ renderAgyHooks() {
   renderAgentHooks "agy hooks" "$basePath" "$declarationPath" "$agyHome/config/hooks.json" ai-agy-owned-hook-commands dotfiles
 }
 
+bubblewrapCanCreateUserNamespace() {
+  /usr/bin/bwrap --ro-bind / / true > /dev/null 2>&1
+}
+
+apparmorDeniesBubblewrapUserNamespace() {
+  local bubblewrapOutput
+  bubblewrapOutput="$(/usr/bin/bwrap --ro-bind / / true 2>&1)" && return 1
+  [[ "$bubblewrapOutput" == *'setting up uid map: Permission denied'* ]]
+}
+
+kernelRestrictsUnprivilegedUserNamespaces() {
+  [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2> /dev/null)" == 1 ]]
+}
+
+runningInTestSandbox() {
+  sandboxMarkerIsThisAccountsOwn && ! homeIsTheAccountsOwnHome
+}
+
+convergeBubblewrapUserNamespaces() {
+  local label="bwrap AppArmor profile"
+  local profilePath=/etc/apparmor.d/bwrap
+  local stagedPath
+  local writeStatus=0
+  isDarwin && return 0
+  runningInTestSandbox && return 0
+  [[ -x /usr/bin/bwrap ]] || return 0
+  kernelRestrictsUnprivilegedUserNamespaces || return 0
+  apparmorDeniesBubblewrapUserNamespace || return 0
+  declare -F runPackageManagerCommand > /dev/null || source "$dotfilesRepo/script/lib/packages.sh"
+  declare -F installRootFileIfChanged > /dev/null || source "$dotfilesRepo/script/lib/apt.sh"
+  stagedPath="$(mktemp "${TMPDIR:-/tmp}/dotfiles-apparmor.XXXXXX")"
+  cp -- "$dotfilesRepo/ai/apparmor/bwrap" "$stagedPath"
+  installRootFileIfChanged "$label" "$stagedPath" "$profilePath" || writeStatus=$?
+  ((writeStatus != 1)) || return 0
+  if ! runPackageManagerCommand apparmor_parser -r "$profilePath" > /dev/null 2>&1; then
+    noteWarned "$label" "apparmor_parser -r $profilePath failed"
+    return 0
+  fi
+  if ! bubblewrapCanCreateUserNamespace; then
+    noteWarned "$label" "loaded, but bwrap still cannot create a user namespace"
+    return 0
+  fi
+  noteApplied "$label" "loaded; bwrap may create user namespaces"
+}
+
 syntaxEngineProbeStatus() {
   local probeStatus=0
   node "$dotfilesRepo/ai/hooks/validate-file.mjs" --probe-engine > /dev/null 2>&1 || probeStatus=$?
@@ -675,6 +720,7 @@ renderJsonTemplate "settings.json" \
   "$claudeHome/settings.json"
 renderCodexHooks
 renderAgyHooks
+convergeBubblewrapUserNamespaces
 repairSyntaxEngine
 convergeMcpServers
 if command -v kimi > /dev/null 2>&1; then
