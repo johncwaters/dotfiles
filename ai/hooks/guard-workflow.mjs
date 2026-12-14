@@ -41,6 +41,8 @@ const GH_PROSELESS_ACTIONS_BY_COMMAND = new Map([
   ["label", new Set(["list"])],
 ]);
 const GH_PROSELESS_COMMANDS = new Set(["auth", "browse", "config", "extension", "help", "run", "search", "stack", "workflow", "--version", "--help"]);
+const GH_PR_CREATE_ACTIONS = new Set(["create", "new"]);
+const GH_PULLS_COLLECTION_PATH = /^\/?repos\/[^/\s]+\/[^/\s]+\/pulls\/?$/;
 const GH_API_WRITE_FLAG = /^(?:-[fF]|--field|--raw-field|--input)/;
 const GH_API_METHOD_FLAG = /^(?:-X|--method)(?:=?(.*))$/;
 
@@ -146,6 +148,9 @@ const RAW_COMMIT_REASON =
   "A commit into a throwaway repo under the hook's system temp folder (`os.tmpdir()`, usually /tmp) or the session scratchpad passes as its own call, `git -C <literal absolute path> commit`, once the repo exists, the path written out rather than held in a variable. " +
   "A carbon unit who wants a raw commit runs it themselves with `! git ...`.";
 
+const RAW_PR_CREATE_REASON =
+  "Raw `gh pr create` is denied outside /opening-prs, so every new PR follows the repo's rules and its extensions' closing steps, such as the Slack message. Run /opening-prs, which opens the PR itself.";
+
 const HOOK_BYPASS_REASON =
   "`git commit` or `git push` with --no-verify, `git commit -n`, or hooks turned off through core.hooksPath or HUSKY=0 skips the repo's hooks, which silences a check instead of fixing it. " +
   "Rerun without the flag and fix what the hook reports; a carbon unit who wants to skip hooks runs the command themselves with `! git ...`.";
@@ -194,13 +199,13 @@ async function* sessionEvents(transcriptPath) {
   yield* sessionTranscript.sessionEvents(transcriptPath);
 }
 
-async function hasLandingSkillRunSinceLastPrompt(transcriptPath) {
-  let hasLandingSkillRun = false;
+async function hasSkillRunSinceLastPrompt(transcriptPath, skillNames) {
+  let hasSkillRun = false;
   for await (const event of sessionEvents(transcriptPath)) {
-    if (event.kind === "prompt") hasLandingSkillRun = false;
-    if (LANDING_SKILLS.some((skillName) => isSkillRun(event, skillName))) hasLandingSkillRun = true;
+    if (event.kind === "prompt") hasSkillRun = false;
+    if (skillNames.some((skillName) => isSkillRun(event, skillName))) hasSkillRun = true;
   }
-  return hasLandingSkillRun;
+  return hasSkillRun;
 }
 
 function isSpecArchiveCall(event) {
@@ -627,19 +632,36 @@ function guardCommentFooter(command, cwd) {
   if (footerStates.includes("unresolved")) denyPreToolUse(UNRESOLVED_BODY_FILE_REASON);
 }
 
-async function guardProsePost(command, transcriptPath) {
+function executedGhArgumentTexts(command) {
   const scannedCommand = maskSingleQuotedText(maskLiteralHeredocBodies(command.replace(/\\\r?\n/g, " ")));
-  const ghArgumentTexts = [...scannedCommand.matchAll(GH_CALL)].map((match) => match[1]);
-  if (!ghArgumentTexts.some(ghCallMayPostProse)) return;
+  return [...scannedCommand.matchAll(GH_CALL)].map((match) => match[1]);
+}
+
+async function guardProsePost(command, transcriptPath) {
+  if (!executedGhArgumentTexts(command).some(ghCallMayPostProse)) return;
   if (!fs.existsSync(transcriptPath) || (await hasSkillRunInSession(transcriptPath, "writing-in-voice"))) return;
   denyPreToolUse(VOICE_REASON);
+}
+
+function ghCallCreatesPullRequest(argumentText) {
+  const words = ghCallWords(argumentText);
+  const positionalWords = words.filter((word, index) => !word.startsWith("-") && !GH_GLOBAL_OPTION_TAKING_VALUE.test(words[index - 1] ?? ""));
+  const [command, action] = positionalWords;
+  if (command === "pr") return GH_PR_CREATE_ACTIONS.has(action);
+  return command === "api" && ghApiMethodOf(words) === "POST" && words.some((word) => GH_PULLS_COLLECTION_PATH.test(word));
+}
+
+async function guardRawPullRequestCreate(command, transcriptPath) {
+  if (!executedGhArgumentTexts(command).some(ghCallCreatesPullRequest)) return;
+  if (fs.existsSync(transcriptPath) && (await hasSkillRunSinceLastPrompt(transcriptPath, ["opening-prs"]))) return;
+  denyPreToolUse(RAW_PR_CREATE_REASON);
 }
 
 async function guardRawCommit(command, transcriptPath) {
   const executedText = maskSingleQuotedText(maskLiteralHeredocBodies(command));
   if (!GIT_COMMIT_OR_PUSH.test(executedText)) return;
   if (isEveryCommitOrPushThrowaway(command)) return;
-  const hasLandingRun = fs.existsSync(transcriptPath) && (await hasLandingSkillRunSinceLastPrompt(transcriptPath));
+  const hasLandingRun = fs.existsSync(transcriptPath) && (await hasSkillRunSinceLastPrompt(transcriptPath, LANDING_SKILLS));
   if (!hasLandingRun) denyPreToolUse(RAW_COMMIT_REASON);
   const executedTextOutsideQuotes = maskQuotedTextForWriteScan(maskLiteralHeredocBodies(command))
     .replace(/(["'])([^"']*)\1/g, (quotedWord, quote, quotedText) => (/[;&|]/.test(quotedText) ? '""' : quotedWord));
@@ -989,6 +1011,7 @@ async function main() {
   const toolInput = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input : {};
   if (payload.tool_name === "Bash") await guardRawCommit(String(toolInput.command || ""), payload.transcript_path);
   if (payload.tool_name === "Bash") await guardProsePost(String(toolInput.command || ""), payload.transcript_path);
+  if (payload.tool_name === "Bash") await guardRawPullRequestCreate(String(toolInput.command || ""), payload.transcript_path);
   if (payload.tool_name === "Bash") await guardGlimmervoidHandOff(String(toolInput.command || ""), payload.transcript_path);
   if (payload.tool_name === "Bash") guardCommentFooter(String(toolInput.command || ""), typeof payload.cwd === "string" && path.isAbsolute(payload.cwd) ? payload.cwd : process.cwd());
   if (!isAttendedMainLoopCall(payload) || !fs.existsSync(payload.transcript_path)) allow();

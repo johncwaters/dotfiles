@@ -7,6 +7,8 @@ description: "Extends /opening-prs on a work machine with PostHog's PR conventio
 
 PostHog opens pull requests early and often, so reviewers can steer work before it hardens. The core skill reads each repo's conventions; this extension adds visual evidence and a team announcement.
 
+The carbon unit overrides any repo's draft-by-default rule, such as the PR template's "Draft by default", so Step 6 opens a new PR ready for review and marks an existing draft ready unless the carbon unit asks for a draft. Step 7 runs after every Step 6, unasked.
+
 ## Step 4: visual evidence
 
 Follow [references/visual-evidence.md](references/visual-evidence.md) together with the core skill's evidence reference.

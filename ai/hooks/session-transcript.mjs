@@ -217,8 +217,8 @@ async function* agyTranscriptEvents(transcriptPath) {
     if (step.type === "USER_INPUT") {
       const requestText = agyRequestText(content);
       const slashCommandName = requestText.match(AGY_SLASH_COMMAND)?.[1];
-      if (slashCommandName) yield { kind: "slashCommand", name: slashCommandName };
       if (requestText) yield { kind: "prompt" };
+      if (slashCommandName) yield { kind: "slashCommand", name: slashCommandName };
       continue;
     }
     if (step.type === "SYSTEM_MESSAGE" && content.includes(AGY_STOP_FEEDBACK_PREFIX)) {

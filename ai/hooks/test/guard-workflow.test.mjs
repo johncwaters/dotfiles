@@ -290,6 +290,27 @@ test("a kill by a pattern that matches its own Bash call is denied", () => {
   }
 });
 
+test("gh pr create is denied unless /opening-prs ran since the last carbon-unit prompt, even after /landing", () => {
+  const createCommands = ['gh pr create --title "Fix" --body-file body.md', "gh -R o/r pr create --draft -b x", "\\gh pr create -b x", "cd repo && gh pr create --fill", "gh pr new --fill", "gh pr -R o/r create --fill", "gh pr --repo o/r new -b x", "gh api repos/o/r/pulls -f title=T -f head=b -f base=main"];
+  const voiceAndLandingOnly = writeTranscript([prompt("ship it"), ...skillRun("writing-in-voice"), ...skillRun("landing")]);
+  for (const command of createCommands) {
+    const decision = decisionFor(bashCall(command, voiceAndLandingOnly));
+    assert.equal(decision.decision, "deny", command);
+    assert.match(decision.reason, /\/opening-prs/, command);
+  }
+  const openingRunThenPrompt = writeTranscript([prompt("open a PR"), ...skillRun("opening-prs"), prompt("now open another")]);
+  assert.equal(decisionFor(bashCall(createCommands[0], openingRunThenPrompt)).decision, "deny");
+  const openingRun = writeTranscript([prompt("open a PR"), ...skillRun("opening-prs"), ...skillRun("writing-in-voice")]);
+  for (const command of createCommands) assert.equal(decisionFor(bashCall(command, openingRun)).decision, "allow", command);
+  const agyOpeningRun = writeTranscript([
+    agyStep(0, "USER_INPUT", "<USER_REQUEST>\n/opening-prs\n</USER_REQUEST>"),
+    agyStep(1, "PLANNER_RESPONSE", "", [{ name: "view_file", args: { AbsolutePath: path.join(sandboxHome, ".claude/skills/writing-in-voice/SKILL.md") } }]),
+  ]);
+  const agyCreate = { toolCall: { name: "run_command", args: { CommandLine: "gh pr create --fill" } }, transcriptPath: agyOpeningRun, conversationId: "agy-1" };
+  assert.equal(runHook("guard-workflow.mjs", agyCreate, { HOME: sandboxHome }, process.cwd(), ["--agent=agy"]).stdout, "");
+  for (const command of ["gh pr view 7", "rg 'gh pr create' docs", "gh pr ready 7", "gh api repos/o/r/pulls", "gh api -X PATCH repos/o/r/pulls/7 -f state=closed"]) assert.equal(decisionFor(bashCall(command, voiceAndLandingOnly)).decision, "allow", command);
+});
+
 test("a /landing or /opening-prs run allows raw commits until the next carbon-unit prompt, except ones that skip the repo hooks", () => {
   const commitSkillRun = writeTranscript([prompt("ship it"), ...skillRun("landing")]);
   assert.equal(decisionFor(bashCall('git commit -m "WIP set-aside"', commitSkillRun)).decision, "allow");
@@ -642,7 +663,7 @@ test("posting prose with gh is denied until writing-in-voice has run in the sess
     "cat <<'EOF'\ngh pr create --body x\nEOF",
   ];
   for (const command of readingCommands) assert.equal(decisionFor(bashCall(command, withoutVoice)).decision, "allow", command);
-  const withVoice = writeTranscript([prompt("open a PR"), ...skillRun("writing-in-voice"), prompt("now post it")]);
+  const withVoice = writeTranscript([prompt("open a PR"), ...skillRun("writing-in-voice"), prompt("now post it"), ...skillRun("opening-prs")]);
   const commentCommands = [
     "gh pr review 7 --comment --body-file review.md",
     "gh api repos/o/r/issues/7/comments \\\n  -f body=hi",
