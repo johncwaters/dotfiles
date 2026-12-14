@@ -11,7 +11,8 @@ Teammates skim these in a minute: short, sourced, and nobody tagged.
 
 - If the user gave a link or number, use it.
 - Otherwise run `gh issue list -R PostHog/company-internal --label sprint --assignee @me --state open --json number,title,createdAt`, then take the newest.
-- Read it with `gh issue view <n> -R PostHog/company-internal --json title,body,createdAt,comments`. The template lives in the body's code fence. The body names the previous sprint issue.
+- Read it with `gh issue view <n> -R PostHog/company-internal --json title,body,createdAt,comments,labels,assignees,url`. The template lives in the body's code fence. The body names the previous sprint issue.
+- If the search found it and its `createdAt` falls before this week's Monday, nobody has opened this week's issue yet; the team opens it by hand, whoever is first. Treat the issue found as the previous sprint issue, skip the comment lookup below, and draft a new comment for the issue Step 5 creates.
 - The user's sprint update is the comment authored by `gh api user --jq .login` whose body contains the template's `## Retro` heading. If one exists, record its `url`; this run edits that comment instead of adding a second one. Other comments by the user are thread replies and stay untouched.
 
 ## Step 2: Gather facts
@@ -55,6 +56,7 @@ Fix or drop every claim that fails, then list the corrections for the user when 
 
 - Save the draft in the scratchpad and show it in full, with each private-channel or DM source noted next to its claim so the user confirms it. Strip those notes from the file before posting.
 - Post only when the user says to:
+  - Missing issue: re-run Step 1's `gh issue list` search first, since a teammate may have opened it meanwhile. Still missing, create it with `gh issue create -R PostHog/company-internal --title <title> --body-file <path>`, plus `--label` and `--assignee` for each of the previous issue's labels and assignees. The title keeps the previous title's text before its dates, then this week's Monday to Friday. The body is the previous body with its `Previous sprint GitHub issue:` line pointing at the previous issue's url.
   - New comment: `gh issue comment <n> -R PostHog/company-internal --body-file <path>`.
   - Edit: `gh api -X PATCH repos/PostHog/company-internal/issues/comments/<id> -F body=@<path>`, where `<id>` is the number after `#issuecomment-` in the url recorded in Step 1. Use the recorded comment id rather than `--edit-last`: that flag rewrites the carbon unit's newest comment, which may be a thread reply.
 - Return the comment URL.
