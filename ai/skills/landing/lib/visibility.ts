@@ -10,7 +10,7 @@ export type RemoteVisibility =
   | { remote: string; visibility: "public" | "private" | "internal" }
   | { remote: string; visibility: "unknown"; reason: string };
 
-type GithubRemote =
+export type GithubRemote =
   | { remote: string; repositoryName: string; hasRemote: true }
   | { remote: string; repositoryName: null; hasRemote: boolean; isLocal: boolean; reason: string };
 
@@ -59,6 +59,29 @@ export function readGithubRemote(git: Git, remote = "origin"): GithubRemote {
     return { remote, repositoryName: null, hasRemote: true, isLocal: pushesOnlyToLocalPaths(git, remote), reason: `${remote} is not a GitHub remote` };
   }
   return { remote, repositoryName, hasRemote: true };
+}
+
+export function openPullRequestLookup(repositoryName: string, branch: string): { isOpen: boolean } | { failure: string } {
+  const parentLookup = ghApi([`repos/${repositoryName}`, "--jq", '.parent.full_name // ""']);
+  if ("failure" in parentLookup) return parentLookup;
+  const baseRepositoryName = parentLookup.output || repositoryName;
+  const headOwner = repositoryName.split("/")[0];
+  const pullsLookup = ghApi([`repos/${baseRepositoryName}/pulls?state=open&head=${encodeURIComponent(`${headOwner}:${branch}`)}`, "--jq", "length"]);
+  if ("failure" in pullsLookup) return pullsLookup;
+  if (!/^\d+$/.test(pullsLookup.output)) return { failure: `gh api repos/${baseRepositoryName}/pulls for ${headOwner}:${branch} returned no count` };
+  return { isOpen: Number(pullsLookup.output) > 0 };
+}
+
+function ghApi(apiArguments: string[]): { output: string } | { failure: string } {
+  const lookup = spawnSync("gh", ["api", ...apiArguments.slice(0, 1), "--hostname", "github.com", ...apiArguments.slice(1)], {
+    encoding: "utf8",
+    timeout: GH_TIMEOUT_MS,
+  });
+  if (lookup.status !== 0) {
+    const detail = (lookup.stderr ?? "").trim() || lookup.error?.message || "no output";
+    return { failure: `gh api ${apiArguments[0]} failed: ${detail}` };
+  }
+  return { output: (lookup.stdout ?? "").trim() };
 }
 
 export function resolveAfterCommit(origin: GithubRemote): AfterCommitResolution {

@@ -510,6 +510,59 @@ test("a push advances the origin ref and reports pushed", () => {
   }
 });
 
+test("a pushed pull-request branch with no open pull request on its pushed head or a fork's parent relays /opening-prs, and an open one or a failed lookup keeps the plain outcome", (context) => {
+  const origin = makeBareOrigin();
+  const repo = cloneRepo(origin);
+  const ghStubDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "commit-skill-gh-"));
+  const previousPath = process.env.PATH;
+  context.after(() => {
+    process.env.PATH = previousPath;
+    cleanup(origin, repo, ghStubDirectory);
+  });
+  runGit(repo, ["remote", "set-url", "origin", "git@github.com:Example/widget.git"]);
+  runGit(repo, ["config", `url.${origin}.pushInsteadOf`, "git@github.com:Example/widget.git"]);
+  runGit(repo, ["symbolic-ref", "HEAD", "refs/heads/feature"]);
+  commitFile(repo, "a.txt", "one\n");
+  runGit(repo, ["push", "-q", "-u", "origin", "HEAD:refs/heads/jw/feature"]);
+  process.env.PATH = `${ghStubDirectory}${path.delimiter}${previousPath ?? ""}`;
+  const stubGh = ({ parent = "", openPullsPath = "", lookupFails = false }) => writeExecutable(
+    path.join(ghStubDirectory, "gh"),
+    [
+      "#!/bin/sh",
+      `[ "$2" = user ] && { echo someone-else; exit 0; }`,
+      lookupFails ? "echo 'error connecting to api.github.com' >&2; exit 1" : "",
+      `[ "$2" = repos/Example/widget ] && { echo '${parent}'; exit 0; }`,
+      `[ "$2" = '${openPullsPath}' ] && { echo 1; exit 0; }`,
+      `case "$2" in *pulls*) echo 0; exit 0 ;; esac`,
+      "exit 1",
+    ].join("\n"),
+  );
+
+  stubGh({});
+  writeFile(repo, "a.txt", "two\n");
+  const withoutPullRequest = land(repo, [], VALID_MESSAGE);
+  assert.equal(withoutPullRequest.result.outcome, "COMMITTED", JSON.stringify(withoutPullRequest.result));
+  assert.equal((withoutPullRequest.result.next as { action: string }).action, "relay");
+  assert.match((withoutPullRequest.result.next as { report: string }).report, /Example\/widget:jw\/feature has no open pull request\. Open it now through \/opening-prs/);
+  const nothingNew = landUnstamped(repo, [], "");
+  assert.equal(nothingNew.result.outcome, "NOTHING_TO_COMMIT");
+  assert.match((nothingNew.result.next as { report: string }).report, /\/opening-prs/);
+
+  stubGh({ openPullsPath: "repos/Example/widget/pulls?state=open&head=Example%3Ajw%2Ffeature" });
+  writeFile(repo, "a.txt", "three\n");
+  assert.deepEqual(land(repo, [], VALID_MESSAGE).result.next, { action: "done" });
+
+  stubGh({ parent: "Parent/widget", openPullsPath: "repos/Parent/widget/pulls?state=open&head=Example%3Ajw%2Ffeature" });
+  writeFile(repo, "a.txt", "four\n");
+  assert.deepEqual(land(repo, [], VALID_MESSAGE).result.next, { action: "done" });
+
+  stubGh({ lookupFails: true });
+  writeFile(repo, "a.txt", "five\n");
+  const failedLookup = land(repo, [], VALID_MESSAGE);
+  assert.deepEqual(failedLookup.result.next, { action: "done" });
+  assert.match((failedLookup.result.warnings as string[]).join("\n"), /gh api repos\/Example\/widget failed: error connecting/);
+});
+
 test("a feature push follows its upstream remote and ref when origin rejects pushes", () => {
   const origin = makeBareOrigin();
   const upstream = makeBareOrigin();

@@ -76,7 +76,7 @@ import {
   type StampRow,
   verifyStamp,
 } from "./lib/stamp.ts";
-import { readGithubRemote, remotePublishesToAnyone } from "./lib/visibility.ts";
+import { openPullRequestLookup, readGithubRemote, remotePublishesToAnyone, resolveAfterCommit, type GithubRemote } from "./lib/visibility.ts";
 import {
   computeScope,
   findWorktreeForBranch,
@@ -213,6 +213,7 @@ class Landing {
   private deferredFeatureBranch: string | null = null;
   private parkedFeatureBranch: string | null = null;
   private featurePushRemote: string | null = null;
+  private featurePushBranchName: string | null = null;
   private preRebaseFeatureTip: string | null = null;
   private readOnlyHolderMainlineTip: string | null = null;
   private noOriginPromoteWarned = false;
@@ -305,21 +306,38 @@ class Landing {
       ...(this.deletedRemoteBranches.length > 0
         ? { deletedRemoteBranches: this.deletedRemoteBranches }
         : {}),
-      ...this.pullRequestHostGap(),
+      ...this.pullRequestRouting(),
       warnings: this.warnings,
     });
   }
 
-  private pullRequestHostGap(): { noPullRequestHost?: string } {
+  private pullRequestRouting(): { noPullRequestHost?: string; pullRequestMissing?: string } {
     if (this.config.promote || !this.pushed || this.featurePushRemote === null) {
       return {};
     }
     const pushedRemote = readGithubRemote(this.git, this.featurePushRemote);
-    if (pushedRemote.repositoryName !== null || !pushedRemote.hasRemote || pushedRemote.isLocal) {
+    if (pushedRemote.repositoryName !== null) {
+      return this.missingPullRequest(pushedRemote);
+    }
+    if (!pushedRemote.hasRemote || pushedRemote.isLocal) {
       return {};
     }
     const remoteUrl = this.git.run(["remote", "get-url", pushedRemote.remote]).stdout.trim();
     return { noPullRequestHost: `Pushed ${this.git.currentBranch()} to ${pushedRemote.remote} (${remoteUrl})` };
+  }
+
+  private missingPullRequest(pushedRemote: GithubRemote & { repositoryName: string }): { pullRequestMissing?: string } {
+    const afterCommit = resolveAfterCommit(pushedRemote);
+    if (afterCommit.mode !== "pull-request") {
+      return {};
+    }
+    const branch = this.featurePushBranchName ?? this.git.currentBranch();
+    const openState = openPullRequestLookup(pushedRemote.repositoryName, branch);
+    if ("failure" in openState) {
+      this.warnings.push(openState.failure);
+      return {};
+    }
+    return openState.isOpen ? {} : { pullRequestMissing: `${pushedRemote.repositoryName}:${branch}` };
   }
 
   private followCoherenceJournal(): void {
@@ -352,7 +370,8 @@ class Landing {
       if (pushOutcome) {
         return this.failure(pushOutcome);
       }
-      return nothingToCommit({ branchPushed: this.pushed, warnings: this.warnings });
+      const { pullRequestMissing } = this.pullRequestRouting();
+      return nothingToCommit({ branchPushed: this.pushed, ...(pullRequestMissing ? { pullRequestMissing } : {}), warnings: this.warnings });
     }
     const newFilesLeftBehind = this.newFilesLeftBehindOnPromotion([], []);
     if (newFilesLeftBehind.length > 0) {
@@ -644,6 +663,7 @@ class Landing {
     const mainlineBranchNames = mainline === null ? NEVER_DELETED_BRANCHES : [mainline, ...NEVER_DELETED_BRANCHES];
     const target = this.git.resolveFeaturePushTarget(branch, mainlineBranchNames);
     this.featurePushRemote = target.remote;
+    this.featurePushBranchName = target.destination.replace(/^refs\/heads\//, "");
     if (!this.git.listRemotes().includes(target.remote)) {
       this.warnings.push(`no ${target.remote} remote configured; skipping push`);
       return null;

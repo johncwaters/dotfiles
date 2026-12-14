@@ -150,9 +150,21 @@ export const committed = defineOutcome("COMMITTED", {
   promoted: required("stringList"),
   deletedRemoteBranches: optional("stringList"),
   noPullRequestHost: optional("string"),
-}, ({ noPullRequestHost }) => noPullRequestHost
-  ? { action: "relay", report: `${noPullRequestHost}; /opening-prs does not recognize it as a GitHub remote, so the branch stays unmerged until a pull request is opened on its host.` }
-  : { action: "done" });
+  pullRequestMissing: optional("string"),
+}, ({ noPullRequestHost, pullRequestMissing }) => {
+  if (pullRequestMissing) return openPullRequestStep(pullRequestMissing);
+  if (noPullRequestHost) {
+    return { action: "relay", report: `${noPullRequestHost}; /opening-prs does not recognize it as a GitHub remote, so the branch stays unmerged until a pull request is opened on its host.` };
+  }
+  return { action: "done" };
+});
+
+function openPullRequestStep(pullRequestMissing: string): NextStep {
+  return {
+    action: "relay",
+    report: `${pullRequestMissing} has no open pull request. Open it now through /opening-prs, never a raw gh pr create, since it carries the repo's PR rules and closing steps such as the Slack message; skip only when the carbon unit asked for no pull request.`,
+  };
+}
 
 export const messageValid = defineOutcome("READY", {}, () => ({ action: "proceed" }));
 
@@ -171,7 +183,11 @@ export const nothingToCommit = defineOutcome("NOTHING_TO_COMMIT", {
   branchPushed: optional("boolean"),
   promoted: optional("stringList"),
   deletedRemoteBranches: optional("stringList"),
-}, ({ promoted = [] }) => ({ action: "stop", report: promoted.length > 0 ? `Nothing new to commit; promoted ${promoted.join(", ")}.` : "Nothing to commit." }));
+  pullRequestMissing: optional("string"),
+}, ({ promoted = [], pullRequestMissing }) => {
+  if (pullRequestMissing) return openPullRequestStep(pullRequestMissing);
+  return { action: "stop", report: promoted.length > 0 ? `Nothing new to commit; promoted ${promoted.join(", ")}.` : "Nothing to commit." };
+});
 
 export const messageInvalid = defineOutcome("MESSAGE_INVALID", {
   errors: required("stringList"),
