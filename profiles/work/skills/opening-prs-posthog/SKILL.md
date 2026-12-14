@@ -15,9 +15,13 @@ Follow [references/visual-evidence.md](references/visual-evidence.md) together w
 
 ## Step 7: Slack message
 
-After the PR is posted, print a short message the carbon unit can paste, in a fenced code block so it copies cleanly. Leave sending it to the carbon unit.
+After the PR is posted, draft a short message for its channel and send it as the carbon unit.
 
-Name the channel to post in, as `#channel-name`, on the line above the block. The right channel is the one where PRs for the touched product area already get posted, and that often isn't the carbon unit's own team channel. Find it with the Slack MCP's `slack_search_public`: search the product's name together with `github.com/PostHog`, look at the last two months, and give the carbon unit's own past posts first weight. Name only a channel the search returned. When the search finds none, say so and ask the carbon unit.
+When this run opened a new PR or marked a draft ready, and the search below found the channel, post it unasked through the team-review app's `post` command, which sends with the carbon unit's own Slack user token so the message carries no connector footer: write the message to a scratchpad file, find the carbon unit's PostHog/wizard-docs-agents checkout that has `main` checked out, run `git -C <checkout> pull --ff-only`, then run `node <checkout>/team-review/cli.ts post <channel-id> <file>`, with the channel id the search returned. Exit 0 prints `posted <channel-id> <ts>`; report the channel it went to. Never post it through the Slack MCP, whose messages carry a "Sent using Claude" footer.
+
+Otherwise, and whenever no checkout is on `main`, the pull fails, or `post` exits non-zero (an older `cli.ts` without `post` exits 2), print the message in a fenced code block so it copies cleanly, with `post`'s one-line reason above it, and leave sending it to the carbon unit. Update mode prints, unless this run marked the draft ready.
+
+Name the channel, as `#channel-name`, on the line above a printed block. The right channel is the one where PRs for the touched product area already get posted, and that often isn't the carbon unit's own team channel. Find it with the Slack MCP's `slack_search_public`: search the product's name together with `github.com/PostHog`, look at the last two months, and give the carbon unit's own past posts first weight. Name only a channel the search returned. When the search finds none, say so and ask the carbon unit.
 
 The team posts PRs as one casual sentence, not a restated PR body, so match that. Write it with `/writing-in-voice`.
 
