@@ -23,6 +23,14 @@ requireModernBash
 : "${DOTFILES_PLATFORM:=linux}"
 export DOTFILES_PLATFORM
 
+unsetSessionGitRedirectsSoSandboxHomeOwnsGitConfig() {
+  local inheritedGitVariable
+  while IFS= read -r inheritedGitVariable; do
+    unset "$inheritedGitVariable"
+  done < <(compgen -e | grep -E '^(GIT_CONFIG.*|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR)$' || true)
+}
+unsetSessionGitRedirectsSoSandboxHomeOwnsGitConfig
+
 failures=0
 sandbox=""
 stubBin=""
