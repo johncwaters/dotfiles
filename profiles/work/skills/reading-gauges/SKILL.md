@@ -26,13 +26,13 @@ without it they match a facts file only by prompt text, and a reworded prompt
 leaves the row with no fact columns.
 
 To mirror a Gauge eval, run `<evalSetId>.stunthog.yaml` in `stunthog ui` (create
-the eval with the same prompt, criteria, models, and a folder environment), never
+the eval with the same prompt, criteria, models, and a folder environment) rather than
 `stunthog eval`, which deletes its database and with it every trace. The
 Next.js mirror needs `git clone https://github.com/gauge-sh/starter-nextjs` checked
 out at `82b2639` as its folder, Gauge's pinned commit. Each criterion is
 `Name: rubric`, so its name matches Gauge's. The batch id is in the eval page's
 batch selector or `sqlite3 ~/.stunthog/stunthog.db 'select distinct batchId from Session'`.
-StuntHog never saves `.env` files, so its works check reads `env files not captured`.
+StuntHog saves no `.env` files, so its works check reads `env files not captured`.
 
 It prints a markdown table, one row per run, and writes the full rows to the
 `runs.json` path printed on the last line. Finished runs are cached under
