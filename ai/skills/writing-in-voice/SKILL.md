@@ -15,7 +15,7 @@ The carbon unit writes like a senior engineer in casual-professional mode: warm 
 
 - **Message**: a turn in a conversation, read now by the carbon units in it (Slack, email, texts, chats, a customer reply). Follow [subskills/message.md](subskills/message.md).
 - **Published**: posted where others read it later. Follow [subskills/published.md](subskills/published.md), which picks its template: `subskills/blog-or-post.md`, `subskills/docs-or-tutorial.md`, or `subskills/launch-or-pitch.md`.
-- A Slack message sharing a PR goes through `/opening-prs`, which runs its extensions' announcement step or, with none installed, returns it to the message path.
+- Anything the agent posts as itself goes through `/writing-as-agent` instead: a GitHub comment, review, or thread reply carrying the Glimmervoid footer, and a Slack message the agent posts as itself (`:robot-blue:`), the PR announcement from `/opening-prs` included.
 - A calling skill that names a path wins over this list, even when its text lands on GitHub or a ticket.
 - A profile may name a skill that adds its own conventions on top of either path; load it before drafting.
 

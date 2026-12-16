@@ -13,7 +13,7 @@ Each repo owns its PR conventions and they differ, even within one organization.
 
 Load every `opening-prs-` extension before Step 1; the steps an extension adds, such as a closing announcement, run after Step 6 in the order it lists them. Terms: extension. Defined in `~/.dotfiles/GLOSSARY.md`.
 
-Asked only for the announcement of an open PR, such as a Slack message for it: run Step 1's PR lookup, skip Steps 2 to 6 so nothing on GitHub changes, and run the extensions' announcement step for that PR as a first post, not update mode, unless the carbon unit says it was posted before. No extension adds one: draft it on `/writing-in-voice`'s message path.
+Asked only for the announcement of an open PR, such as a Slack message for it: run Step 1's PR lookup, skip Steps 2 to 6 so nothing on GitHub changes, and run the extensions' announcement step for that PR as a first post, not update mode, unless the carbon unit says it was posted before. No extension adds one: draft it with `/writing-as-agent` on its Slack path.
 
 ## Step 1: Preconditions
 

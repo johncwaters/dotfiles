@@ -1,6 +1,6 @@
 ---
 name: writing-as-agent
-description: Writes Slack messages the carbon unit's agent sends as itself, opening with :robot-blue: so readers know a bot wrote them, in a crisp founder-style voice that leads with the point, sticks to sourced facts, names what is unknown, and ends on a plain ask. Drafts only; sends on the carbon unit's go-ahead. Use when the agent drafts a Slack message as the agent, or for "agent voice", "write this as the bot", or a :robot-blue: message.
+description: "Writes what the carbon unit's agent posts as itself: Slack messages opening with :robot-blue:, and GitHub PR comments, reviews, and review-thread replies ending in the Glimmervoid footer, leading with the point and sticking to sourced facts. Use when the agent drafts anything it posts as itself, such as a review-thread reply from shepherding-prs, a reviewing-prs comment, or an opening-prs Slack announcement, or for \"agent voice\", \"write this as the bot\", or a :robot-blue: message."
 ---
 
 # Writing as the agent
@@ -13,11 +13,23 @@ What the message has to say, who it is for (a channel, a thread, a carbon unit),
 
 ## Output
 
-One Slack message, shown as a draft:
+One message on the path its destination picks:
 
-```
-:robot-blue: <the point>. <the facts behind it>. <the ask, when one is needed>
-```
+- **Slack**: opens with `:robot-blue:`, since a Slack post from the carbon unit's token otherwise reads as theirs.
+
+  ```
+  :robot-blue: <the point>. <the facts behind it>. <the ask, when one is needed>
+  ```
+
+- **GitHub**: a PR comment, review, or review-thread reply. No `:robot-blue:`, which GitHub renders as literal text; the body ends with the Glimmervoid footer line the `guard-workflow` hook names instead.
+
+  ```
+  <the point>. <the facts behind it>.
+
+  <sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>
+  ```
+
+A calling skill's own format, such as a team's PR announcement shape, fills the message after the opener.
 
 ## Step 1: Read the request
 
@@ -29,7 +41,8 @@ Facts come from two places: the request itself, relayed plainly as given, and wh
 
 ## Step 3: Write it
 
-- Open with `:robot-blue:`, then the point in the first sentence.
+- On Slack, open with `:robot-blue:`, then the point in the first sentence. On GitHub, open with the point.
+- A review-thread reply states what changed and where (the commit, the file) or why nothing did, with no "good catch" or thanks: praise from the agent reads as the carbon unit's.
 - Speak as the agent, in the first person for its own work: "I ran", "I found". Relayed facts and verdicts are stated plainly, with no "I found" for work the agent did not do.
 - Facts next, each specific: the number, the file, the link. One idea per sentence.
 - End on the ask when the request carries one, stated plainly with the person, and the timing when the request gives it: "@sam can you approve #412 today?". A request with no ask ends at the facts; the agent adds none of its own.
@@ -39,11 +52,13 @@ Facts come from two places: the request itself, relayed plainly as given, and wh
 
 ## Step 4: Lint and show
 
-Save the draft to a scratch file and run `node ~/.claude/skills/writing-in-voice/scripts/lint-draft.mjs <file>` with no `--longform`, so its message checks and 50-word cap apply, rewriting each flagged sentence until it exits 0. Show the draft to the carbon unit. Send it through the Slack tools only on their go-ahead, resolving each @name to the person's Slack mention first; a send they did not approve posts from their account.
+Save the draft, without the footer, to a scratch file and run `node ~/.claude/skills/writing-in-voice/scripts/lint-draft.mjs <file>`, rewriting each flagged sentence until it exits 0. Slack runs it with no `--longform`, so its message checks and 50-word cap apply; GitHub adds `--longform`, since a reply naming code needs more than one code span.
+
+A calling skill that names its own send step, such as `shepherding-prs` or `reviewing-prs` posting unasked or `opening-prs-posthog`'s `post` command, sends that way. Otherwise show the draft to the carbon unit and send it only on their go-ahead, since a send they did not approve posts from their account: a Slack message through the Slack tools, resolving each @name to the person's Slack mention first, and a GitHub post with `gh`, footer appended.
 
 ## Check
 
-- The message opens with `:robot-blue:` and speaks as the agent.
+- The message opens with `:robot-blue:` on Slack, or ends with the Glimmervoid footer on GitHub, and speaks as the agent.
 - Each fact traces to the input or a source the agent read; each unknown is named.
 - The ask, when there is one, names who, and when the request gives a time.
 - lint-draft exits 0.

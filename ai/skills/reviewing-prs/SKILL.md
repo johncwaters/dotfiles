@@ -56,7 +56,7 @@ Invoke `/reviewing-code` with the base and head SHAs, the repo path, and context
 
 Post every completed review, with no question first, zero findings and draft PRs included: the carbon unit chose a posted record over being asked each run, and a clean pass leaves a visible "no findings" note on the PR.
 
-The comments post as the carbon unit, so write each one with `writing-in-voice` on its published path before posting.
+The review and its comments post as the agent under the Glimmervoid footer, so write each one with `writing-as-agent` on its GitHub path before posting.
 
 ## Step 4: Post the review
 
