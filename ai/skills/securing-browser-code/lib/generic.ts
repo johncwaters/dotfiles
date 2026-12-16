@@ -169,11 +169,21 @@ const SNIPPET_WINDOW_CHARACTERS = 2048;
 const POLICY_HEADER_PATTERN = /Content-Security-Policy(?:-Report-Only)?\b|\bcontentSecurityPolicy\b(?!\s*:\s*false)/g;
 const REPORT_ONLY_PATTERN = /^Content-Security-Policy-Report-Only|reportOnly\s*:\s*true/;
 const MAX_POLICY_CHARACTERS = 2048;
+const ASTRO_CONFIG_NAME_PATTERN = /^astro\.config\.(?:mjs|ts|mts|js|cjs)$/;
+const ASTRO_SECURITY_KEY_PATTERN = /\bsecurity\s*:\s*(?=\{)/g;
+const ASTRO_CSP_KEY_PATTERN = /\bcsp\s*:\s*/;
+const ASTRO_SCRIPT_DIRECTIVE_KEY_PATTERN = /\bscriptDirective\s*:\s*/;
+const ASTRO_RESOURCES_KEY_PATTERN = /\bresources\s*:\s*/;
+const DISABLED_VALUE_PATTERN = /^(?:false|null|undefined)\b/;
+const VALUE_TOKEN_PATTERN = /^[^,}\s]*/;
+const UNSAFE_SCRIPT_KEYWORD_PATTERN = /'unsafe-(?:inline|eval)'/g;
+const QUOTE_CHARACTERS = new Set(["'", '"', "`"]);
+const CLOSING_BRACKET_BY_OPENING: Record<string, string> = { "{": "}", "[": "]" };
 const ROOT_DEPLOY_CONFIG_NAMES = new Set(["netlify.toml", "vercel.json", "_headers"]);
 const NONCE_OR_HASH_PATTERN = /'(?:nonce-|sha(?:256|384|512)-)/i;
 
 type ScriptTag = { text: string; offset: number };
-type PolicyDeclaration = { path: string; line: number; isReportOnly: boolean; policyText: string; fileText: string };
+type PolicyDeclaration = { path: string; line: number; isReportOnly: boolean; policyText: string; fileText: string; isAstroConfig?: boolean };
 
 export function isTestOrFixture(filePath: string): boolean {
   return TEST_FILE_PATTERN.test(filePath) || filePath.split("/").slice(0, -1).some((directoryName) => TEST_DIRECTORY_NAMES.has(directoryName));
@@ -264,7 +274,7 @@ export function findCspProblems(files: TrackedFile[], browserCodeDirectories: st
       path: reportOnlyDeclaration?.path ?? directory,
       ...(reportOnlyDeclaration === undefined ? {} : { line: reportOnlyDeclaration.line }),
       problem: reportOnlyDeclaration === undefined ? "no Content-Security-Policy covers the browser code here" : "the Content-Security-Policy is report-only, so it blocks nothing",
-      fix: "send an enforced Content-Security-Policy header (netlify.toml, _headers, vercel.json, or server code) or a <meta http-equiv> tag, with script-src and connect-src listing only the origins the page needs",
+      fix: "send an enforced Content-Security-Policy header (netlify.toml, _headers, vercel.json, or server code), a <meta http-equiv> tag, or Astro's security.csp, with script-src and connect-src listing only the origins the page needs",
     }];
   });
 }
@@ -281,13 +291,90 @@ function coversDirectory(filePath: string, directory: string): boolean {
 }
 
 function policyDeclarations(file: TrackedFile): PolicyDeclaration[] {
+  if (ASTRO_CONFIG_NAME_PATTERN.test(path.posix.basename(file.path))) return astroPolicyDeclarations(file);
   return [...file.text.matchAll(POLICY_HEADER_PATTERN)].map((match) => {
     const policyText = file.text.slice(match.index, match.index + MAX_POLICY_CHARACTERS);
     return { path: file.path, line: lineAt(file.text, match.index), isReportOnly: REPORT_ONLY_PATTERN.test(policyText), policyText, fileText: file.text };
   });
 }
 
+function astroPolicyDeclarations(file: TrackedFile): PolicyDeclaration[] {
+  const codeText = withoutComments(file.text);
+  return [...codeText.matchAll(ASTRO_SECURITY_KEY_PATTERN)].flatMap((securityMatch) => {
+    const securityStart = securityMatch.index + securityMatch[0].length;
+    const securityBlock = bracketedBlockAt(codeText, securityStart);
+    const cspKeyMatch = ASTRO_CSP_KEY_PATTERN.exec(securityBlock);
+    if (cspKeyMatch === null) return [];
+    const cspValueStart = cspKeyMatch.index + cspKeyMatch[0].length;
+    const cspValue = securityBlock[cspValueStart] === "{" ? bracketedBlockAt(securityBlock, cspValueStart) : (VALUE_TOKEN_PATTERN.exec(securityBlock.slice(cspValueStart))?.[0] ?? "");
+    if (cspValue === "" || DISABLED_VALUE_PATTERN.test(cspValue)) return [];
+    const line = lineAt(codeText, securityStart + cspKeyMatch.index);
+    return [{ path: file.path, line, isReportOnly: false, policyText: cspValue, fileText: file.text, isAstroConfig: true }];
+  });
+}
+
+function withoutComments(sourceText: string): string {
+  let codeText = "";
+  let index = 0;
+  while (index < sourceText.length) {
+    const character = sourceText[index];
+    const twoCharacters = sourceText.slice(index, index + 2);
+    if (QUOTE_CHARACTERS.has(character)) {
+      const stringEnd = stringEndIndex(sourceText, index);
+      codeText += sourceText.slice(index, stringEnd);
+      index = stringEnd;
+      continue;
+    }
+    if (twoCharacters !== "//" && twoCharacters !== "/*") {
+      codeText += character;
+      index += 1;
+      continue;
+    }
+    const commentStop = commentStopIndex(sourceText, index, twoCharacters === "//");
+    codeText += sourceText.slice(index, commentStop).replace(/[^\n]/g, " ");
+    index = commentStop;
+  }
+  return codeText;
+}
+
+function commentStopIndex(text: string, commentStart: number, isLineComment: boolean): number {
+  const terminator = isLineComment ? "\n" : "*/";
+  const terminatorIndex = text.indexOf(terminator, commentStart + 2);
+  if (terminatorIndex === -1) return text.length;
+  return isLineComment ? terminatorIndex : terminatorIndex + terminator.length;
+}
+
+function stringEndIndex(text: string, quoteIndex: number): number {
+  const quote = text[quoteIndex];
+  for (let index = quoteIndex + 1; index < text.length; index += 1) {
+    if (text[index] === "\\") {
+      index += 1;
+      continue;
+    }
+    if (text[index] === quote) return index + 1;
+  }
+  return text.length;
+}
+
+function bracketedBlockAt(text: string, openIndex: number): string {
+  const openBrackets: string[] = [];
+  let index = openIndex;
+  while (index < text.length) {
+    const character = text[index];
+    if (QUOTE_CHARACTERS.has(character)) {
+      index = stringEndIndex(text, index);
+      continue;
+    }
+    if (character in CLOSING_BRACKET_BY_OPENING) openBrackets.push(CLOSING_BRACKET_BY_OPENING[character]);
+    if (character === openBrackets.at(-1)) openBrackets.pop();
+    index += 1;
+    if (openBrackets.length === 0) return text.slice(openIndex, index);
+  }
+  return text.slice(openIndex);
+}
+
 export function unsafeScriptSourceFailure(declaration: PolicyDeclaration): CheckFailure[] {
+  if (declaration.isAstroConfig) return unsafeAstroScriptSourceFailure(declaration);
   const scriptSources = directiveSources(declaration, ["script-src", "scriptSrc"]) ?? directiveSources(declaration, ["default-src", "defaultSrc"]);
   const location = { check: "csp-unsafe" as const, path: declaration.path, line: declaration.line };
   if (scriptSources === null) {
@@ -299,6 +386,32 @@ export function unsafeScriptSourceFailure(declaration: PolicyDeclaration): Check
   const grants = [grantsUnsafeInline ? "'unsafe-inline'" : null, grantsUnsafeEval ? "'unsafe-eval'" : null].filter((grant) => grant !== null);
   if (grants.length === 0) return [];
   return [{ ...location, problem: `script-src grants ${grants.join(" and ")}`, fix: "drop it; allow inline scripts with a per-response nonce or a sha256 hash, and replace code that needs eval" }];
+}
+
+function unsafeAstroScriptSourceFailure(declaration: PolicyDeclaration): CheckFailure[] {
+  const location = { check: "csp-unsafe" as const, path: declaration.path, line: declaration.line };
+  const scriptResources = astroScriptResources(declaration.policyText);
+  if (scriptResources === null) {
+    return [{ ...location, problem: "security.csp scriptDirective.resources cannot be read, since it is not written as literal objects and arrays", fix: "write security.csp, scriptDirective, and resources inline in astro.config so the audit can judge them" }];
+  }
+  const grants = [...new Set(scriptResources.match(UNSAFE_SCRIPT_KEYWORD_PATTERN))];
+  if (grants.length === 0) return [];
+  return [{ ...location, problem: `script-src grants ${grants.join(" and ")}`, fix: "drop it from scriptDirective.resources; Astro hashes the inline scripts it renders, and code needing eval or inline handlers has to change" }];
+}
+
+function astroScriptResources(cspValue: string): string | null {
+  if (cspValue === "true") return "";
+  if (!cspValue.startsWith("{")) return null;
+  const scriptDirectiveMatch = ASTRO_SCRIPT_DIRECTIVE_KEY_PATTERN.exec(cspValue);
+  if (scriptDirectiveMatch === null) return "";
+  const scriptDirectiveStart = scriptDirectiveMatch.index + scriptDirectiveMatch[0].length;
+  if (cspValue[scriptDirectiveStart] !== "{") return null;
+  const scriptDirective = bracketedBlockAt(cspValue, scriptDirectiveStart);
+  const resourcesMatch = ASTRO_RESOURCES_KEY_PATTERN.exec(scriptDirective);
+  if (resourcesMatch === null) return "";
+  const resourcesStart = resourcesMatch.index + resourcesMatch[0].length;
+  if (scriptDirective[resourcesStart] !== "[") return null;
+  return bracketedBlockAt(scriptDirective, resourcesStart);
 }
 
 function directiveSources(declaration: PolicyDeclaration, directiveNames: string[]): string | null {

@@ -177,3 +177,27 @@ test("a site that serves no CSP header gets a live note even when the repo decla
   assert.match(output, /^0 failing/m);
   assert.match(output, /^NOTE live-csp http:\/\/127\.0\.0\.1:\d+\/ serves no Content-Security-Policy header/m);
 });
+
+test("an astro.config security.csp block counts as an enforced policy, and removing or disabling it fails csp-missing", () => {
+  const auditAstroConfig = (configBody: string) =>
+    runCheck(createRepo({
+      "package.json": JSON.stringify({ dependencies: { "posthog-js": "1.400.0", astro: "7.5.2" } }),
+      "package-lock.json": "{}",
+      "astro.config.mjs": `const scriptSources = ["'self'", "'unsafe-eval'"];\nexport default defineConfig({\n  ${configBody},\n  output: "server",\n});\n`,
+    })).output;
+  const enforcedBlock = `security: {\n    allowedDomains: [{ hostname: "example.com" }],\n    csp: {\n      directives: ["default-src 'self'"],\n      scriptDirective: { resources: ["'self'", "https://us.i.posthog.com"] },\n      styleDirective: { resources: ["'self'", "'unsafe-inline'"] },\n    },\n  }`;
+  for (const passingBody of [enforcedBlock, "security: { csp: true }"]) {
+    const output = auditAstroConfig(passingBody);
+    assert.doesNotMatch(output, /FAIL csp-/, output);
+  }
+  for (const missingBody of ["security: { checkOrigin: true }", "security: { csp: false }", "// security: { csp: true }", "/* security: { csp: true } */ security: { csp: null }"]) {
+    assert.match(auditAstroConfig(missingBody), /FAIL csp-missing \. no Content-Security-Policy covers the browser code here/, missingBody);
+  }
+  const unsafeBodies = {
+    "security: { csp: { scriptDirective: { resources: [\"'self'\", \"'unsafe-inline'\"] } } }": /FAIL csp-unsafe astro\.config\.mjs:3 script-src grants 'unsafe-inline'/,
+    "security: { csp: { scriptDirective: { hashes: [{ hash: \"sha256-a\", kind: \"element\" }], resources: [\"'unsafe-eval'\"] } } }": /FAIL csp-unsafe astro\.config\.mjs:3 script-src grants 'unsafe-eval'/,
+    [`security: { csp: { directives: ["${"img-src 'self' ".repeat(200)}"], scriptDirective: { resources: ["'unsafe-eval'"] } } }`]: /FAIL csp-unsafe astro\.config\.mjs:3 script-src grants 'unsafe-eval'/,
+    "security: { csp: { scriptDirective: { resources: scriptSources } } }": /FAIL csp-unsafe astro\.config\.mjs:3 .*cannot be read/,
+  };
+  for (const [unsafeBody, expectedFailure] of Object.entries(unsafeBodies)) assert.match(auditAstroConfig(unsafeBody), expectedFailure, unsafeBody);
+});
