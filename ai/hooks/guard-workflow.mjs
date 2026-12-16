@@ -50,16 +50,20 @@ const GH_API_WRITE_FLAG = /^(?:-[fF]|--field|--raw-field|--input)/;
 const GH_API_METHOD_FLAG = /^(?:-X|--method)(?:=?(.*))$/;
 
 const VOICE_REASON =
-  "Posting prose to GitHub as the carbon unit (a PR, issue, comment, or review) needs the writing-in-voice skill loaded first: run /writing-in-voice, draft the body to its rules and lint, then post. ai/AGENTS.md <writing_as_me>.";
+  "Posting prose to GitHub as the carbon unit (a PR, issue, or release) needs the writing-in-voice skill loaded first: run /writing-in-voice, draft the body to its rules and lint, then post. ai/AGENTS.md <writing_as_me>.";
+const AGENT_VOICE_REASON =
+  "A pull request comment, review, or review-thread reply an agent posts is written as the agent: run /writing-as-agent, draft the body on its GitHub path and lint, append the Glimmervoid footer, then post.";
 const AGENT_FOOTER_TEXT = "Not written by a human";
 const AGENT_FOOTER_LINE = "<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>";
 const FOOTER_REASON =
-  `A pull request comment, review, or review-thread reply an agent posts ends with the Glimmervoid footer, so readers know an agent wrote it. Append this line to the body, then post: ${AGENT_FOOTER_LINE}`;
+  `A pull request comment, review, or review-thread reply an agent posts is drafted with /writing-as-agent and ends with the Glimmervoid footer, so readers know an agent wrote it. Append this line to the body, then post: ${AGENT_FOOTER_LINE}`;
 const UNRESOLVED_BODY_FILE_REASON =
   "The footer check cannot tell which file this gh comment or review posts. Name its body file by a literal absolute path, or one assigned in this same command, so the check can read it for the Glimmervoid footer.";
 const UNPARSED_DIRECTORY_CHANGE = /\b(?:env|sudo)\b[^;&|\n]*\s(?:-C|-D|--chdir)\b|(?:^|[\s;&|(])\S*\\\S*(?=\s)/;
 const GH_COMMENT_API_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/\d+(?:\/events)?)?(?:\?|$)/;
 const GH_COMMENT_MUTATION = /\b(?:add|submit|update)\w*(?:Comment|Review)\w*/;
+const GH_COMMENT_MUTATION_NAME = /^(?:add|submit|update)\w*(?:Comment|Review)\w*$/;
+const GH_API_OPTION_TAKING_VALUE = /^(?:-[fFHqXpt]|--(?:field|raw-field|header|hostname|input|jq|method|preview|template|cache))$/;
 const GH_BODY_WRITE_METHODS = new Set(["POST", "PATCH", "PUT"]);
 const GH_BODY_FILE_FLAG = /^(?:--body-file|-F|--field|--input)$/;
 const GH_FIELD_FILE_VALUE = /^(?:-F|--field=?)?[^=@\s-][^=@\s]*=@(.+)$/;
@@ -656,10 +660,44 @@ function executedGhArgumentTexts(command) {
   return [...scannedCommand.matchAll(GH_CALL)].map((match) => match[1]);
 }
 
-async function guardProsePost(command, transcriptPath) {
+function ghApiEndpointOf(words) {
+  const apiIndex = words.indexOf("api");
+  for (let index = apiIndex + 1; index < words.length; index += 1) {
+    if (GH_API_OPTION_TAKING_VALUE.test(words[index])) {
+      index += 1;
+      continue;
+    }
+    if (!words[index].startsWith("-")) return words[index].split("?")[0];
+  }
+  return "";
+}
+
+function graphqlMutationsAreAllComments(argumentText, cwd) {
+  const queryFileText = namedBodyFiles(argumentText).map((filePath) => readFileText(path.resolve(cwd, filePath))).join("\n");
+  const documentText = `${argumentText}\n${queryFileText}`.replace(/\b(?:mutation|query)\s+[A-Za-z_]\w*/g, "");
+  const calledFieldNames = [...documentText.matchAll(/\b([A-Za-z_]\w*)\s*\(/g)].map((match) => match[1]);
+  return calledFieldNames.length > 0 && calledFieldNames.every((fieldName) => GH_COMMENT_MUTATION_NAME.test(fieldName));
+}
+
+function ghCallPostsOnlyComments(argumentText, cwd) {
+  if (!ghCallPostsComment(argumentText, cwd)) return false;
+  const words = ghCallWords(argumentText);
+  if (ghPositionalWords(words)[0] !== "api") return true;
+  const endpoint = ghApiEndpointOf(words);
+  if (endpoint === "graphql") return graphqlMutationsAreAllComments(argumentText, cwd);
+  return GH_COMMENT_API_PATH.test(endpoint);
+}
+
+async function guardProsePost(command, transcriptPath, cwd) {
   if (!executedGhArgumentTexts(command).some(ghCallMayPostProse)) return;
-  if (!fs.existsSync(transcriptPath) || (await hasSkillRunInSession(transcriptPath, "writing-in-voice"))) return;
-  denyPreToolUse(VOICE_REASON);
+  if (!fs.existsSync(transcriptPath)) return;
+  if (await hasSkillRunInSession(transcriptPath, "writing-in-voice")) return;
+  const unmaskedCalls = [...maskLiteralHeredocBodies(command.replace(/\\\r?\n/g, " ")).matchAll(GH_CALL)].map((match) => match[1]);
+  const unmaskedProseCalls = unmaskedCalls.filter(ghCallMayPostProse);
+  const isCommentOnly = unmaskedProseCalls.length > 0 && unmaskedProseCalls.every((argumentText) => ghCallPostsOnlyComments(argumentText, cwd));
+  if (!isCommentOnly) denyPreToolUse(VOICE_REASON);
+  if (await hasSkillRunInSession(transcriptPath, "writing-as-agent")) return;
+  denyPreToolUse(AGENT_VOICE_REASON);
 }
 
 function ghCallCreatesPullRequest(argumentText) {
@@ -1031,13 +1069,13 @@ async function main() {
   if (payload.agent_id) allow();
   if (typeof payload.transcript_path !== "string") allow();
   const toolInput = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input : {};
+  const sessionDirectory = typeof payload.cwd === "string" && path.isAbsolute(payload.cwd) ? payload.cwd : process.cwd();
   if (payload.tool_name === "Bash") await guardRawCommit(String(toolInput.command || ""), payload.transcript_path);
-  if (payload.tool_name === "Bash") await guardProsePost(String(toolInput.command || ""), payload.transcript_path);
+  if (payload.tool_name === "Bash") await guardProsePost(String(toolInput.command || ""), payload.transcript_path, sessionDirectory);
   if (payload.tool_name === "Bash") await guardRawPullRequestCreate(String(toolInput.command || ""), payload.transcript_path);
   if (payload.tool_name === "Bash") await guardGlimmervoidHandOff(String(toolInput.command || ""), payload.transcript_path);
-  if (payload.tool_name === "Bash") guardCommentFooter(String(toolInput.command || ""), typeof payload.cwd === "string" && path.isAbsolute(payload.cwd) ? payload.cwd : process.cwd());
+  if (payload.tool_name === "Bash") guardCommentFooter(String(toolInput.command || ""), sessionDirectory);
   if (!isAttendedMainLoopCall(payload) || !fs.existsSync(payload.transcript_path)) allow();
-  const sessionDirectory = typeof payload.cwd === "string" && path.isAbsolute(payload.cwd) ? payload.cwd : process.cwd();
   if (payload.tool_name === "Bash") guardKillSelfMatch(String(toolInput.command || ""));
   if (payload.tool_name === "Bash") await guardSpecFirstForBash(String(toolInput.command || ""), sessionDirectory, payload.transcript_path);
   const gatedFilePaths = fileChangesOf(payload).map((change) => String(change.tool_input.file_path || "")).filter(isSpecGatedPath);
