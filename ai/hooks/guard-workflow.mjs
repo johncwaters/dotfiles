@@ -39,6 +39,9 @@ const GH_PROSELESS_ACTIONS_BY_COMMAND = new Map([
   ["repo", new Set(["view", "list", "clone", "fork", "sync"])],
   ["release", new Set(["view", "list", "download"])],
   ["label", new Set(["list"])],
+  ["secret", new Set(["list"])],
+  ["variable", new Set(["list", "get"])],
+  ["cache", new Set(["list"])],
 ]);
 const GH_PROSELESS_COMMANDS = new Set(["auth", "browse", "config", "extension", "help", "run", "search", "stack", "workflow", "--version", "--help"]);
 const GH_PR_CREATE_ACTIONS = new Set(["create", "new"]);

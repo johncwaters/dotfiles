@@ -645,6 +645,9 @@ test("posting prose with gh is denied until writing-in-voice has run in the sess
     "bash -c 'gh pr comment 1 -b x'",
     'sh -c "gh pr comment 1 -b x"',
     "eval 'gh pr comment 1 -b x'",
+    "gh secret set TOKEN --body x",
+    "gh variable delete REGION",
+    "gh cache delete --all",
   ];
   for (const command of publishingCommands) {
     assert.equal(decisionFor(bashCall(command, withoutVoice)).decision, "deny", command);
@@ -659,6 +662,10 @@ test("posting prose with gh is denied until writing-in-voice has run in the sess
     "gh api --method GET repos/o/r/issues/7/comments -F since=2026-01-01",
     "gh auth status",
     "gh search prs --author @me",
+    "gh secret list -R o/r",
+    "gh variable list",
+    "gh variable get REGION",
+    "gh cache list --limit 5",
     "rg 'gh pr create' docs",
     "cat <<'EOF'\ngh pr create --body x\nEOF",
   ];
