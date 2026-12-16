@@ -50,9 +50,8 @@ export type Design = {
   at?: string;
   states?: string[];
   transitions?: [string, string, string][];
-  board?: MockupBoard;
+  mockups?: string[];
 };
-export type MockupBoard = { id: string; boxes: string[]; pages: string[] };
 export type Node = Goal | NonGoal | Branch | Decision | OpenQuestion | Unit | Design;
 export type EdgeKind = "blocks" | "implements" | "dependsOn" | "deferredBy";
 export type Edge = { from: Node["id"]; kind: EdgeKind; to: Node["id"] };
@@ -108,7 +107,7 @@ const NODE_FIELDS = {
   decision: ["id", "kind", "question", "answer", "why", "source", "evidence", "isConstraint", "lifecycle", "mockup"],
   openQuestion: ["id", "kind", "question", "settledBy"],
   unit: ["id", "kind", "title", "reads", "changes", "checks", "checksWaiver", "serves", "budgetWaiver", "splits", "bet"],
-  design: ["id", "kind", "layer", "title", "code", "at", "states", "transitions", "board"],
+  design: ["id", "kind", "layer", "title", "code", "at", "states", "transitions", "mockups"],
 } satisfies Record<Node["kind"], string[]>;
 const NODE_ID_PATTERNS = {
   goal: /^G1$/,
@@ -263,29 +262,17 @@ function changesUiPath(repoRoot: string, changedPath: string): boolean {
   return directoryHoldsUiFile(resolvedPath);
 }
 
-function validateMockupBoard(value: Record<string, unknown>, subject: string, errors: string[]): void {
-  const boardSubject = `${subject}.board`;
-  if (value.layer !== "behavior") addError(errors, 1, boardSubject, "remove board, which only a behavior layer design carries");
-  const board = value.board;
-  if (!isRecord(board)) {
-    addError(errors, 1, boardSubject, "supply board as { id, boxes, pages }");
+function validateMockupPages(value: Record<string, unknown>, subject: string, errors: string[]): void {
+  const mockupsSubject = `${subject}.mockups`;
+  if (value.layer !== "behavior") addError(errors, 1, mockupsSubject, "remove mockups, which only a behavior layer design carries");
+  const pages = value.mockups;
+  if (!Array.isArray(pages) || pages.length === 0) {
+    addError(errors, 1, mockupsSubject, "supply mockups as a non-empty array of absolute .html paths");
     return;
   }
-  rejectUnknownFields(board, ["id", "boxes", "pages"], boardSubject, errors);
-  requireString(board.id, `${boardSubject}.id`, errors);
-  for (const listField of ["boxes", "pages"] as const) {
-    const entries = board[listField];
-    if (!Array.isArray(entries) || entries.length === 0) {
-      addError(errors, 1, `${boardSubject}.${listField}`, `supply ${listField} as a non-empty array of strings`);
-      continue;
-    }
-    entries.forEach((entry: unknown, entryIndex: number) => requireString(entry, `${boardSubject}.${listField}[${entryIndex}]`, errors));
-  }
-  if (!Array.isArray(board.pages)) return;
-  for (const [pageIndex, page] of board.pages.entries()) {
-    if (typeof page !== "string") continue;
-    const isHtmlFile = path.isAbsolute(page) && page.endsWith(".html") && fs.existsSync(page);
-    if (!isHtmlFile) addError(errors, 1, `${boardSubject}.pages[${pageIndex}]`, `save the mockup as an absolute path to an existing .html file beside the spec, not an image or SVG (got ${page})`);
+  for (const [pageIndex, page] of pages.entries()) {
+    const isHtmlFile = typeof page === "string" && path.isAbsolute(page) && page.endsWith(".html") && fs.existsSync(page);
+    if (!isHtmlFile) addError(errors, 1, `${mockupsSubject}[${pageIndex}]`, `save the mockup as an absolute path to an existing .html file beside the spec, not an image or SVG (got ${page})`);
   }
 }
 
@@ -337,7 +324,7 @@ function validateNodeShape(value: unknown, index: number, errors: string[], comm
     addError(errors, 2, subject, `use ${nodeKind === "goal" ? "G1" : `${NODE_ID_PATTERNS[nodeKind].source[1]}<positive integer>`} for a ${nodeKind} id`);
   }
   for (const field of NODE_FIELDS[nodeKind]) {
-    if (["id", "kind", "reads", "changes", "checks", "checksWaiver", "serves", "evidence", "isConstraint", "budgetWaiver", "splits", "bet", "risk", "criteria", "layer", "at", "upstream", "problem", "lifecycle", "mockup", "code", "states", "transitions", "board"].includes(field)) continue;
+    if (["id", "kind", "reads", "changes", "checks", "checksWaiver", "serves", "evidence", "isConstraint", "budgetWaiver", "splits", "bet", "risk", "criteria", "layer", "at", "upstream", "problem", "lifecycle", "mockup", "code", "states", "transitions", "mockups"].includes(field)) continue;
     requireString(value[field], `${subject}.${field}`, errors);
   }
   if (nodeKind === "goal") {
@@ -366,7 +353,7 @@ function validateNodeShape(value: unknown, index: number, errors: string[], comm
       addError(errors, 1, `${subject}.lifecycle`, "set lifecycle to none, on a decision saying why the feature adds or changes no lifecycle, or omit it");
     }
     if (Object.hasOwn(value, "mockup") && value.mockup !== "none") {
-      addError(errors, 1, `${subject}.mockup`, "set mockup to none, on a decision saying why a UI change has no board mockup, or omit it");
+      addError(errors, 1, `${subject}.mockup`, "set mockup to none, on a decision saying why a UI change has no mockup, or omit it");
     }
     const evidence = typeof value.evidence === "string" ? value.evidence : "";
     const isEvidenceCited = /^\S(?:.*\S)?:[1-9]\d*$/.test(evidence) || citesSource(evidence, commitsCited, false);
@@ -386,7 +373,7 @@ function validateNodeShape(value: unknown, index: number, errors: string[], comm
     }
     if (Object.hasOwn(value, "at")) requireString(value.at, `${subject}.at`, errors);
     if (value.layer === "program" && !Object.hasOwn(value, "at")) addError(errors, 1, `${subject}.at`, "supply at, the path a program design lands in");
-    if (Object.hasOwn(value, "board")) validateMockupBoard(value, subject, errors);
+    if (Object.hasOwn(value, "mockups")) validateMockupPages(value, subject, errors);
     if (value.layer === "machine") {
       validateMachineShape(value, subject, errors);
       return;
@@ -886,10 +873,10 @@ export function validateGraph(value: unknown): string[] {
     addError(errors, 18, "spec.nodes", "add a design node with layer machine (states, transitions, at) for each lifecycle the feature adds or changes, or a decision with lifecycle: none saying why it adds or changes none");
   }
   const changesUi = isSliced && units.some((unit) => unit.changes.some((changedPath) => changesUiPath(spec.repoRoot, changedPath)));
-  const hasBoardMockup = spec.nodes.some((node) => node.kind === "design" && node.layer === "behavior" && node.board !== undefined);
+  const hasMockupPages = spec.nodes.some((node) => node.kind === "design" && node.layer === "behavior" && node.mockups !== undefined);
   const hasNoMockupDecision = spec.nodes.some((node) => node.kind === "decision" && node.mockup === "none");
-  if (isSliced && changesUi && !hasBoardMockup && !hasNoMockupDecision) {
-    addError(errors, 18, "spec.nodes", "add a behavior design with board { id, boxes, pages } holding the HTML mockups shown on the Glimmervoid whiteboard, as subskills/design.md says, or a decision with mockup: none saying why this UI change has none");
+  if (isSliced && changesUi && !hasMockupPages && !hasNoMockupDecision) {
+    addError(errors, 18, "spec.nodes", "add a behavior design with mockups listing the HTML pages shown in the Display pane, as subskills/design.md says, or a decision with mockup: none saying why this UI change has none");
   }
   for (const machine of spec.nodes) {
     if (!isSliced || machine.kind !== "design" || machine.layer !== "machine" || machine.at === undefined) continue;

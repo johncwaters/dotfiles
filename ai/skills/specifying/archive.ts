@@ -32,15 +32,15 @@ function findUnlandedUnitErrors(spec: { repoRoot: string; nodes?: { id: string; 
       : `${unit.id}: no pushed commit carries trailer Ticket: ${slug}/${unit.id}; land it, pass --landed ${unit.id}=<sha> for its pushed commit that lacks the trailer, or archive abandoned`);
 }
 
-type SpecWithBoards = { nodes?: { board?: { pages?: string[] } }[] };
+type SpecWithMockups = { nodes?: { mockups?: string[] }[] };
 
-function withMockupPagesMoved<T extends SpecWithBoards>(spec: T, fromDirectory: string, toDirectory: string): T {
+function withMockupPagesMoved<T extends SpecWithMockups>(spec: T, fromDirectory: string, toDirectory: string): T {
   const movePage = (page: string) => {
     const relativePage = path.relative(fromDirectory, path.resolve(page));
     const isInsideMockups = relativePage !== "" && !relativePage.startsWith("..") && !path.isAbsolute(relativePage);
     return isInsideMockups ? path.join(toDirectory, relativePage) : page;
   };
-  const nodes = (spec.nodes ?? []).map((node) => node.board?.pages ? { ...node, board: { ...node.board, pages: node.board.pages.map(movePage) } } : node);
+  const nodes = (spec.nodes ?? []).map((node) => node.mockups ? { ...node, mockups: node.mockups.map(movePage) } : node);
   return { ...spec, nodes };
 }
 
