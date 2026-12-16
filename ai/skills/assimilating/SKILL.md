@@ -75,7 +75,7 @@ Search dotfiles (`~/.dotfiles/ai/`, `ai/skills/`, `ai/hooks/`, the AGENTS.md fil
 - **Blocked by a rule**: worth taking except for a current rule or limit (the dependency rule, today's scale, a scope line). Name the rule.
 - **Drop**: duplicates a rule, conflicts with an invariant in an AGENTS.md, or only pays off in a setup the carbon unit does not run. Give the reason in a few words.
 
-A language or stack the target lacks is a cost, not a missing setup: such a piece is Adapt, naming the stack and what adopting it takes, or Blocked by a rule, never Drop. Today's sizes and limits describe the present, so they rank a piece and keep it on the list. For each Take and Adapt, grep the landing path's callers and loaders (`grep -rn '<path or skill name>'` across both repos) and write them on its `Touches:` field.
+A language or stack the target lacks is a cost, not a missing setup: such a piece is Adapt, naming the stack and what adopting it takes, or Blocked by a rule; keep Drop for the reasons listed above. Today's sizes and limits describe the present, so they rank a piece and keep it on the list. For each Take and Adapt, grep the landing path's callers and loaders (`grep -rn '<path or skill name>'` across both repos) and write them on its `Touches:` field.
 
 ## Step 5: Probe the assumptions
 

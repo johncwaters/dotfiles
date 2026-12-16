@@ -233,10 +233,13 @@ if [[ "$1" == "install" ]]; then
     packageName="$(cat "$packageSpec.name")"
   fi
   packageVersion=1.0.0
+  if [[ "$packageSpec" == *@latest ]]; then
+    packageVersion=999.0.0
+  fi
   if [[ "$packageName" == "@openai/codex" ]]; then
     packageVersion=0.159.0
   fi
-  if [[ "$packageSpec" == *@latest && -f "$DOTFILES_TEST_STATE/npm-latest-version" ]]; then
+  if [[ "$packageName" == typescript && "$packageSpec" == *@latest && -f "$DOTFILES_TEST_STATE/npm-latest-version" ]]; then
     read -r packageVersion < "$DOTFILES_TEST_STATE/npm-latest-version"
   fi
   printf '%s\n%s\n' "$packageName" "$packageVersion" > "$installedDir/$(encodeName "$packageName")"
