@@ -82,6 +82,11 @@ test("raw git commit and push outside /landing are denied in every command posit
     "cat <<EOF | sh\ngit push origin main\nEOF",
     `node -e 'require("child_process").execSync("git commit -m x")'`,
     `perl -e 'system("git commit -m x")'`,
+    'echo "$(git commit -m x)"',
+    'result="$(git add "my file" && git commit -m done)"',
+    'bash -lc "cd /repo && git push"',
+    'watch -n 5 "git commit -am wip"',
+    'ssh box "cd repo && git push"',
   ]) {
     const { decision, reason } = decisionFor(bashCall(command, transcriptPath));
     assert.equal(decision, "deny", command);
@@ -209,6 +214,17 @@ test("git commit or push inside quoted search text or a literal heredoc body is 
     "cat <<EOF\ngit push is denied\nEOF",
   ]) {
     assert.equal(decisionFor(bashCall(command, transcriptPath)).decision, "allow", command);
+  }
+});
+
+test("double-quoted text holding escaped quotes, a redirect, or git commit is neither a repo write nor a commit", () => {
+  const transcriptPath = writeTranscript([prompt("look around")]);
+  for (const command of [
+    'echo "x \\"a>b\\" y"',
+    'jq -r ".[] | select(.n > 1) | \\"\\(.a) \\(.b)\\"" a.txt',
+    'pgrep -fa "git.*fetch|git-remote|git commit"',
+  ]) {
+    assert.equal(decisionFor(bashCall(command, transcriptPath, { cwd: repository })).decision, "allow", command);
   }
 });
 

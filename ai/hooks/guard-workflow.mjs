@@ -72,6 +72,7 @@ const SPEC_ARCHIVE_RUN = /\bnode\s+(?:-\S+\s+)*\S*specifying\/archive\.ts\s/;
 const INTERPRETER_EVAL_FLAG = String.raw`\b(?:(?:node|nodejs|bun|deno)(?:\s+-\S+)*\s+(?:-[ep]|--eval|--print)|(?:perl|ruby)(?:\s+-\S+)*\s+-\w*[eE]|php(?:\s+-\S+)*\s+-r|osascript(?:\s+-\S+)*\s+-e)`;
 const SHELL_EVALUATES_NEXT_WORD = new RegExp(String.raw`(?:\b(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-c|\beval|\s-c|${INTERPRETER_EVAL_FLAG})\s*$`);
 const SHELL_WORD_ON_LINE = /(?:^|[;&|(\s])(?:\S*\/)?(?:(?:ba|z|da|k)?sh|eval)(?=$|[\s;&|)])/;
+const COMMAND_STRING_RUNNER = /(?:^|\s)(?:\S*\/)?(?:watch|ssh|su|tmux|screen|script|parallel|runuser|flock|nsenter|chroot|docker|kubectl|podman)\b/;
 const HEREDOC = /<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1([^\n]*\n)([\s\S]*?\n)?([ \t]*\2[ \t]*(?=\n|$))/g;
 const PATTERN_KILL_CALL = new RegExp(String.raw`${COMMAND_START}\s*${COMMAND_WRAPPERS}(?:\S*/)?(pkill|pgrep)((?:\s+(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|)\x60'"\\])+)*)`, "gm");
 const KILL_COMMAND_WORD = /(?:^|[\s;&|({\x60])(?:\S*\/)?kill(?=$|[\s;&|)\x60])/m;
@@ -327,7 +328,12 @@ function maskLiteralHeredocBodies(command) {
   });
 }
 
-function maskSingleQuotedText(command) {
+function isRunAsShellCommand(textBeforeQuote) {
+  const currentCommandText = textBeforeQuote.split(/[;&|\n]/).pop();
+  return SHELL_EVALUATES_NEXT_WORD.test(textBeforeQuote) || SHELL_RUNS_NEXT_WORD.test(textBeforeQuote) || COMMAND_STRING_RUNNER.test(currentCommandText);
+}
+
+function maskSingleQuotedText(command, { shouldMaskInertDoubleQuotes = false } = {}) {
   let maskedCommand = "";
   let index = 0;
   let isInsideDoubleQuotes = false;
@@ -336,6 +342,16 @@ function maskSingleQuotedText(command) {
     if (character === "\\") {
       maskedCommand += command.slice(index, index + 2);
       index += 2;
+      continue;
+    }
+    if (character === '"' && shouldMaskInertDoubleQuotes) {
+      const closingIndex = closingQuoteIndex(command, index);
+      if (closingIndex === -1) return maskedCommand + command.slice(index);
+      const quotedWord = command.slice(index, closingIndex + 1);
+      if (/\$\(|`/.test(quotedWord)) return maskedCommand + maskSingleQuotedText(command.slice(index));
+      const isInert = /\s/.test(quotedWord) && !isRunAsShellCommand(maskedCommand);
+      maskedCommand += isInert ? '""' : quotedWord;
+      index = closingIndex + 1;
       continue;
     }
     if (character === '"') isInsideDoubleQuotes = !isInsideDoubleQuotes;
@@ -661,7 +677,7 @@ async function guardRawPullRequestCreate(command, transcriptPath) {
 }
 
 async function guardRawCommit(command, transcriptPath) {
-  const executedText = maskSingleQuotedText(maskLiteralHeredocBodies(command));
+  const executedText = maskSingleQuotedText(maskLiteralHeredocBodies(command), { shouldMaskInertDoubleQuotes: true });
   if (!GIT_COMMIT_OR_PUSH.test(executedText)) return;
   if (isEveryCommitOrPushThrowaway(command)) return;
   const hasLandingRun = fs.existsSync(transcriptPath) && (await hasSkillRunSinceLastPrompt(transcriptPath, LANDING_SKILLS));
@@ -787,7 +803,10 @@ function editedFileWords(commandName, argumentWords, namesExistingPath) {
 function closingQuoteIndex(command, openingIndex) {
   const quote = command[openingIndex];
   for (let index = openingIndex + 1; index < command.length; index += 1) {
-    if (quote === '"' && command[index] === "\\") index += 1;
+    if (quote === '"' && command[index] === "\\") {
+      index += 1;
+      continue;
+    }
     if (command[index] === quote) return index;
   }
   return -1;
