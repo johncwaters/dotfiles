@@ -335,7 +335,7 @@ chmod +x "$darwinStubBin/sudo"
 printf '%s\n' "$darwinHomebrewPrefix/bin/bash" >> "$darwinShellsFile"
 
 darwinInteractiveShell() {
-  env -i HOME="$sandbox" PATH="/usr/bin:/bin" TERM=dumb DOTFILES_PLATFORM=darwin \
+  env -i HOME="$sandbox" PATH="${inheritedPath:-/usr/bin:/bin}" TERM=dumb DOTFILES_PLATFORM=darwin \
     DOTFILES_TEST_STUB_BIN="$darwinStubBin" \
     DOTFILES_TEST_HOMEBREW_PREFIX="$darwinHomebrewPrefix" \
     DOTFILES_TEST_APPLICATIONS_DIRECTORY="$darwinApplicationsDirectory" \
@@ -351,6 +351,9 @@ check "darwin resolves ruff from its Python tools environment" \
   test "$(darwinInteractiveShell 'command -v ruff')" = "$darwinPythonToolsBinDirectory/ruff"
 check "darwin keeps Homebrew bin on PATH" \
   bash -c '[[ ":$1:" == *":$2/bin:"* ]]' _ "$darwinPath" "$darwinHomebrewPrefix"
+pathInheritedWithHomebrewLast="$(inheritedPath="/usr/bin:/bin:$darwinHomebrewPrefix/bin" darwinInteractiveShell 'printf %s "$PATH"')"
+check "darwin moves an inherited trailing Homebrew bin ahead of the system directories" \
+  bash -c '[[ "$1" == *"$2/bin:"*"/usr/bin:/bin" ]]' _ "$pathInheritedWithHomebrewLast" "$darwinHomebrewPrefix"
 check "darwin puts Homebrew sbin on PATH" \
   bash -c '[[ ":$1:" == *":$2/sbin:"* ]]' _ "$darwinPath" "$darwinHomebrewPrefix"
 check "darwin puts the VSCodium CLI directory on PATH" \

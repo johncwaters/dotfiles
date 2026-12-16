@@ -10,10 +10,18 @@ export PROJECTS="${PROJECTS:-$HOME/Projects}"
 source "$DOTFILES/script/lib/platform.sh"
 
 prependToPathOnce() {
-  case ":$PATH:" in
-    *":$1:"*) return 0 ;;
-  esac
-  export PATH="$1:$PATH"
+  local pathEntry
+  local -a pathEntries
+  IFS=: read -r -a pathEntries <<< "$PATH"
+  for pathEntry in "${pathEntries[@]}"; do
+    [[ "$pathEntry" == "$1" ]] && return 0
+    [[ "$pathEntry" == /usr/bin || "$pathEntry" == /bin ]] && break
+  done
+  local pathWithoutDirectory=":$PATH:"
+  pathWithoutDirectory="${pathWithoutDirectory//":$1:"/:}"
+  pathWithoutDirectory="${pathWithoutDirectory#:}"
+  pathWithoutDirectory="${pathWithoutDirectory%:}"
+  export PATH="$1${pathWithoutDirectory:+:$pathWithoutDirectory}"
 }
 
 prependToPathOnce "$HOME/.bun/bin"
