@@ -67,7 +67,7 @@ const UPSTREAM_CLAUSE = /\bUpstream:[ \t]*(.*)$/gm;
 const CHANGE_AT_SOURCE_LABEL = /\(change at the source\)/i;
 const SKILLS_ENDING_SPECIFYING = [...LANDING_SKILLS, "gating-reviews", "reviewing-prs"];
 const NEXT_SUBSKILL_BY_STATUS = { sketch: "grill.md", grilled: "slice.md", sliced: "challenge.md" };
-const RULED_OUT_BY = /\S.*\bruled out by\s+\S/i;
+const RULED_OUT_CLAUSE = /\S.*\bruled out (?:by\s+\S|(?:because|since)\s+\w+\W+\w)/i;
 const SPEC_ARCHIVE_RUN = /\bnode\s+(?:-\S+\s+)*\S*specifying\/archive\.ts\s/;
 const INTERPRETER_EVAL_FLAG = String.raw`\b(?:(?:node|nodejs|bun|deno)(?:\s+-\S+)*\s+(?:-[ep]|--eval|--print)|(?:perl|ruby)(?:\s+-\S+)*\s+-\w*[eE]|php(?:\s+-\S+)*\s+-r|osascript(?:\s+-\S+)*\s+-e)`;
 const SHELL_EVALUATES_NEXT_WORD = new RegExp(String.raw`(?:\b(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-c|\beval|\s-c|${INTERPRETER_EVAL_FLAG})\s*$`);
@@ -162,7 +162,7 @@ function upstreamQuestionReason(unweighedQuestions) {
   const defects = unweighedQuestions.map(({ header, defect }) => `${header} (${defect})`).join("; ");
   return (
     `A /specifying question round must weigh a change at the source, and these questions do not: ${defects}. ` +
-    "Give each one an option whose label carries `(change at the source)` when one is workable, else an `Upstream: <alternative>, ruled out by <evidence>` clause in the question, else an `Upstream: none: <reason>` clause when nothing sits above the choice."
+    "Give each one an option whose label carries `(change at the source)` when one is workable, else an `Upstream: <alternative>, ruled out by <evidence>` (or `because`/`since <reason>`) clause in the question, else an `Upstream: none: <reason>` clause when nothing sits above the choice."
   );
 }
 
@@ -233,8 +233,8 @@ function upstreamLineDefect(upstreamText) {
     if (NO_UPSTREAM.test(upstream)) return null;
     return "its `Upstream: none` clause needs `none: <reason>` with a reason of two or more words";
   }
-  if (RULED_OUT_BY.test(upstream)) return null;
-  return "its Upstream clause names no `ruled out by <evidence>` and is not `none: <reason>`";
+  if (RULED_OUT_CLAUSE.test(upstream)) return null;
+  return "its Upstream clause names no `ruled out by <evidence>`, `ruled out because <reason>`, or `ruled out since <reason>` and is not `none: <reason>`";
 }
 
 function changeAtSourceOptionIndex(question) {

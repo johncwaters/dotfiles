@@ -583,6 +583,12 @@ test("a /specifying question round is denied until every question weighs a chang
   assert.equal(ask(question("Which store?\nUpstream: share the cache ruled out by cache.ts:12", ["Redis", "Postgres"])).decision, "allow");
   assert.match(ask(question("Which store?\nUpstream: share the existing cache", ["Redis", "Postgres"])).reason, /names no `ruled out by <evidence>`/);
   assert.equal(ask(question("Which store?\nUpstream: share the existing cache, ruled out by cache.ts:12", ["Redis", "Postgres"])).decision, "allow");
+  for (const reasonedClause of ["ruled out because the cache evicts on deploy", "ruled out since cache.ts:12 is per-process"]) {
+    assert.equal(ask(question(`Which store?\nUpstream: share the existing cache, ${reasonedClause}`, ["Redis", "Postgres"])).decision, "allow", reasonedClause);
+  }
+  for (const placeholderClause of ["ruled out because", "ruled out because -", "ruled out since ."]) {
+    assert.equal(ask(question(`Which store?\nUpstream: share the existing cache, ${placeholderClause}`, ["Redis", "Postgres"])).decision, "deny", placeholderClause);
+  }
   assert.equal(ask(question("Which store?", ["Fix the cache (change at the source)", "Redis"])).decision, "allow");
   for (const evasiveUpstream of ["none", "n/a", "-", "nothing"]) {
     const evasiveDenial = ask(question(`Which store?\nUpstream: ${evasiveUpstream}`, ["Redis", "Postgres"]));
