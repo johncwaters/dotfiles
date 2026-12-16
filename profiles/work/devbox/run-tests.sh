@@ -11,10 +11,10 @@ scriptDirectory="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 profileName="$(basename -- "$(dirname -- "$scriptDirectory")")"
 source "$scriptDirectory/../../../devbox/lib.sh"
 
-posthogOriginPattern='[:/][Pp]ost[Hh]og/posthog(\.git)?$'
+posthogOriginPattern='[:/][Pp]ost[Hh]og/posthog(-private)?(\.git)?$'
 originUrl="$(git remote get-url origin 2> /dev/null || true)"
 if [[ ! "$originUrl" =~ $posthogOriginPattern ]]; then
-  printf 'run-tests: run it inside a PostHog/posthog checkout\n' >&2
+  printf 'run-tests: run it inside a PostHog/posthog or PostHog/posthog-private checkout\n' >&2
   exit 2
 fi
 localCheckout="$(git rev-parse --show-toplevel)"
@@ -33,17 +33,6 @@ cp -- "$(git -C "$localCheckout" rev-parse --path-format=absolute --git-path ind
 GIT_INDEX_FILE="$scratchIndexPath" git -C "$localCheckout" add -A
 GIT_INDEX_FILE="$scratchIndexPath" git -C "$localCheckout" diff --cached --binary --full-index \
   --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ "$baseCommit" > "$patchPath"
-
-lookupStatus=0
-resolveDevboxWorkspace || lookupStatus=$?
-if ((lookupStatus != 0)); then
-  printf 'run-tests: %s\n' "${devboxSkipReason:-workspace lookup failed}" >&2
-  exit 2
-fi
-if [[ "$devboxWorkspaceStatus" != running ]]; then
-  printf 'run-tests: workspace is %s; run devbox up\n' "$devboxWorkspaceStatus" >&2
-  exit 2
-fi
 
 boxScript="$(
   cat <<'BOX_SCRIPT'
@@ -91,6 +80,29 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false \
   flox activate -d "$boxCheckout" -- bash -c 'exec python -m pytest -n 1 -p no:cacheprovider "$@"' run-tests "$@" < /dev/null 9>&-
 BOX_SCRIPT
 )"
+if [[ -n "${CODER_WORKSPACE_NAME:-}" ]]; then
+  deadlineSeconds="${DEVBOX_SSH_DEADLINE_SECONDS:-1200}"
+  testStatus=0
+  timeout --kill-after=10 "$deadlineSeconds" \
+    bash -c "$boxScript" run-tests "$runName" "$baseCommit" "$devboxSshDeadlinePollSeconds" "$@" < "$patchPath" || testStatus=$?
+  if ((testStatus == 124)); then
+    printf 'run-tests: ran past %s seconds; killed\n' "$deadlineSeconds" >&2
+    exit "$devboxSshDeadlineStatus"
+  fi
+  exit "$testStatus"
+fi
+
+lookupStatus=0
+resolveDevboxWorkspace || lookupStatus=$?
+if ((lookupStatus != 0)); then
+  printf 'run-tests: %s\n' "${devboxSkipReason:-workspace lookup failed}" >&2
+  exit 2
+fi
+if [[ "$devboxWorkspaceStatus" != running ]]; then
+  printf 'run-tests: workspace is %s; run devbox up\n' "$devboxWorkspaceStatus" >&2
+  exit 2
+fi
+
 printf -v quotedBoxScript '%q' "$boxScript"
 quotedPytestArguments=()
 for pytestArgument in "$@"; do
