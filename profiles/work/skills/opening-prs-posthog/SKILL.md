@@ -1,6 +1,6 @@
 ---
 name: opening-prs-posthog
-description: "Extends /opening-prs on a work machine with PostHog's PR conventions, PostHog visual-evidence uploads, and a closing Slack message in #prs-wizard-docs. Use when /opening-prs loads work-machine extensions; invoke /opening-prs instead of this skill."
+description: "Extends /opening-prs on a work machine with PostHog's PR conventions, PostHog visual-evidence uploads, and a closing Slack message for the product area's channel. Use when /opening-prs loads work-machine extensions; invoke /opening-prs instead of this skill."
 ---
 
 # Open PR: PostHog
@@ -17,11 +17,11 @@ Follow [references/visual-evidence.md](references/visual-evidence.md) together w
 
 After the PR is posted, draft a short message for its channel and send it as the carbon unit.
 
-Every PR that needs review is announced in `#prs-wizard-docs`, whatever product area it touches: it is the channel teammates' team-review watchers read.
+When this run opened a new PR or marked a draft ready, and the channel is known (the search below found it, or it is a team PR), post it unasked through the team-review app's `post` command, which sends with the carbon unit's own Slack user token so the message carries no connector footer: write the message to a scratchpad file, find the carbon unit's PostHog/wizard-docs-agents checkout that has `main` checked out, run `git -C <checkout> pull --ff-only`, then run `node <checkout>/team-review/cli.ts post <file>` for a team PR, which sends to `#prs-wizard-docs`, the channel teammates' team-review watchers read, and otherwise `post <channel-id> <file>` with the channel id the search returned. Exit 0 prints `posted <channel-id> <ts>`; report the channel it went to. Use that command instead of the Slack MCP, whose messages carry a "Sent using Claude" footer.
 
-When this run opened a new PR or marked a draft ready, post it unasked through the team-review app's `post` command, which sends with the carbon unit's own Slack user token so the message carries no connector footer: write the message to a scratchpad file, find the carbon unit's PostHog/wizard-docs-agents checkout that has `main` checked out, run `git -C <checkout> pull --ff-only`, then run `node <checkout>/team-review/cli.ts post <file>`, which sends to `#prs-wizard-docs`. Exit 0 prints `posted <channel-id> <ts>`; report the channel it went to. Use that command instead of the Slack MCP, whose messages carry a "Sent using Claude" footer.
+Otherwise, and whenever no checkout is on `main`, the pull fails, or `post` exits non-zero (an older `cli.ts` without `post` exits 2), print the message in a fenced code block so it copies cleanly, with `post`'s one-line reason above it, and leave sending it to the carbon unit. Update mode prints, unless this run marked the draft ready.
 
-Otherwise, and whenever no checkout is on `main`, the pull fails, or `post` exits non-zero (an older `cli.ts` without `post` exits 2), print the message in a fenced code block so it copies cleanly, with `#prs-wizard-docs` and `post`'s one-line reason on the line above it, and leave sending it to the carbon unit. Update mode prints, unless this run marked the draft ready.
+Name the channel, as `#channel-name`, on the line above a printed block. The right channel is the one where PRs for the touched product area already get posted, and that often isn't the carbon unit's own team channel. Find it with the Slack MCP's `slack_search_public`: search the product's name together with `github.com/PostHog`, look at the last two months, and give the carbon unit's own past posts first weight. Name only a channel the search returned. When the search finds none, say so and ask the carbon unit. A team PR needs no search: its channel is `#prs-wizard-docs`. A team PR is one in `PostHog/wizard` or `PostHog/wizard-docs-agents`, a posthog.com docs PR, or a `PostHog/posthog-private` PR touching the knowledge writer.
 
 The team posts PRs as one casual sentence, not a restated PR body, so match that. Write it with `/writing-in-voice`.
 
