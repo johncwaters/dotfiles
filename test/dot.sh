@@ -393,7 +393,7 @@ for cloudRequiredCommand in bash git node; do
 done
 
 bootCloudTenant() {
-  env -i HOME="$cloudHome" PATH="$cloudCommandPath:/usr/bin:/bin" XDG_STATE_HOME="$cloudHome/.local/state" \
+  env -i HOME="$cloudHome" PATH="$cloudCommandPath:/usr/bin:/bin" XDG_STATE_HOME="$cloudHome/.local/state" DOTFILES_PLATFORM=linux \
     DOTFILES_CLONE_URL="$cloudOrigin" NO_COLOR=1 bash "$cloudSeed/bin/dot" --profile cloud 2>&1
 }
 
