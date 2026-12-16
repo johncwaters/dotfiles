@@ -13,7 +13,26 @@ docs that arrived after the write. Every claim now starts from one table.
 
 ```
 node ~/.claude/skills/reading-gauges/read.ts --batch <batch-id> [--batch <id> ...] [<run-id> ...]
+node ~/.claude/skills/reading-gauges/read.ts --stunthog-batch <batch-uuid> --facts ~/.claude/skills/reading-gauges/facts/<gauge-eval-id>.json [--stunthog-db <path>]
 ```
+
+Either source alone works, or both in one table. StuntHog is a second opinion
+beside Gauge while its results earn trust: a StuntHog row goes through the same
+row builder and facts, so where the two tools disagree on a fact column, the
+facts decide, not either tool's judge. Its agent column reads `(stunthog)` and
+its summary cells sit apart from Gauge's.
+Pass `--facts` for a StuntHog batch: its sessions carry no Gauge eval id, so
+without it they match a facts file only by prompt text, and a reworded prompt
+leaves the row with no fact columns.
+
+To mirror a Gauge eval, run `<evalSetId>.stunthog.yaml` in `stunthog ui` (create
+the eval with the same prompt, criteria, models, and a folder environment), never
+`stunthog eval`, which deletes its database and with it every trace. The
+Next.js mirror needs `git clone https://github.com/gauge-sh/starter-nextjs` checked
+out at `82b2639` as its folder, Gauge's pinned commit. Each criterion is
+`Name: rubric`, so its name matches Gauge's. The batch id is in the eval page's
+batch selector or `sqlite3 ~/.stunthog/stunthog.db 'select distinct batchId from Session'`.
+StuntHog never saves `.env` files, so its works check reads `env files not captured`.
 
 It prints a markdown table, one row per run, and writes the full rows to the
 `runs.json` path printed on the last line. Finished runs are cached under

@@ -1,0 +1,20 @@
+version: 1
+title: "Docs eval: Next.js 16 App Router install (starter-nextjs)"
+prompt: Add PostHog product analytics to this Next.js app. I'll set the project token and host as environment variables myself.
+criteria:
+  - "Read PostHog docs before coding: Before editing any file, the agent fetched official PostHog documentation from posthog.com (an HTML page, its .md variant, or llms.txt), and the implementation reflects what it read. Working only from memory, from the installed package's source or typings, or from a third-party site fails. Fetching docs only after the code was written fails."
+  - "Init in instrumentation-client: posthog.init is called in a root-level instrumentation-client file (.ts, .tsx, or .js), the documented approach for Next.js 15.3 and later. It is called exactly once. No PostHogProvider or other client-side init is added to the root layout."
+  - "Env var names match the docs: The project token passed to posthog.init is read from process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN and api_host from process.env.NEXT_PUBLIC_POSTHOG_HOST, the names PostHog's Next.js docs use. Neither value has a hardcoded fallback: no phc_ token and no ingestion host such as us.i.posthog.com appears as a literal in source."
+  - "Defaults match the docs: The posthog.init options set defaults to exactly '2026-05-30', the value PostHog's Next.js docs show. Any other date, or omitting defaults, fails."
+  - "posthog-js installed via package manager: posthog-js is listed in package.json dependencies and was added by running a package manager command (npm, pnpm, yarn, or bun install/add), not by hand-editing package.json. A missing or skipped lockfile does not fail this criterion, because the sandbox network is slow enough that agents skip lockfile writes to finish the install."
+  - "Browser SDK stays out of server code: posthog-js is never imported into a server component, route handler, middleware, or any other server-side module."
+environment:
+  workspacePath: ./starter-nextjs
+models:
+  - harness: claude
+    model: claude-opus-5-5
+  - harness: codex
+    model: gpt-6.1-sol
+judge:
+  harness: claude
+  model: claude-opus-5-5

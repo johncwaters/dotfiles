@@ -2,8 +2,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
-type ReaderOptions = { batchIds: string[]; runIds: string[]; factsPath?: string; cacheRoot: string };
+type ReaderOptions = { batchIds: string[]; runIds: string[]; stunthogBatchIds: string[]; stunthogDatabasePath: string; factsPath?: string; cacheRoot: string };
+type RunSource = "gauge" | "stunthog";
+type LoadedRun = { run: GaugeRun; events: GaugeEvent[]; diff: string; source: RunSource; hasEnvFiles: boolean };
 type GaugeEvent = Record<string, unknown> & { type: string; seq?: number | string; ts?: string };
 type CriterionResult = { name: string; passed: boolean | null };
 type GaugeRun = {
@@ -27,10 +30,10 @@ type Recovery = { checksRun: number; errors: number; queriesAfterFirstError: num
 type DocsRequest = { url: string; bytes: number; format: string };
 type WorksCheck = {
   envNamesInCode: string[]; envNamesMissingFromEnvFiles: string[]; envNamesMissingFromFinalMessage: string[];
-  proxyRoute: "rewrites" | "rewriteRequestPath" | "unrouted" | null;
+  proxyRoute: "rewrites" | "rewriteRequestPath" | "unrouted" | null; hasEnvFiles: boolean;
 };
 type RunRow = {
-  runId: string; batchId: string; promptText: string; mcpDigest: string | null; skillsDigest: string | null;
+  source: RunSource; runId: string; batchId: string; promptText: string; mcpDigest: string | null; skillsDigest: string | null;
   docsTiming: DocsTiming; skillsLoaded: string[]; docsQueries: DocsQuery[]; recovery: Recovery; status: string; isComplete: boolean; agent: string; model: string;
   creditsCharged: number | null; sandboxDocsRequests: DocsRequest[]; mcpDocsSearches: number; webEvents: { kind: string; target: string }[];
   facts: FactReading[]; worksCheck: WorksCheck; docsPagesFetched: string[]; installedPosthogJsVersion: string | null;
@@ -43,15 +46,24 @@ const terminalStatuses = new Set(["SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELED"
 const docsReadCriterionName = "Read PostHog docs before coding";
 const skillDirectory = import.meta.dirname;
 const gaugeIdPattern = /^[a-z0-9]+$/;
+const stunthogIdPattern = /^[0-9a-f-]{36}$/;
 
 function requireGaugeId(id: string, kind: string): string {
   if (!gaugeIdPattern.test(id)) throw new Error(`Invalid ${kind} id ${JSON.stringify(id)}: expected lowercase letters and digits only`);
   return id;
 }
 
+function requireStunthogId(id: string): string {
+  if (!stunthogIdPattern.test(id)) throw new Error(`Invalid StuntHog batch id ${JSON.stringify(id)}: expected a UUID`);
+  return id;
+}
+
 function parseArguments(argumentsList: string[]): ReaderOptions {
   const cacheHome = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
-  const options: ReaderOptions = { batchIds: [], runIds: [], cacheRoot: join(cacheHome, "gauge-reader") };
+  const stunthogDataDirectory = process.env.STUNTHOG_DATA_DIR || join(homedir(), ".stunthog");
+  const options: ReaderOptions = {
+    batchIds: [], runIds: [], stunthogBatchIds: [], stunthogDatabasePath: join(stunthogDataDirectory, "stunthog.db"), cacheRoot: join(cacheHome, "gauge-reader"),
+  };
   for (let index = 0; index < argumentsList.length; index += 1) {
     const argument = argumentsList[index] ?? "";
     if (!argument.startsWith("--")) {
@@ -64,9 +76,11 @@ function parseArguments(argumentsList: string[]): ReaderOptions {
     if (argument === "--batch") options.batchIds.push(requireGaugeId(value, "batch"));
     if (argument === "--facts") options.factsPath = value;
     if (argument === "--cache-dir") options.cacheRoot = value;
-    if (!["--batch", "--facts", "--cache-dir"].includes(argument)) throw new Error(`Unexpected argument: ${argument}`);
+    if (argument === "--stunthog-batch") options.stunthogBatchIds.push(requireStunthogId(value));
+    if (argument === "--stunthog-db") options.stunthogDatabasePath = value;
+    if (!["--batch", "--facts", "--cache-dir", "--stunthog-batch", "--stunthog-db"].includes(argument)) throw new Error(`Unexpected argument: ${argument}`);
   }
-  if (options.batchIds.length + options.runIds.length === 0) throw new Error("Provide --batch <id> or run ids");
+  if (options.batchIds.length + options.runIds.length + options.stunthogBatchIds.length === 0) throw new Error("Provide --batch <id>, --stunthog-batch <id>, or run ids");
   return options;
 }
 
@@ -101,13 +115,16 @@ function listBatchRunIds(batchId: string, cacheRoot: string): string[] {
   return runIds;
 }
 
-function loadRun(runId: string, cacheRoot: string): { run: GaugeRun; events: GaugeEvent[]; diff: string } {
+function loadRun(runId: string, cacheRoot: string): LoadedRun {
   const runDirectory = join(cacheRoot, "runs", requireGaugeId(runId, "run"));
   const runPath = join(runDirectory, "run.json");
   const logPath = join(runDirectory, "log.jsonl");
   const diffPath = join(runDirectory, "diff.patch");
   if (existsSync(runPath) && existsSync(logPath) && existsSync(diffPath)) {
-    return { run: JSON.parse(readFileSync(runPath, "utf8")), events: parseEvents(readFileSync(logPath, "utf8")), diff: readFileSync(diffPath, "utf8") };
+    return {
+      run: JSON.parse(readFileSync(runPath, "utf8")), events: parseEvents(readFileSync(logPath, "utf8")), diff: readFileSync(diffPath, "utf8"),
+      source: "gauge", hasEnvFiles: true,
+    };
   }
   const run = JSON.parse(runGauge(["run", "get", runId, "-o", "json"])) as GaugeRun;
   const log = runGauge(["run", "get", runId, "--logs", "-o", "json"]);
@@ -118,7 +135,121 @@ function loadRun(runId: string, cacheRoot: string): { run: GaugeRun; events: Gau
     writeFileSync(logPath, log);
     writeFileSync(diffPath, diff);
   }
-  return { run, events: parseEvents(log), diff };
+  return { run, events: parseEvents(log), diff, source: "gauge", hasEnvFiles: true };
+}
+
+const stunthogStatuses: Record<string, string> = { completed: "SUCCEEDED", failed: "FAILED", cancelled: "CANCELED" };
+const stunthogAgents: Record<string, string> = { claude: "CLAUDE_CODE", codex: "CODEX_CLI", pi: "PI", opencode: "OPENCODE" };
+const shellToolNames = new Set(["bash", "shell", "command_execution"]);
+const fileEditToolNames = new Set(["write", "edit", "multiedit", "notebookedit", "file_change", "apply_patch"]);
+const webFetchToolNames = new Set(["webfetch", "web_fetch"]);
+const webSearchToolNames = new Set(["websearch", "web_search"]);
+const stunthogWorkspacePrefix = "workspace/";
+const stunthogSkillCopyPattern = /^\.(claude|opencode|agents)\/skills\/eval-\d+\//;
+
+type StunthogSessionRecord = {
+  id: string; batchId: string; harness: string; model: string; status: string; snapshot: string;
+  agentResult: string | null; durationMs: number | null;
+};
+type StunthogToolCallRecord = { callId: string; name: string; source: string; input: string | null; output: string | null; status: string; sequence: number };
+
+function stunthogToolKind(name: string, source: string): string {
+  const toolName = name.toLowerCase();
+  if (source === "mcp") return "mcp";
+  if (source === "web" || webFetchToolNames.has(toolName) || webSearchToolNames.has(toolName)) return "web";
+  if (shellToolNames.has(toolName)) return "shell";
+  if (fileEditToolNames.has(toolName)) return "file_edit";
+  return "other";
+}
+
+function parseJsonColumn(text: string | null): unknown {
+  return text === null ? null : JSON.parse(text);
+}
+
+function listStunthogSessionIds(database: DatabaseSync, batchId: string): string[] {
+  const records = database.prepare(`SELECT "id" FROM "Session" WHERE "batchId" = ? AND "parentSessionId" IS NULL ORDER BY "createdAt", "id"`).all(batchId) as { id: string }[];
+  if (records.length === 0) throw new Error(`No StuntHog sessions in batch ${batchId}`);
+  return records.map((record) => record.id);
+}
+
+type CodexWebSearchItem = { id: string; type: "web_search"; query?: unknown; action?: { type?: unknown } };
+
+function codexWebSearchItemsById(database: DatabaseSync, sessionId: string): Map<string, CodexWebSearchItem> {
+  const records = database.prepare(`SELECT "event" FROM "SessionEvent" WHERE "sessionId" = ? AND "phase" = 'agent' ORDER BY "sequence"`)
+    .all(sessionId) as { event: string }[];
+  const items = records.map((record) => (JSON.parse(record.event) as { item?: CodexWebSearchItem }).item)
+    .filter((item): item is CodexWebSearchItem => item?.type === "web_search" && typeof item.id === "string");
+  return new Map(items.map((item) => [item.id, item]));
+}
+
+function stunthogWebEvent(toolCall: StunthogToolCallRecord, input: unknown, codexItem: CodexWebSearchItem | undefined, callSeq: number): GaugeEvent {
+  const isResultLogged = toolCall.output !== null;
+  if (codexItem) {
+    const kind = codexItem.action?.type === "search" ? "search" : "fetch";
+    const target = stringify(codexItem.query ?? "");
+    return { type: "web_event", seq: callSeq, kind, url: kind === "fetch" ? target : "", query: kind === "search" ? target : "", isResultLogged };
+  }
+  const { url, query } = (input ?? {}) as { url?: unknown; query?: unknown };
+  const kind = webSearchToolNames.has(toolCall.name.toLowerCase()) ? "search" : "fetch";
+  return { type: "web_event", seq: callSeq, kind, url: stringify(url ?? ""), query: stringify(query ?? ""), isResultLogged };
+}
+
+function stunthogEvents(database: DatabaseSync, sessionId: string, finalMessage: string): GaugeEvent[] {
+  const codexItemsById = codexWebSearchItemsById(database, sessionId);
+  const toolCalls = database.prepare(`SELECT "callId", "name", "source", "input", "output", "status", "sequence" FROM "ToolCall"
+    WHERE "sessionId" = ? AND "phase" = 'agent' ORDER BY "sequence"`).all(sessionId) as StunthogToolCallRecord[];
+  const events = toolCalls.flatMap((toolCall): GaugeEvent[] => {
+    const toolKind = stunthogToolKind(toolCall.name, toolCall.source);
+    const codexItem = codexItemsById.get(toolCall.callId);
+    const input = codexItem ?? parseJsonColumn(toolCall.input);
+    const callSeq = toolCall.sequence * 2;
+    const callEvents: GaugeEvent[] = [{ type: "tool_call", seq: callSeq, tool_id: toolCall.callId, name: toolCall.name, tool_kind: toolKind, input }];
+    if (toolKind === "web") callEvents.push(stunthogWebEvent(toolCall, input, codexItem, callSeq));
+    if (toolCall.output === null) return callEvents;
+    return [...callEvents, { type: "tool_result", seq: callSeq + 1, tool_id: toolCall.callId, output: parseJsonColumn(toolCall.output), is_error: toolCall.status === "failed" }];
+  });
+  const lastSeq = toolCalls.length * 2;
+  return [...events, { type: "agent_message", seq: lastSeq, text: finalMessage }];
+}
+
+function stunthogFiles(database: DatabaseSync, sessionId: string, phase: string, pathPrefix: string): Map<string, string> {
+  const records = database.prepare(`SELECT "path", "content" FROM "SessionArtifact" WHERE "sessionId" = ? AND "phase" = ?`)
+    .all(sessionId, phase) as { path: string; content: Uint8Array }[];
+  const decoder = new TextDecoder();
+  return new Map(records.filter((record) => record.path.startsWith(pathPrefix))
+    .filter((record) => !stunthogSkillCopyPattern.test(record.path.slice(pathPrefix.length)))
+    .map((record) => [record.path.slice(pathPrefix.length), decoder.decode(record.content)]));
+}
+
+function addedLinesDiff(inputFiles: Map<string, string>, outputFiles: Map<string, string>): string {
+  return [...outputFiles].flatMap(([path, outputText]) => {
+    const inputText = inputFiles.get(path);
+    if (inputText === outputText) return [];
+    const inputLines = new Set((inputText ?? "").split("\n"));
+    const addedLines = outputText.split("\n").filter((line) => !inputLines.has(line));
+    return [`+++ b/${path}`, ...addedLines.map((line) => `+${line}`)];
+  }).join("\n");
+}
+
+function criterionName(criterionDescription: string): string {
+  return criterionDescription.split(": ")[0] ?? criterionDescription;
+}
+
+function loadStunthogSession(database: DatabaseSync, sessionId: string): LoadedRun {
+  const session = database.prepare(`SELECT "id", "batchId", "harness", "model", "status", "snapshot", "agentResult", "durationMs"
+    FROM "Session" WHERE "id" = ?`).get(sessionId) as StunthogSessionRecord;
+  const snapshot = JSON.parse(session.snapshot) as { evaluation?: { prompt?: string } };
+  const agentResult = parseJsonColumn(session.agentResult) as { text?: string } | null;
+  const decisions = database.prepare(`SELECT "criterionDescription", "passed" FROM "SessionDecision" WHERE "sessionId" = ?`)
+    .all(sessionId) as { criterionDescription: string; passed: number }[];
+  const run: GaugeRun = {
+    id: session.id, batchId: session.batchId, status: stunthogStatuses[session.status] ?? "RUNNING",
+    agent: stunthogAgents[session.harness] ?? session.harness, model: session.model, promptText: snapshot.evaluation?.prompt ?? "",
+    durationMs: session.durationMs ?? undefined, creditsCharged: null,
+    criterionResults: decisions.map((decision) => ({ name: criterionName(decision.criterionDescription), passed: decision.passed === 1 })),
+  };
+  const diff = addedLinesDiff(stunthogFiles(database, sessionId, "input", stunthogWorkspacePrefix), stunthogFiles(database, sessionId, "output", ""));
+  return { run, events: stunthogEvents(database, sessionId, agentResult?.text ?? ""), diff, source: "stunthog", hasEnvFiles: false };
 }
 
 function parseEvents(log: string): GaugeEvent[] {
@@ -203,7 +334,7 @@ function proxyRoute(linesByFile: Map<string, string[]>): WorksCheck["proxyRoute"
   return [...rewriteSources].some((source) => source.startsWith(apiHostPath)) ? "rewrites" : "unrouted";
 }
 
-function checkWorks(diff: string, finalMessage: string): WorksCheck {
+function checkWorks(diff: string, finalMessage: string, hasEnvFiles: boolean): WorksCheck {
   const linesByFile = addedLinesByFile(diff);
   const sourceLines = [...linesByFile].filter(([file]) => sourceFilePattern.test(file)).flatMap(([, lines]) => lines);
   const envNamesInCode = [...namesMatching(sourceLines, /process\.env\.(NEXT_PUBLIC_POSTHOG_[A-Z_]+)/g)];
@@ -214,7 +345,7 @@ function checkWorks(diff: string, finalMessage: string): WorksCheck {
     envNamesInCode,
     envNamesMissingFromEnvFiles: envNamesInCode.filter((name) => envFileNameSets.some((names) => !names.has(name))),
     envNamesMissingFromFinalMessage: envNamesInCode.filter((name) => !finalMessageNames.has(name)),
-    proxyRoute: proxyRoute(linesByFile),
+    proxyRoute: proxyRoute(linesByFile), hasEnvFiles,
   };
 }
 
@@ -288,7 +419,7 @@ function traceProvenance(orderedEvents: GaugeEvent[], value: string, filesWithVa
   let hasSkillLoadBeforeWrite = false;
   for (const event of orderedEvents) {
     if (sequenceOf(event) >= lastWriteSeq) break;
-    if (event.type === "web_event") hasWebEventBeforeWrite = true;
+    if (event.type === "web_event" && event.isResultLogged !== true) hasWebEventBeforeWrite = true;
     if (loadedSkillName(event) !== null) hasSkillLoadBeforeWrite = true;
     if (event.type === "tool_call") {
       const toolCall = { toolInput: stringify(event.input), isMcp: isMcpCall(event) };
@@ -415,7 +546,7 @@ function secondsBetween(timestamps: string[]): number | null {
   return Math.round((Math.max(...times) - Math.min(...times)) / 1000);
 }
 
-function buildRow(run: GaugeRun, events: GaugeEvent[], diff: string, facts: FactsFile | null): RunRow {
+function buildRow({ run, events, diff, source, hasEnvFiles }: LoadedRun, facts: FactsFile | null): RunRow {
   const docsMatcher = facts ? new RegExp(facts.docsUrlPattern) : /posthog\.com\/docs/;
   const networkRequests = events.filter((event) => event.type === "network_request");
   const sandboxDocsRequests = networkRequests
@@ -438,7 +569,7 @@ function buildRow(run: GaugeRun, events: GaugeEvent[], diff: string, facts: Fact
   const expectedValues = facts?.facts.flatMap((fact) => [fact.expected].flat()) ?? [];
   const docsQueries = readDocsQueries(orderedEvents, resultById, expectedValues);
   return {
-    runId: run.id, batchId: run.batchId ?? "-", promptText: run.promptText ?? "",
+    source, runId: run.id, batchId: run.batchId ?? "-", promptText: run.promptText ?? "",
     mcpDigest: harnessDigest(events, "mcp_prepared", "mcp"), skillsDigest: harnessDigest(events, "skills_staged", "skills"),
     docsTiming: readDocsTiming(orderedEvents, docsMatcher, resultById, expectedValues),
     skillsLoaded: [...new Set(orderedEvents.map(loadedSkillName).filter((name): name is string => name !== null))],
@@ -447,7 +578,7 @@ function buildRow(run: GaugeRun, events: GaugeEvent[], diff: string, facts: Fact
     agent: run.agent, model: run.model, creditsCharged: run.creditsCharged ?? null,
     sandboxDocsRequests, mcpDocsSearches, webEvents,
     facts: readFacts(facts, events, diff),
-    worksCheck: checkWorks(diff, finalMessage),
+    worksCheck: checkWorks(diff, finalMessage, hasEnvFiles),
     docsPagesFetched: [...new Set([...sandboxDocsRequests.map((request) => request.url), ...fetchedDocsTargets])],
     installedPosthogJsVersion: installedPosthogJsVersion(diff),
     criteriaPassed: criteria.filter((criterion) => criterion.passed === true).length, criteriaTotal: criteria.length,
@@ -459,6 +590,18 @@ function buildRow(run: GaugeRun, events: GaugeEvent[], diff: string, facts: Fact
     npmWindowSeconds: secondsBetween(npmTimestamps),
     totalSeconds: run.durationMs ? Math.round(run.durationMs / 1000) : null,
   };
+}
+
+function loadStunthogBatches(options: ReaderOptions): LoadedRun[] {
+  if (options.stunthogBatchIds.length === 0) return [];
+  if (!existsSync(options.stunthogDatabasePath)) throw new Error(`No StuntHog database at ${options.stunthogDatabasePath}`);
+  const database = new DatabaseSync(options.stunthogDatabasePath, { readOnly: true });
+  try {
+    return options.stunthogBatchIds.flatMap((batchId) => listStunthogSessionIds(database, batchId))
+      .map((sessionId) => loadStunthogSession(database, sessionId));
+  } finally {
+    database.close();
+  }
 }
 
 function formatBytes(bytes: number): string {
@@ -508,12 +651,22 @@ function recoveryCell(recovery: Recovery): string {
   return `checks ${recovery.checksRun}, errors ${recovery.errors}, queries after error ${recovery.queriesAfterFirstError}`;
 }
 
+function envCellText(check: WorksCheck, envProblems: string[]): string {
+  if (check.envNamesInCode.length === 0) return "env -";
+  if (!check.hasEnvFiles) return "env files not captured";
+  return `env ${envProblems.length ? envProblems.join("; ") : "ok"}`;
+}
+
+function agentLabel(row: RunRow): string {
+  return row.source === "stunthog" ? `${row.agent} (stunthog)` : row.agent;
+}
+
 function worksCell(check: WorksCheck): string {
   const envProblems = [
     ...(check.envNamesMissingFromEnvFiles.length ? [`not in .env: ${check.envNamesMissingFromEnvFiles.join(", ")}`] : []),
     ...(check.envNamesMissingFromFinalMessage.length ? [`not in final message: ${check.envNamesMissingFromFinalMessage.join(", ")}`] : []),
   ];
-  const envCell = check.envNamesInCode.length === 0 ? "env -" : `env ${envProblems.length ? envProblems.join("; ") : "ok"}`;
+  const envCell = envCellText(check, envProblems);
   return `${envCell} / proxy ${check.proxyRoute ?? "-"}`;
 }
 
@@ -557,9 +710,9 @@ function needsTopUp(tally: CellTally): boolean {
 function renderSummary(rows: RunRow[]): string {
   const tallyByCell = new Map<string, CellTally>();
   for (const row of rows) {
-    const cellKey = [row.promptText, row.mcpDigest, row.skillsDigest, row.agent].join(" ");
+    const cellKey = [row.source, row.promptText, row.mcpDigest, row.skillsDigest, row.agent].join(" ");
     const tally = tallyByCell.get(cellKey) ?? {
-      task: taskLabel(row.promptText), setup: setupLabel(row), agent: row.agent, batchIds: new Set<string>(),
+      task: taskLabel(row.promptText), setup: setupLabel(row), agent: agentLabel(row), batchIds: new Set<string>(),
       finishedRuns: 0, runningRuns: 0, factsPassed: 0, factsTotal: 0, runsReachingDocs: 0, criteriaPassed: 0, criteriaTotal: 0,
       creditsTotal: 0, runsWithCredits: 0, docsTimings: new Set<string>(), skillSets: new Set<string>(),
     };
@@ -603,7 +756,7 @@ function renderTable(rows: RunRow[]): string {
     const searches = row.webEvents.filter((event) => event.kind === "search").length;
     const fetches = row.webEvents.filter((event) => event.kind === "fetch").length;
     const cells = [
-      row.runId, `${row.agent} ${row.model}`, row.isComplete ? row.status : `INCOMPLETE ${row.status}`,
+      row.runId, `${agentLabel(row)} ${row.model}`, row.isComplete ? row.status : `INCOMPLETE ${row.status}`,
       docsCell(row.sandboxDocsRequests), String(row.mcpDocsSearches), `${searches}/${fetches}`, ...factNames.map((name) => {
         const fact = row.facts.find((candidate) => candidate.name === name);
         return fact ? factCell(fact) : "-";
@@ -625,12 +778,9 @@ try {
   const options = parseArguments(process.argv.slice(2));
   const runIds = [...options.batchIds.flatMap((batchId) => listBatchRunIds(batchId, options.cacheRoot)), ...options.runIds];
   const factsFiles = loadFactsFiles(options);
-  const rows: RunRow[] = [];
-  for (const runId of runIds) {
-    const { run, events, diff } = loadRun(runId, options.cacheRoot);
-    rows.push(buildRow(run, events, diff, selectFacts(factsFiles, run, options)));
-  }
-  const outputDirectory = join(options.cacheRoot, [...options.batchIds, ...options.runIds].join("+"));
+  const loadedRuns = [...runIds.map((runId) => loadRun(runId, options.cacheRoot)), ...loadStunthogBatches(options)];
+  const rows = loadedRuns.map((loadedRun) => buildRow(loadedRun, selectFacts(factsFiles, loadedRun.run, options)));
+  const outputDirectory = join(options.cacheRoot, [...options.batchIds, ...options.runIds, ...options.stunthogBatchIds].join("+"));
   mkdirSync(outputDirectory, { recursive: true });
   writeFileSync(join(outputDirectory, "runs.json"), `${JSON.stringify(rows, null, 2)}\n`);
   process.stdout.write(`${renderTable(rows)}\nRows: ${join(outputDirectory, "runs.json")}\n`);
