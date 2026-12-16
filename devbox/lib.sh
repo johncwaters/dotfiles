@@ -223,7 +223,7 @@ holdDevboxAgentForward() {
   local heartbeat
   coproc forwardSession {
     SSH_AUTH_SOCK="$forwardedAgentSocket" CODER_SSH_DISABLE_AUTOSTART=true CODER_SSH_USAGE_APP=disable \
-      exec ssh -T -o BatchMode=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "coder.$devboxWorkspaceName" \
+      exec ssh -T -o BatchMode=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -L 3457:127.0.0.1:3457 "coder.$devboxWorkspaceName" \
       'while timeout 10 ssh-add -l >/dev/null 2>&1; do echo alive; sleep 15; done'
   }
   local forwardSessionPid="$forwardSession_PID"
