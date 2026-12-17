@@ -79,7 +79,7 @@ provideCommand osascript
 provideCommand pmset
 provideCommand plutil
 provideCommand killall
-linkCoreUtilities base64 mktemp sed cp cmp chmod
+linkCoreUtilities base64 mktemp sed cp cmp chmod basename
 wallpaperStorePath="$sandbox/Library/Application Support/com.apple.wallpaper/Store/Index.plist"
 mkdir -p "${wallpaperStorePath%/*}"
 : > "$wallpaperStorePath"
@@ -93,8 +93,11 @@ printf '1\n' > "$stubState/defaults/com.apple.loginwindow/TALLogoutSavingState"
 
 runInstallOn() {
   runInStubbedSandbox "$sandbox" DOTFILES_PLATFORM="$1" DOTFILES_PROFILE=work NO_COLOR=1 \
-    bash "$topicDir/install.sh"
+    XDG_DATA_HOME="$sandbox/.local/share" bash "$topicDir/install.sh"
 }
+wallpaperSourcePath="$sandbox/.local/share/dotfiles/posthog-clock.heic"
+mkdir -p "${wallpaperSourcePath%/*}"
+printf 'heic frames\n' > "$wallpaperSourcePath"
 
 printf '\ndesktop topic\n'
 
@@ -127,12 +130,37 @@ check "a darwin rerun sets no wallpaper" logLacks 'set picture'
 check "a darwin rerun runs no sudo" logLacks 'sudo '
 check "a darwin rerun restarts no WallpaperAgent" logLacks 'killall'
 
-rm -f "$wallpaperPath"
-ln -s "$topicDir/posthog-clock.heic" "$wallpaperPath"
+printf 'new heic frames\n' > "$wallpaperSourcePath"
 : > "$commandLog"
 runInstallOn darwin >/dev/null
-check "replacing the old wallpaper symlink restarts WallpaperAgent" logHas 'killall WallpaperAgent'
-check "replacing the old wallpaper symlink leaves a plain file" bash -c 'test -f "$1" && ! test -L "$1"' _ "$wallpaperPath"
+check "a changed wallpaper source restarts WallpaperAgent" logHas 'killall WallpaperAgent'
+check "a changed wallpaper source replaces the copy" cmp -s "$wallpaperSourcePath" "$wallpaperPath"
+
+ln -sf "$wallpaperSourcePath" "$wallpaperPath"
+: > "$commandLog"
+runInstallOn darwin >/dev/null
+check "a wallpaper symlinked to an identical source becomes a plain copy" \
+  bash -c 'test -f "$1" && ! test -L "$1"' _ "$wallpaperPath"
+check "replacing a symlinked wallpaper restarts WallpaperAgent" logHas 'killall WallpaperAgent'
+
+rm -f "$wallpaperSourcePath"
+checkRerunIsQuiet "a missing wallpaper source keeps the installed copy quietly" "$(runInstallOn darwin)"
+check "a missing wallpaper source leaves the installed copy" test -f "$wallpaperPath"
+
+ln -sf "$sandbox/elsewhere.heic" "$wallpaperPath"
+printf 'heic frames\n' > "$sandbox/elsewhere.heic"
+symlinkOnlyStatus=0
+runInstallOn darwin >/dev/null || symlinkOnlyStatus=$?
+check "a symlinked wallpaper with no source warns" test "$symlinkOnlyStatus" -eq 1
+
+rm -f "$wallpaperPath"
+missingWallpaperStatus=0
+missingWallpaperOutput="$(runInstallOn darwin)" || missingWallpaperStatus=$?
+check "no wallpaper anywhere exits with a warning" test "$missingWallpaperStatus" -eq 1
+check "no wallpaper anywhere names where to place it" \
+  outputHas "$missingWallpaperOutput" "$wallpaperSourcePath"
+printf 'heic frames\n' > "$wallpaperSourcePath"
+runInstallOn darwin >/dev/null
 
 rm -f "$stubState/defaults/NSGlobalDomain/NSQuitAlwaysKeepsWindows"
 : > "$stubState/defaults-write-fails"

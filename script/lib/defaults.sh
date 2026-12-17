@@ -1,4 +1,3 @@
-
 plistBuddyCommand() {
   trustedPlatformTestPath "${DOTFILES_TEST_PLISTBUDDY:-}" || printf '/usr/libexec/PlistBuddy\n'
 }

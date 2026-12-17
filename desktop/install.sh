@@ -6,25 +6,7 @@ if [[ -z "${dotfilesRepo:-}" ]]; then
 fi
 # shellcheck source=../script/lib/packages.sh
 source "$dotfilesRepo/script/lib/packages.sh"
-
-convergeDefaultsValue() {
-  local noteLabel="$1"
-  local valueType="$2"
-  local writtenValue="$3"
-  local expectedReadBack="$4"
-  local domainName="$5"
-  local valueKey="$6"
-  local hostScope=("${@:7}")
-  if [[ "$(defaults "${hostScope[@]}" read "$domainName" "$valueKey" 2>/dev/null)" == "$expectedReadBack" ]]; then
-    notePresent "$noteLabel" "$expectedReadBack"
-    return 0
-  fi
-  if ! defaults "${hostScope[@]}" write "$domainName" "$valueKey" "$valueType" "$writtenValue"; then
-    noteWarned "$noteLabel" "defaults write failed"
-    return 1
-  fi
-  noteApplied "$noteLabel" "set to $expectedReadBack"
-}
+source "$dotfilesRepo/script/lib/defaults.sh"
 
 convergeAcPowerSetting() {
   local noteLabel="$1"
@@ -92,17 +74,24 @@ fi
 convergeDefaultsValue "reopen windows at login" -bool false 0 com.apple.loginwindow TALLogoutSavingState
 convergeDefaultsValue "relaunch apps at login" -bool false 0 com.apple.loginwindow LoginwindowLaunchesRelaunchApps
 convergeDefaultsValue "app window restore" -bool false 0 NSGlobalDomain NSQuitAlwaysKeepsWindows
-convergeDefaultsValue "screensaver idle time" -int 600 600 com.apple.screensaver idleTime -currentHost
+convergeDefaultsValue "screensaver idle time" -int 600 600 com.apple.screensaver idleTime currentHost
 convergeAcPowerSetting "display sleep on power" displaysleep 60
 convergeAcPowerSetting "system sleep on power" sleep 1
 
 wallpaperPath="$HOME/Pictures/Wallpapers/posthog-clock.heic"
+wallpaperSourcePath="${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles/posthog-clock.heic"
 wallpaperAgentNeedsRestart=0
-if [[ -L "$wallpaperPath" ]] || ! filesAreIdentical "$dotfilesRepo/desktop/posthog-clock.heic" "$wallpaperPath"; then
-  wallpaperAgentNeedsRestart=1
+wallpaperIsPlainCopy=0
+[[ -f "$wallpaperPath" && ! -L "$wallpaperPath" ]] && wallpaperIsPlainCopy=1
+if [[ ! -f "$wallpaperSourcePath" ]] && ((wallpaperIsPlainCopy == 0)); then
+  noteWarned "wallpaper file" "place the HEIC at $wallpaperSourcePath"
+  finishTopic
 fi
-# WallpaperImageExtension ignores the h24 schedule of a symlinked HEIC and shows frame 0 all day.
-copyEntry "wallpaper file" "desktop/posthog-clock.heic" "$wallpaperPath"
+if [[ -f "$wallpaperSourcePath" ]] && { ((wallpaperIsPlainCopy == 0)) || ! filesAreIdentical "$wallpaperSourcePath" "$wallpaperPath"; }; then
+  wallpaperAgentNeedsRestart=1
+  # WallpaperImageExtension ignores the h24 schedule of a symlinked HEIC and shows frame 0 all day.
+  writePlainFile "wallpaper file" "$wallpaperPath" copied cat -- "$wallpaperSourcePath"
+fi
 convergeScreensaverPicture "$wallpaperPath"
 if ((wallpaperAgentNeedsRestart == 1)); then
   killall WallpaperAgent 2>/dev/null || true
