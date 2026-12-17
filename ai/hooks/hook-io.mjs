@@ -1,5 +1,7 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { declaredAgent, isCodexSessionAttended, normalizePayload } from "./agent-payload.mjs";
 
 export const SPAWN_TOOLS = new Set(["Agent", "Task"]);
@@ -30,11 +32,49 @@ export function allow() {
 }
 
 let payloadAgent = "claude";
+let payloadEventName = "";
+let payloadToolName = "";
+let hookDecision = "allow";
+
+const HOOK_DURATION_LOG_CAP_BYTES = 5 * 1024 * 1024;
+
+function hookDurationLogPath() {
+  const configuredStateHome = process.env.XDG_STATE_HOME;
+  const stateHome = configuredStateHome && path.isAbsolute(configuredStateHome) ? configuredStateHome : path.join(os.homedir(), ".local", "state");
+  return path.join(stateHome, "dotfiles", "hook-durations.tsv");
+}
+
+function appendHookDurationRow(decision) {
+  try {
+    const logPath = hookDurationLogPath();
+    if (!fs.existsSync(path.dirname(logPath))) return;
+    if ((fs.statSync(logPath, { throwIfNoEntry: false })?.size ?? 0) > HOOK_DURATION_LOG_CAP_BYTES) fs.renameSync(logPath, `${logPath}.1`);
+    const fields = [new Date().toISOString(), path.basename(process.argv[1] ?? ""), payloadAgent, payloadEventName, payloadToolName, decision, Math.round(performance.now()), process.pid];
+    fs.appendFileSync(logPath, `${fields.map((field) => String(field).replace(/\s+/g, " ")).join("\t")}\n`);
+  } catch {
+    return;
+  }
+}
+
+function isHookEntryPoint() {
+  try {
+    return Boolean(process.argv[1]) && path.dirname(fs.realpathSync(process.argv[1])) === path.dirname(fs.realpathSync(fileURLToPath(import.meta.url)));
+  } catch {
+    return false;
+  }
+}
+
+if (isHookEntryPoint()) {
+  appendHookDurationRow("started");
+  process.on("exit", () => appendHookDurationRow(hookDecision));
+}
 
 export function readPayload() {
   try {
     const payload = normalizePayload(JSON.parse(fs.readFileSync(0, "utf8")), declaredAgent());
     payloadAgent = payload?.agent ?? "claude";
+    payloadEventName = typeof payload?.hook_event_name === "string" ? payload.hook_event_name : "";
+    payloadToolName = typeof payload?.tool_name === "string" ? payload.tool_name : "";
     return payload;
   } catch {
     return null;
@@ -42,6 +82,7 @@ export function readPayload() {
 }
 
 function decidePreToolUse(permissionDecision, reason) {
+  hookDecision = permissionDecision;
   if (payloadAgent === "agy") {
     process.stdout.write(JSON.stringify({ decision: "deny", reason }));
     process.exit(0);
@@ -59,6 +100,7 @@ function decidePreToolUse(permissionDecision, reason) {
 }
 
 export function blockStop(reason) {
+  hookDecision = "block";
   process.stdout.write(JSON.stringify({ decision: payloadAgent === "agy" ? "continue" : "block", reason }));
   process.exit(0);
 }

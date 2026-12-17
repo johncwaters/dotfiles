@@ -8,6 +8,8 @@ import { commitFile, makeRepo } from "../../skills/landing/test/helpers.ts";
 
 export { cleanup as removeAll } from "../../skills/landing/test/helpers.ts";
 
+process.env.XDG_STATE_HOME = path.join(os.tmpdir(), "hook-test-state-absent");
+
 export const HOOKS_DIRECTORY = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 export function runHook(scriptName, payload, env = {}, cwd = process.cwd(), hookArguments = []) {
