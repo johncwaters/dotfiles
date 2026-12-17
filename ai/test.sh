@@ -539,15 +539,18 @@ check "a converge warns nothing about an agy server agy mcp enable left with no 
   outputLacks "$agyEnabledOutput" "agy MCP posthog"
 runTopicInstall "$stagedTopicDir" personal > /dev/null || true
 check "personal agy mcp_config.json drops the work servers and keeps hand-added ones" agyMcpServersMatch personal
-rm -f "$sandbox/.gemini/config/mcp_config.json"
+: > "$sandbox/.gemini/config/mcp_config.json"
 rm -f "$skillDependencyStubBin/kimi"
 rm -rf "$sandbox/.kimi-code"
 kimilessBin="$sandbox/kimiless-bin"
 mkdir -p "$kimilessBin"
 linkCoreUtilities --into "$kimilessBin" bash basename dirname cat cmp cp chmod find git grep head \
   ln ls mkdir mktemp mv readlink rm rmdir sed stat tail tr uname wc node
-env HOME="$sandbox" DOTFILES_PROFILE=personal NO_COLOR=1 PATH="$skillDependencyStubBin:$kimilessBin" \
-  bash "$stagedTopicDir/install.sh" > /dev/null || true
+emptyAgyConfigOutput="$(env HOME="$sandbox" DOTFILES_PROFILE=personal NO_COLOR=1 PATH="$skillDependencyStubBin:$kimilessBin" \
+  bash "$stagedTopicDir/install.sh")" || true
+check "an empty agy mcp_config.json converges as an empty object instead of warning" \
+  bash -c '! grep -qF "could not read mcp_config.json" <<< "$1" && node -e "process.exit(require(process.argv[1]).mcpServers ? 0 : 1)" "$2"' _ "$emptyAgyConfigOutput" "$sandbox/.gemini/config/mcp_config.json"
+rm -f "$sandbox/.gemini/config/mcp_config.json"
 check "a converge without kimi on PATH leaves ~/.kimi-code absent" test ! -e "$sandbox/.kimi-code"
 lockedSkillCount="$(find "$stagedTopicDir/skills" "$stagedRepo/profiles/work/skills" -mindepth 2 -maxdepth 2 -name package-lock.json | wc -l)"
 check "converge skips npm ci while a skill's installed lock is current" \

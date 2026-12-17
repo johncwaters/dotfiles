@@ -566,7 +566,8 @@ convergeFileMcpServers() {
   # The planner reads an unparseable file as empty and would claim hand-added names before the write fails.
   if [[ -f "$mcpConfigPath" ]] && ! node -e '
 const isPlainObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const mcpConfig = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+const mcpConfigText = require("node:fs").readFileSync(process.argv[1], "utf8");
+const mcpConfig = mcpConfigText.trim() ? JSON.parse(mcpConfigText) : {};
 process.exit(isPlainObject(mcpConfig) && (mcpConfig.mcpServers === undefined || isPlainObject(mcpConfig.mcpServers)) ? 0 : 1)' "$mcpConfigPath" 2>/dev/null; then
     noteWarned "$label" "could not read $configFileName, convergence skipped"
     return 0
@@ -602,7 +603,8 @@ process.exit(isPlainObject(mcpConfig) && (mcpConfig.mcpServers === undefined || 
   if ! node - "$mcpConfigPath" "$stagedPath" "$convergencePlan" 2>/dev/null <<'NODE'
 const fs = require('node:fs');
 const [mcpConfigPath, stagedPath, convergencePlan] = process.argv.slice(2);
-const mcpConfig = fs.existsSync(mcpConfigPath) ? JSON.parse(fs.readFileSync(mcpConfigPath, 'utf8')) : {};
+const mcpConfigText = fs.existsSync(mcpConfigPath) ? fs.readFileSync(mcpConfigPath, 'utf8') : '';
+const mcpConfig = mcpConfigText.trim() ? JSON.parse(mcpConfigText) : {};
 if (!mcpConfig || typeof mcpConfig !== 'object' || Array.isArray(mcpConfig)) process.exit(1);
 mcpConfig.mcpServers ??= {};
 for (const planLine of convergencePlan.split('\n').filter(Boolean)) {
