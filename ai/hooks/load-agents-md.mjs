@@ -352,7 +352,9 @@ function handleSessionStart(payload) {
     fs.rmSync(claimDirectory, { recursive: true, force: true });
   }
   const startDirectory = realPathOrGiven(path.resolve(payload.cwd || process.cwd()));
-  const { repositoryRoot, agentsPaths } = agentsFilesShadowedByClaudeMemory(startDirectory);
+  const { repositoryRoot, agentsPaths } = payload.agent === "codex"
+    ? { repositoryRoot: findRepositoryRoot(startDirectory), agentsPaths: [] }
+    : agentsFilesShadowedByClaudeMemory(startDirectory);
   emitContext("SessionStart", framingFor(payload, repositoryRoot), claimDirectory, agentsPaths, ownershipLineFor(startDirectory));
 }
 

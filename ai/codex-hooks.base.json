@@ -62,6 +62,27 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"{{HOME}}/.claude/hooks/load-agents-md.mjs\" --agent=codex",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"{{HOME}}/.claude/hooks/report-parked-branches.mjs\" --agent=codex",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node \"{{HOME}}/.claude/hooks/retro-reminder.mjs\" --agent=codex",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

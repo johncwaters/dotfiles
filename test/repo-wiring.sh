@@ -233,7 +233,10 @@ check "Glimmervoid wires no shared hook a second time, and every shared Claude h
     const profileWiringPaths = fs.readdirSync(path.join(root, "profiles"))
       .flatMap((profileName) => [`profiles/${profileName}/settings.overlay.json`, `profiles/${profileName}/codex-hooks.json`, `profiles/${profileName}/agy-hooks.json`])
       .filter((relativePath) => fs.existsSync(path.join(root, relativePath)));
-    const CLAUDE_ONLY_HOOKS = new Set(["check-finding-scope.mjs", "load-agents-md.mjs", "report-parked-branches.mjs", "retro-reminder.mjs"]);
+    const HOOKS_SKIPPED_BY_AGENT = {
+      codex: new Set(["check-finding-scope.mjs", "retro-reminder.mjs SessionEnd"]),
+      agy: new Set(["check-finding-scope.mjs", "load-agents-md.mjs", "report-parked-branches.mjs", "retro-reminder.mjs"]),
+    };
     const CLAUDE_TOOL_NAMES = ["Bash", "Write", "Edit", "MultiEdit", "AskUserQuestion", "Agent", "Task", "Read", "Skill"];
     const TOOL_CLASS_BY_CLAUDE_NAME = { Write: "file-edit", Edit: "file-edit", MultiEdit: "file-edit", Agent: "spawn", Task: "spawn" };
     const toolClassOf = (claudeToolName) => TOOL_CLASS_BY_CLAUDE_NAME[claudeToolName] ?? claudeToolName;
@@ -248,11 +251,14 @@ check "Glimmervoid wires no shared hook a second time, and every shared Claude h
     const sharedHookNames = new Set([...sharedWiringPaths, ...profileWiringPaths].flatMap((relativePath) => hookEntries(relativePath).map(({ command }) => hookNameOf(command))).filter(Boolean));
     const isEverySharedHookWiredOnce = JSON.parse(read("glimmervoid/settings.json")).hooks.every(({ command }) => !sharedHookNames.has(hookNameOf(command)));
     const matchedTools = (matcher, toolNames) => (matcher ? toolNames.filter((toolName) => new RegExp(matcher).test(toolName)) : [null]);
-    const claudeEntries = hookEntries("ai/settings.base.json").filter((entry) => !CLAUDE_ONLY_HOOKS.has(hookNameOf(entry.command)));
-    const requiredPairs = new Set(claudeEntries.flatMap((entry) => matchedTools(entry.matcher, CLAUDE_TOOL_NAMES)
-      .map((toolName) => `${hookNameOf(entry.command)} ${entry.event} ${toolName === null ? "-" : toolClassOf(toolName)}`)));
+    const requiredPairsFor = (agent) => new Set(hookEntries("ai/settings.base.json")
+      .filter((entry) => !HOOKS_SKIPPED_BY_AGENT[agent].has(hookNameOf(entry.command)) && !HOOKS_SKIPPED_BY_AGENT[agent].has(`${hookNameOf(entry.command)} ${entry.event}`))
+      .flatMap((entry) => matchedTools(entry.matcher, CLAUDE_TOOL_NAMES)
+        .map((toolName) => `${hookNameOf(entry.command)} ${entry.event} ${toolName === null ? "-" : toolClassOf(toolName)}`)));
+    const hasRequiredPairsForEveryAgent = Object.keys(agentWiringPaths).every((agent) => requiredPairsFor(agent).size > 0);
     const gaps = Object.entries(agentWiringPaths).flatMap(([agent, relativePath]) => {
       const entries = hookEntries(relativePath);
+      const requiredPairs = requiredPairsFor(agent);
       const undeclared = entries.filter((entry) => !entry.command.split(/\s+/).includes(`--agent=${agent}`)).map((entry) => `${relativePath}: ${entry.command} lacks --agent=${agent}`);
       const missing = [...requiredPairs].flatMap((pair) => {
         const [hookName, event, toolClass] = pair.split(" ");
@@ -263,7 +269,7 @@ check "Glimmervoid wires no shared hook a second time, and every shared Claude h
       return [...undeclared, ...missing];
     });
     for (const gap of gaps) console.error(gap);
-    process.exit(isEverySharedHookWiredOnce && requiredPairs.size > 0 && gaps.length === 0 ? 0 : 1);
+    process.exit(isEverySharedHookWiredOnce && hasRequiredPairsForEveryAgent && gaps.length === 0 ? 0 : 1);
   ' "$repoRoot"
 check "the work hooks and their tests live only under the work profile" \
   bash -c 'for hookName in gate-posthog-exec-write require-worktree; do [[ -f "$1/profiles/work/hooks/$hookName.mjs" && -f "$1/profiles/work/hooks/test/$hookName.test.mjs" && ! -e "$1/ai/hooks/$hookName.mjs" && ! -e "$1/ai/hooks/test/$hookName.test.mjs" ]] || exit 1; done' _ "$repoRoot"

@@ -55,18 +55,18 @@ function readAbsolutePathHook(absolutePath, options) {
   return injectedContext(readHookOutput(absolutePath, options));
 }
 
-function sessionStartHook(source, environment = {}) {
+function sessionStartHook(source, environment = {}, hookArguments = []) {
   const payload = { hook_event_name: "SessionStart", source, session_id: `session-${sessionCounter}`, cwd: workspace };
-  return injectedContext(runHook("load-agents-md.mjs", payload, { XDG_STATE_HOME: stateHomeDirectory, ...environment }));
+  return injectedContext(runHook("load-agents-md.mjs", payload, { XDG_STATE_HOME: stateHomeDirectory, ...environment }, process.cwd(), hookArguments));
 }
 
-function sessionStartInCloneOf(remoteUrl) {
+function sessionStartInCloneOf(remoteUrl, hookArguments = []) {
   fs.rmSync(path.join(workspace, ".git"), { recursive: true, force: true });
   spawnSync("git", ["init", "-q", workspace]);
   spawnSync("git", ["-C", workspace, "remote", "add", "origin", remoteUrl]);
   const ownedListPath = path.join(stateHomeDirectory, "owned-repos.txt");
   fs.writeFileSync(ownedListPath, "github.com/me/*\ngithub.com/team/mono:apps/mine/**\n");
-  return sessionStartHook("startup", { DOTFILES_OWNED_REPOS_FILE: ownedListPath });
+  return sessionStartHook("startup", { DOTFILES_OWNED_REPOS_FILE: ownedListPath }, hookArguments);
 }
 
 function readHookWithDeadline(relativePath, deadlineMs) {
@@ -331,6 +331,14 @@ test("oversized import target is skipped so imports inside it do not count", () 
   writeRepoFile("code.go", "package main\n");
 
   assert.match(readHook("code.go"), /ROOT-RULE/);
+});
+
+test("Codex session start carries the ownership line but no AGENTS.md, which Codex loads natively", () => {
+  writeRepoFile("CLAUDE.md", "Read AGENTS.md as the canonical source.\n");
+  writeRepoFile("AGENTS.md", "Codeword ROOT-RULE\n");
+  const codexContext = sessionStartInCloneOf("git@github.com:me/project.git", ["--agent=codex"]);
+  assert.match(codexContext, /^Repo ownership:/);
+  assert.doesNotMatch(codexContext, /ROOT-RULE/);
 });
 
 test("session start names an owned repo, a foreign repo, and the owned paths inside a foreign monorepo", () => {
