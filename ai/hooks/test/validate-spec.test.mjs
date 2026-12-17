@@ -93,9 +93,14 @@ test("a sliced spec is refused until its units are ticket-ready", () => {
     { id: "U3", kind: "unit", title: "Connect validation", reads: [], changes: ["shared-sibling"], checks: [{ run: "node --test" }], serves: [1] },
   );
   spec.edges.push({ from: "U2", kind: "implements", to: "D1" }, { from: "U3", kind: "implements", to: "D1" });
-  assert.equal(denialReason(writeSpec(spec)), "Rule 16: node U1: add a direct or transitive dependsOn path in either direction with U2 to order changes sharing shared/graph.ts");
+  assert.equal(denialReason(writeSpec(spec)), "Rule 16: node U1: add a direct or transitive dependsOn path in either direction with U2 to order changes sharing shared/graph.ts, such as the edge {\"from\":\"U2\",\"kind\":\"dependsOn\",\"to\":\"U1\"}");
   spec.nodes.find((node) => node.id === "U2").changes = ["shared\\graph.ts"];
-  assert.equal(denialReason(writeSpec(spec)), "Rule 16: node U1: add a direct or transitive dependsOn path in either direction with U2 to order changes sharing shared/graph.ts");
+  assert.equal(denialReason(writeSpec(spec)), "Rule 16: node U1: add a direct or transitive dependsOn path in either direction with U2 to order changes sharing shared/graph.ts, such as the edge {\"from\":\"U2\",\"kind\":\"dependsOn\",\"to\":\"U1\"}");
+  spec.nodes.push({ id: "Q1", kind: "openQuestion", question: "Ship it?", settledBy: "The owner." });
+  spec.edges.push({ from: "U1", kind: "deferredBy", to: "Q1" });
+  assert.match(denialReason(writeSpec(spec)), /Rule 16: node U1: .*such as the edge \{"from":"U1","kind":"dependsOn","to":"U2"\}/);
+  spec.nodes.pop();
+  spec.edges.pop();
   spec.edges.push({ from: "U1", kind: "dependsOn", to: "U3" }, { from: "U3", kind: "dependsOn", to: "U2" });
   assertAllowed(writeSpec(spec));
 });

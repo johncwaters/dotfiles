@@ -85,6 +85,13 @@ const RISK_NEUTRAL_PATH = /(^|\/)(test|tests|__tests__|spec)\/|(^|\/)test\.[^./]
 const REPO_PATH_LINE = /([\w./-]+\.[A-Za-z]\w*):\d+/g;
 const CODE_IDENTIFIER = /(?<![\w$])(?:_*[a-z][a-z0-9_]*[A-Z]\w*|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/g;
 const CITATION_FORMS = "path:line, the sha of a commit in repoRoot, a fetched page's URL, or a backticked command with its arguments";
+const CITATION_EXAMPLE = 'such as "evidence": "src/export/index.ts:14" or "evidence": "`git log -3 -- src/export`"';
+
+function titleCutToLimit(title: string): string {
+  const cutTitle = title.slice(0, UNIT_TITLE_LIMIT);
+  const lastSpaceIndex = cutTitle.lastIndexOf(" ");
+  return lastSpaceIndex > 0 ? cutTitle.slice(0, lastSpaceIndex) : cutTitle;
+}
 
 export function oneLine(text: string): string {
   return text.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim();
@@ -357,8 +364,8 @@ function validateNodeShape(value: unknown, index: number, errors: string[], comm
     }
     const evidence = typeof value.evidence === "string" ? value.evidence : "";
     const isEvidenceCited = /^\S(?:.*\S)?:[1-9]\d*$/.test(evidence) || citesSource(evidence, commitsCited, false);
-    if (value.source === "read" && !isEvidenceCited) addError(errors, 1, `${subject}.evidence`, `cite what you read for a read decision: ${CITATION_FORMS}`);
-    if (value.source === "assumed" && !isEvidenceCited) addError(errors, 1, `${subject}.evidence`, `research before assuming: find an outside source with WebSearch, read it with WebFetch (load both through ToolSearch where they are deferred), and cite ${CITATION_FORMS}`);
+    if (value.source === "read" && !isEvidenceCited) addError(errors, 1, `${subject}.evidence`, `cite what you read for a read decision: ${CITATION_FORMS}, ${CITATION_EXAMPLE}`);
+    if (value.source === "assumed" && !isEvidenceCited) addError(errors, 1, `${subject}.evidence`, `research before assuming: find an outside source with WebSearch, read it with WebFetch (load both through ToolSearch where they are deferred), and cite ${CITATION_FORMS}, ${CITATION_EXAMPLE} or "evidence": "https://nodejs.org/api/fs.html"`);
     return;
   }
   if (nodeKind === "branch") {
@@ -386,7 +393,7 @@ function validateNodeShape(value: unknown, index: number, errors: string[], comm
   }
   if (nodeKind !== "unit") return;
   if (typeof value.title === "string" && value.title.length > UNIT_TITLE_LIMIT) {
-    addError(errors, 1, `${subject}.title`, `shorten the title to ${UNIT_TITLE_LIMIT} characters (has ${value.title.length}); a challenge bound belongs in the hand off`);
+    addError(errors, 1, `${subject}.title`, `shorten the title to ${UNIT_TITLE_LIMIT} characters (has ${value.title.length}), such as "title": ${JSON.stringify(titleCutToLimit(value.title))}; a challenge bound belongs in the hand off`);
   }
   for (const field of ["reads", "changes"] as const) {
     const paths = value[field];
@@ -827,8 +834,9 @@ export function validateGraph(value: unknown): string[] {
     }
     for (const [checkIndex, check] of unit.checks.entries()) {
       const normalizedCommand = check.run.replace(/[\t\r\n]/g, " ");
-      if (/[;&|<>$`'"\x00-\x1f\x7f-\x9f]/.test(normalizedCommand)) {
-        addError(errors, 14, `node ${unit.id}.checks[${checkIndex}].run`, "supply one command without shell operators, quotes, or control characters");
+      const shellCharacters = [...new Set(normalizedCommand.match(/[;&|<>$`'"\x00-\x1f\x7f-\x9f]/g) ?? [])];
+      if (shellCharacters.length > 0) {
+        addError(errors, 14, `node ${unit.id}.checks[${checkIndex}].run`, `supply one command without shell operators, quotes, or control characters (found ${JSON.stringify(shellCharacters.join(" "))}); move the pipeline into a committed script and run it, such as "run": "bash scripts/check-${unit.id.toLowerCase()}.sh"`);
       }
       if (REPO_GATE_COMMAND.test(normalizedCommand.trim())) {
         addError(errors, 14, `node ${unit.id}.checks[${checkIndex}].run`, `drop ${oneLine(check.run)}: build.md already runs the repo typecheck, lint and tests; name a check specific to the unit or none`);
@@ -911,7 +919,8 @@ export function validateGraph(value: unknown): string[] {
         const unitPair = unitPairKey(unit.id, otherUnit.id);
         const sharedRepoPath = resolvedSharedRepoPathsByUnitPair.get(unitPair) ?? lexicalSharedRepoPathsByUnitPair.get(unitPair);
         if (sharedRepoPath === undefined) continue;
-        addError(errors, 16, `node ${unit.id}`, `add a direct or transitive dependsOn path in either direction with ${otherUnit.id} to order changes sharing ${sharedRepoPath}`);
+        const [dependentUnit, dependencyUnit] = deferredIds.has(unit.id) && !deferredIds.has(otherUnit.id) ? [unit, otherUnit] : [otherUnit, unit];
+        addError(errors, 16, `node ${unit.id}`, `add a direct or transitive dependsOn path in either direction with ${otherUnit.id} to order changes sharing ${sharedRepoPath}, such as the edge {"from":"${dependentUnit.id}","kind":"dependsOn","to":"${dependencyUnit.id}"}`);
       }
     }
   }
