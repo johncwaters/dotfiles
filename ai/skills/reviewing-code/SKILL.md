@@ -30,7 +30,7 @@ Pin only to an immutable object. Lanes run concurrently for minutes, and `git di
 
 ## Step 2: Find
 
-Run `node ${CLAUDE_SKILL_DIR}/scripts/route-lanes.mjs --review-cmd "$REVIEW_CMD" --repo <repo path> -- <changed files>` (`--all-lanes` when `allLanes`), with the path unquoted so it matches this skill's `allowed-tools` grant in a locked-down review; `${CLAUDE_SKILL_DIR}` is this skill's directory, `~/.claude/skills/reviewing-code`, for an agent that does not substitute it. Exit 2 means an unreadable diff: return `FAILED`. Refused: use `{lanes: ['code'], filesByLane: {code: <changed files>}}`; the workflow router widens it.
+Run `node ${CLAUDE_SKILL_DIR}/scripts/route-lanes.mjs --review-cmd "$REVIEW_CMD" --repo <repo path> -- <changed files>` (`--all-lanes` when `allLanes`), with the path unquoted so it matches this skill's `allowed-tools` grant in a locked-down review; `${CLAUDE_SKILL_DIR}` is this skill's directory, `~/.claude/skills/reviewing-code`, for an agent that does not substitute it. Exit 2 means an unreadable diff: return `FAILED`. Refused: use `{lanes: ['code'], filesByLane: {code: <changed files>}}`.
 
 Call `Workflow({name: 'qa-swarm', args: {reviewCmd, repoPath, context, changedFiles, ruleLanes}})` with its JSON as `ruleLanes`, the caller's context verbatim, and `findingCap: null` when `uncapped`. Always call by `name`: the `Workflow(qa-swarm)` allow rule matches named runs only. To re-run a dead retry under `resumeFromRunId`, pass a new `retryAttemptId`. No Workflow tool and no mapping for one in your tool notes: read `~/.claude/workflows/qa-swarm.js`, spawn its rule lanes in one message, and converge by its rules.
 
@@ -94,7 +94,7 @@ Write the return to `review-<pinned id>.txt` in the scratchpad and name it in `R
 
 `VERDICT` comes first so a caller can gate on one line without parsing the block. `TRUNCATED` names every lane whose findings a cap dropped, or `none`, and it is machine-readable because the caller reports it: nothing afterwards sweeps for the overflow a cap dropped.
 
-The summary states: the pinned tree or SHA range, changed-file set, file and line counts, which lanes degraded, the counts per severity and per disposition, and qa-swarm's `Dropped unproven` count. Then stop. No recommendation about what to do next, and no offer to fix anything.
+The summary states: the pinned tree or SHA range, changed-file set, file and line counts, the counts per severity and per disposition, and qa-swarm's `Dropped unproven` count. Then stop. No recommendation about what to do next, and no offer to fix anything.
 
 ## Token discipline
 
