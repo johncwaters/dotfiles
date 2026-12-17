@@ -12,7 +12,13 @@ const REQUIRED_PROMPT_MARKERS = [
 
 const UNSCOPED_SUBAGENT_TYPES = new Set(["fork", "web-fetch"]);
 
-const SCOPE_TEMPLATE = "Scope:\nOut of scope:\nDefinition of done:";
+const MAX_SCOPE_LINE_LENGTH = 200;
+
+function scopeSkeleton(prompt, missingMarkers) {
+  const firstLine = prompt.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+  const scopeLine = firstLine.slice(0, MAX_SCOPE_LINE_LENGTH);
+  return missingMarkers.map((label) => (label === "Scope:" && scopeLine ? `Scope: ${scopeLine}` : `${label} <fill in>`)).join("\n");
+}
 
 const PIN_HINT =
   'Re-issue the call with an explicit model: "opus" (default coding tier), ' +
@@ -39,7 +45,7 @@ async function main() {
   if (missingMarkers.length > 0)
     denialReasons.push(
       `Subagent spawn prompt is missing required scope markers: ${missingMarkers.join(", ")}\n` +
-        `Use this template:\n${SCOPE_TEMPLATE}`
+        `Add these lines to the prompt, filling each <fill in>:\n${scopeSkeleton(prompt, missingMarkers)}`
     );
 
   const model =

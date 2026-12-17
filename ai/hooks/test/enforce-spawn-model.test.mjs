@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runHook } from "./harness.mjs";
 
-test("spawn prompt missing scope markers and a model is denied once for both", () => {
+test("spawn prompt missing scope markers and a model is denied once for both, with the missing lines prefilled from the prompt", () => {
   const processResult = runHook("enforce-spawn-model.mjs", {
     tool_name: "Agent",
     tool_input: { prompt: "Scope:\nai/hooks" },
@@ -15,9 +15,11 @@ test("spawn prompt missing scope markers and a model is denied once for both", (
   assert.match(output.hookSpecificOutput.permissionDecisionReason, /Definition of done:/);
   assert.match(
     output.hookSpecificOutput.permissionDecisionReason,
-    /Scope:\nOut of scope:\nDefinition of done:/,
+    /\nOut of scope: <fill in>\nDefinition of done: <fill in>/,
   );
   assert.match(output.hookSpecificOutput.permissionDecisionReason, /explicit model pin/);
+  const unscopedProcess = runHook("enforce-spawn-model.mjs", { tool_name: "Agent", tool_input: { prompt: "\nFix the parser in ai/hooks.\nThen report." } });
+  assert.match(JSON.parse(unscopedProcess.stdout).hookSpecificOutput.permissionDecisionReason, /\nScope: Fix the parser in ai\/hooks\.\nOut of scope: <fill in>\nDefinition of done: <fill in>/);
 });
 
 test("fork and web-fetch spawns without scope markers or a model are allowed", () => {
