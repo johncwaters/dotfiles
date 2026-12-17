@@ -1,6 +1,6 @@
 ---
 name: capturing-ui
-description: Captures real UI as evidence: before/after screenshot grids in light and dark, hover-and-click GIFs, and frame-exact MP4 clips of real components on made-up data, with a preview sheet and a downloadable share page. Use when a PR needs screenshots or a recording, a post needs a UI clip, motion needs review on the real app, or asked to "screenshot this", "record a clip", or "show it working".
+description: Captures real UI as evidence: before/after screenshot grids in light and dark, hover-and-click GIFs, frame-exact MP4 clips of real components, and realtime demo videos of the whole app. Use for PR screenshots or recordings, a UI clip, a hero or demo video, "screenshot this", or "show it working".
 ---
 
 # Capturing UI
@@ -27,7 +27,7 @@ Load every `capturing-ui-` extension before capturing; the repo's own screenshot
 
 ## Clips
 
-A clip shows what a still cannot: an animation, a transition, a state change. A demo video of the whole live app is the `recording-demo-videos` skill's job instead. A clip runs the project's real component code and stylesheet on made-up data, excluding mocks and live sessions, because a mock shows something the product does not do and a live session shows the carbon unit's private work.
+A clip shows what a still cannot: an animation, a transition, a state change. A demo video of the whole live app, such as a website hero, follows [subskills/demo-video.md](subskills/demo-video.md) instead. A clip runs the project's real component code and stylesheet on made-up data, excluding mocks and live sessions, because a mock shows something the product does not do and a live session shows the carbon unit's private work.
 
 1. Build a harness directory. Its `index.html` loads the project's real stylesheet and fonts plus one script, bundled with the project's own bundler from an entry file that imports the real component module and exposes a global function per behavior (`window.playScene = (sceneIndex, message) => celebrateMerge(message, scenes[sceneIndex])`). Framing copy and position overrides go only in the harness page, keeping project code unchanged. The recorder serves the directory over loopback, because real stylesheets use root-absolute font and asset URLs that `file://` cannot resolve.
 2. Write `marketing/social/clip.json` and run `node <skill-dir>/scripts/record-clip.mjs --manifest marketing/social/clip.json`. Each scene's `run` is evaluated in the page at that scene's first frame.
