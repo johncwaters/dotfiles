@@ -1205,4 +1205,53 @@ renderJsonTemplate "hook merge probe" "$repoRoot/ai/render-settings.mjs" \
 check "an overlay hook renders alongside the base hook it shares an event with" \
   bash -c 'grep -q "base-only-hook.mjs" "$1" && grep -q "overlay-only-hook.mjs" "$1"' _ "$hookDestination"
 
+source "$repoRoot/script/lib/profile.sh"
+
+checkProfileClaudeSettings() {
+  local profileName="$1"
+  local profileOverlayPath
+  profileOverlayPath="$(node "$repoRoot/ai/profile-config.mjs" "$profileName" settings.overlay.json)"
+  local renderedProfileSettingsPath="$sandbox/rendered-ai-settings.$profileName.json"
+  HOME="$sandbox" node "$repoRoot/ai/render-settings.mjs" \
+    "$repoRoot/ai/settings.base.json" "$profileOverlayPath" \
+    "$renderedProfileSettingsPath" /fixture/home
+  check "the $profileName profile defaults caveman to ultracave" \
+    grep -qF '"CAVEMAN_DEFAULT_MODE": "ultracave"' "$renderedProfileSettingsPath"
+  check "the $profileName profile turns caveman telemetry off because it reports the install ID and IP by default" \
+    grep -qF '"CAVEMAN_TELEMETRY": "0"' "$renderedProfileSettingsPath"
+  check "the $profileName profile enables the caveman plugin" \
+    grep -qF '"caveman@caveman": true' "$renderedProfileSettingsPath"
+  check "the $profileName profile leaves caveman mode to the plugin, which honors CAVEMAN_DEFAULT_MODE since 3.1.0" \
+    bash -c '! grep -qF caveman-ultra.mjs "$1"' _ "$renderedProfileSettingsPath"
+}
+
+for profileJsonPath in "$repoRoot"/profiles/*/profile.json; do
+  readProfileTopics "$profileJsonPath" | grep -qx ai || continue
+  checkProfileClaudeSettings "$(basename -- "$(dirname -- "$profileJsonPath")")"
+done
+
+for sharedWorkFile in AGENTS.md settings.overlay.json hooks skills; do
+  check "work-server inherits work $sharedWorkFile without copying agent additions" \
+    test "$(node "$repoRoot/ai/profile-config.mjs" work-server "$sharedWorkFile")" = \
+    "$repoRoot/profiles/work/$sharedWorkFile"
+done
+
+check "work-server settings equal work settings" \
+  cmp -s "$sandbox/rendered-ai-settings.work.json" "$sandbox/rendered-ai-settings.work-server.json"
+
+check "no profile overlay enables the retired example-org plugin" \
+  bash -c '! grep -qil example-org "$1"/profiles/*/settings.overlay.json' _ "$repoRoot"
+check "the work overlay gates exec writes on every declared MCP server because the plugin that carried the gate is off" \
+  node -e 'const fs=require("fs");const overlay=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const serverNames=Object.keys(JSON.parse(fs.readFileSync(process.argv[2],"utf8")));const gateEntries=(overlay.hooks?.PreToolUse||[]).filter((entry)=>entry.hooks.some((hook)=>hook.command.includes("gate-posthog-exec-write.mjs")));process.exit(serverNames.length>0&&serverNames.every((serverName)=>gateEntries.some((entry)=>new RegExp(entry.matcher).test(`mcp__${serverName}__exec`)))?0:1)' "$repoRoot/profiles/work/settings.overlay.json" "$repoRoot/profiles/work/mcp-servers.json"
+check "the work overlay disables the Cloudflare plugin because its skills went unused, keeping its marketplace known" \
+  node -e 'const overlay=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.exit(overlay.enabledPlugins?.["cloudflare@cloudflare"]===false&&overlay.extraKnownMarketplaces?.cloudflare?.source?.repo==="cloudflare/skills"?0:1)' "$repoRoot/profiles/work/settings.overlay.json"
+check "the work hooks and their tests live only under the work profile" \
+  bash -c 'for hookName in gate-posthog-exec-write require-worktree; do [[ -f "$1/profiles/work/hooks/$hookName.mjs" && -f "$1/profiles/work/hooks/test/$hookName.test.mjs" && ! -e "$1/ai/hooks/$hookName.mjs" && ! -e "$1/ai/hooks/test/$hookName.test.mjs" ]] || exit 1; done' _ "$repoRoot"
+check "work Claude and agy hook commands use the profile hook link, and the worktree guard runs for both" \
+  node -e 'const fs=require("fs");const commandsOf=(file)=>Object.values(JSON.parse(fs.readFileSync(file,"utf8")).hooks).flatMap(entries=>entries.flatMap(entry=>entry.hooks.map(hook=>hook.command)));const claudeCommands=commandsOf(process.argv[1]);const agyCommands=commandsOf(process.argv[2]);const all=[...claudeCommands,...agyCommands];process.exit(all.every(command=>command.includes("/.claude/profile-hooks/"))&&agyCommands.every(command=>command.endsWith("--agent=agy"))&&[claudeCommands,agyCommands].every(commands=>commands.some(command=>command.includes("require-worktree.mjs")))?0:1)' "$repoRoot/profiles/work/settings.overlay.json" "$repoRoot/profiles/work/agy-hooks.json"
+check "no profile overlay owns caveman" \
+  bash -c '! grep -qil caveman "$1"/profiles/*/settings.overlay.json' _ "$repoRoot"
+check "the assistant scopes Telegram itself because a global enable lets any session kill its poller" \
+  bash -c '! grep -qil telegram@claude-plugins-official "$1"/profiles/*/settings.overlay.json' _ "$repoRoot"
+
 reportTopicResults "ai"

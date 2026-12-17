@@ -452,4 +452,23 @@ source "$topicDir/test/serve.sh" || exit 1
 check "settings sync exercises apply, collect and a listening server" \
   "$realNodePath" "$topicDir/test/sync-settings.mjs" "$toolingHome/settings-sync"
 
+check "glimmervoid reads tracked inputs through the checkout root" \
+  bash -c '! grep -q '\''\$dotfilesAlias'\'' "$1/glimmervoid/install.sh"' _ "$repoRoot"
+check "glimmervoid uses the shared JSON merger" \
+  grep -qF 'script/lib/merge-json.mjs' "$repoRoot/glimmervoid/install.sh"
+check "the glimmervoid seed has one shared home token" \
+  bash -c '! grep -q "__HOME__" "$1/glimmervoid/config.example.json" "$1/glimmervoid/settings.json" && grep -q "{{HOME}}" "$1/glimmervoid/settings.json"' \
+  _ "$repoRoot"
+check "glimmervoid has no seed kind selector" \
+  bash -c '! grep -q "glimmervoidSeedInputsFor" "$1/glimmervoid/install.sh"' _ "$repoRoot"
+check "the server profile owns its glimmervoid overlay" \
+  test -f "$repoRoot/profiles/server/glimmervoid.overlay.json"
+check "the glimmervoid topic owns no server overlay" \
+  test ! -e "$repoRoot/glimmervoid/config.server.overlay.json"
+check "the generic glimmervoid seed renderer has no server-only name" \
+  bash -c 'grep -q "^renderGlimmervoidSeed()" "$1/glimmervoid/install.sh" && ! grep -q "renderGlimmervoidServerSeed" "$1/glimmervoid/install.sh"' \
+  _ "$repoRoot"
+check "glimmervoid creates no temporary empty overlay" \
+  bash -c '! grep -q "glimmervoid-empty-overlay" "$1/glimmervoid/install.sh"' _ "$repoRoot"
+
 reportTopicResults "glimmervoid"

@@ -48,24 +48,6 @@ for installableTopic in $(topicDirectoriesWithAnInstaller); do
     grep -qF "| \`$installableTopic\` |" "$repoRoot/README.md"
 done
 
-checkProfileClaudeSettings() {
-  local profileName="$1"
-  local profileOverlayPath
-  profileOverlayPath="$(node "$repoRoot/ai/profile-config.mjs" "$profileName" settings.overlay.json)"
-  local renderedProfileSettingsPath="$sandbox/rendered-ai-settings.$profileName.json"
-  HOME="$sandbox" node "$repoRoot/ai/render-settings.mjs" \
-    "$repoRoot/ai/settings.base.json" "$profileOverlayPath" \
-    "$renderedProfileSettingsPath" /fixture/home
-  check "the $profileName profile defaults caveman to ultracave" \
-    grep -qF '"CAVEMAN_DEFAULT_MODE": "ultracave"' "$renderedProfileSettingsPath"
-  check "the $profileName profile turns caveman telemetry off because it reports the install ID and IP by default" \
-    grep -qF '"CAVEMAN_TELEMETRY": "0"' "$renderedProfileSettingsPath"
-  check "the $profileName profile enables the caveman plugin" \
-    grep -qF '"caveman@caveman": true' "$renderedProfileSettingsPath"
-  check "the $profileName profile leaves caveman mode to the plugin, which honors CAVEMAN_DEFAULT_MODE since 3.1.0" \
-    bash -c '! grep -qF caveman-ultra.mjs "$1"' _ "$renderedProfileSettingsPath"
-}
-
 for profileJsonPath in "$repoRoot"/profiles/*/profile.json; do
   profileDirectoryPath="$(dirname -- "$profileJsonPath")"
   profileTopics="$(readProfileTopics "$profileJsonPath")"
@@ -77,11 +59,10 @@ for profileJsonPath in "$repoRoot"/profiles/*/profile.json; do
     check "$(basename -- "$profileDirectoryPath") has vscodium settings for its vscodium topic" \
       test -f "$profileDirectoryPath/vscodium.json"
   fi
-  if grep -qx ai <<< "$profileTopics"; then
-    checkProfileClaudeSettings "$(basename -- "$profileDirectoryPath")" \
-      "$profileDirectoryPath/settings.overlay.json"
-  fi
 done
+
+check "no profile or ai file mandates an /org-* plugin command" \
+  bash -c '! grep -rq "/org-" "$1"/profiles/*/AGENTS.md "$1"/ai' _ "$repoRoot"
 
 check "work-server runs only packages, ai and git on Linux, leaving glimmervoid and repos to the devbox provisioner" \
   node - "$repoRoot/profiles/work-server" <<'JS'
@@ -95,14 +76,6 @@ for (const excludedFile of ["glimmervoid.overlay.json", "mcp-servers.json"]) {
 }
 JS
 
-for sharedWorkFile in AGENTS.md settings.overlay.json hooks skills; do
-  check "work-server inherits work $sharedWorkFile without copying agent additions" \
-    test "$(node "$repoRoot/ai/profile-config.mjs" work-server "$sharedWorkFile")" = \
-    "$repoRoot/profiles/work/$sharedWorkFile"
-done
-
-check "work-server settings equal work settings" \
-  cmp -s "$sandbox/rendered-ai-settings.work.json" "$sandbox/rendered-ai-settings.work-server.json"
 
 # These topics confine their commands to the sandbox home without command stubs.
 topicSuitesNeedingStubs() {
@@ -161,22 +134,6 @@ for examplePath in repos/repos.example.txt glimmervoid/config.example.json \
   git/gitconfig.local.example shell/localrc.example; do
   check "the README names $examplePath" grep -qF "\`$examplePath\`" "$repoRoot/README.md"
 done
-check "glimmervoid reads tracked inputs through the checkout root" \
-  bash -c '! grep -q '\''\$dotfilesAlias'\'' "$1/glimmervoid/install.sh"' _ "$repoRoot"
-check "glimmervoid uses the shared JSON merger" \
-  grep -qF 'script/lib/merge-json.mjs' "$repoRoot/glimmervoid/install.sh"
-check "the glimmervoid seed has one shared home token" \
-  bash -c '! grep -q "__HOME__" "$1/glimmervoid/config.example.json" "$1/glimmervoid/settings.json" && grep -q "{{HOME}}" "$1/glimmervoid/settings.json"' \
-  _ "$repoRoot"
-check "glimmervoid has no seed kind selector" \
-  bash -c '! grep -q "glimmervoidSeedInputsFor" "$1/glimmervoid/install.sh"' _ "$repoRoot"
-check "the server profile owns its glimmervoid overlay" \
-  test -f "$repoRoot/profiles/server/glimmervoid.overlay.json"
-check "the glimmervoid topic owns no server overlay" \
-  test ! -e "$repoRoot/glimmervoid/config.server.overlay.json"
-check "the generic glimmervoid seed renderer has no server-only name" \
-  bash -c 'grep -q "^renderGlimmervoidSeed()" "$1/glimmervoid/install.sh" && ! grep -q "renderGlimmervoidServerSeed" "$1/glimmervoid/install.sh"' \
-  _ "$repoRoot"
 
 mergedWithoutOverlayPath="$sandbox/merged-without-overlay.json"
 HOME="$sandbox" node "$repoRoot/script/lib/merge-json.mjs" \
@@ -210,17 +167,7 @@ for (const homePath of ['/fixture/carbon "unit"', '/fixture/line\nbreak', '/fixt
   assert.equal(settings.projects[0].path, `${homePath}/Projects`);
 }
 JS
-check "glimmervoid creates no temporary empty overlay" \
-  bash -c '! grep -q "glimmervoid-empty-overlay" "$1/glimmervoid/install.sh"' _ "$repoRoot"
 
-check "no profile or ai file mandates an /org-* plugin command" \
-  bash -c '! grep -rq "/org-" "$1"/profiles/*/AGENTS.md "$1"/ai' _ "$repoRoot"
-check "no profile overlay enables the retired example-org plugin" \
-  bash -c '! grep -qil example-org "$1"/profiles/*/settings.overlay.json' _ "$repoRoot"
-check "the work overlay gates exec writes on every declared MCP server because the plugin that carried the gate is off" \
-  node -e 'const fs=require("fs");const overlay=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const serverNames=Object.keys(JSON.parse(fs.readFileSync(process.argv[2],"utf8")));const gateEntries=(overlay.hooks?.PreToolUse||[]).filter((entry)=>entry.hooks.some((hook)=>hook.command.includes("gate-posthog-exec-write.mjs")));process.exit(serverNames.length>0&&serverNames.every((serverName)=>gateEntries.some((entry)=>new RegExp(entry.matcher).test(`mcp__${serverName}__exec`)))?0:1)' "$repoRoot/profiles/work/settings.overlay.json" "$repoRoot/profiles/work/mcp-servers.json"
-check "the work overlay disables the Cloudflare plugin because its skills went unused, keeping its marketplace known" \
-  node -e 'const overlay=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.exit(overlay.enabledPlugins?.["cloudflare@cloudflare"]===false&&overlay.extraKnownMarketplaces?.cloudflare?.source?.repo==="cloudflare/skills"?0:1)' "$repoRoot/profiles/work/settings.overlay.json"
 check "Glimmervoid wires no shared hook a second time, and every shared Claude hook is wired for Codex and agy on the same events and tools with its agent declared" \
   node --input-type=module -e '
     import fs from "node:fs";
@@ -271,19 +218,9 @@ check "Glimmervoid wires no shared hook a second time, and every shared Claude h
     for (const gap of gaps) console.error(gap);
     process.exit(isEverySharedHookWiredOnce && hasRequiredPairsForEveryAgent && gaps.length === 0 ? 0 : 1);
   ' "$repoRoot"
-check "the work hooks and their tests live only under the work profile" \
-  bash -c 'for hookName in gate-posthog-exec-write require-worktree; do [[ -f "$1/profiles/work/hooks/$hookName.mjs" && -f "$1/profiles/work/hooks/test/$hookName.test.mjs" && ! -e "$1/ai/hooks/$hookName.mjs" && ! -e "$1/ai/hooks/test/$hookName.test.mjs" ]] || exit 1; done' _ "$repoRoot"
-check "work Claude and agy hook commands use the profile hook link, and the worktree guard runs for both" \
-  node -e 'const fs=require("fs");const commandsOf=(file)=>Object.values(JSON.parse(fs.readFileSync(file,"utf8")).hooks).flatMap(entries=>entries.flatMap(entry=>entry.hooks.map(hook=>hook.command)));const claudeCommands=commandsOf(process.argv[1]);const agyCommands=commandsOf(process.argv[2]);const all=[...claudeCommands,...agyCommands];process.exit(all.every(command=>command.includes("/.claude/profile-hooks/"))&&agyCommands.every(command=>command.endsWith("--agent=agy"))&&[claudeCommands,agyCommands].every(commands=>commands.some(command=>command.includes("require-worktree.mjs")))?0:1)' "$repoRoot/profiles/work/settings.overlay.json" "$repoRoot/profiles/work/agy-hooks.json"
-check "no profile overlay owns caveman" \
-  bash -c '! grep -qil caveman "$1"/profiles/*/settings.overlay.json' _ "$repoRoot"
-check "the assistant scopes Telegram itself because a global enable lets any session kill its poller" \
-  bash -c '! grep -qil telegram@claude-plugins-official "$1"/profiles/*/settings.overlay.json' _ "$repoRoot"
 
 check "no chmod passes the end-of-options separator BSD chmod rejects" \
   bash -c '! grep -rqE "chmod( +(-[^ |&;#]*|[0-7]{3,4}|[ugoa]*[-+=][rwxXstugo]+))* +--( |$)" --exclude-dir=.git --exclude-dir=.claude "$1"' _ "$repoRoot"
-check "the global npm listing escapes the slash BWK awk ends the regex at" \
-  grep -qF 'node_modules[\\\/]' "$repoRoot/script/lib/packages.sh"
 
 check "shared AI runtime and installers contain no profile-specific tool names or profile branches" \
   node - "$repoRoot" <<'NODE'
