@@ -20,7 +20,7 @@ sandboxTemp="$sandbox/tmp"
 
 mkdir -p "$stubState/package-commands" \
   "$stubState/npm-installed" "$stubState/flatpak-installed" "$stubState/cask-installed" \
-  "$stubState/python-modules" \
+  "$stubState/python-modules" "$stubState/pip-installed" \
   "$sandboxTemp"
 
 coreUtilities=(
@@ -318,11 +318,21 @@ if [[ "${1:-}" == "-c" ]]; then
   [[ -f "$moduleDir/$moduleName" ]]
   exit $?
 fi
+if [[ "${1:-}" == "-m" && "${2:-}" == "pip" && "${3:-}" == "show" ]]; then
+  [[ -f "$DOTFILES_TEST_STATE/pip-installed/${4:-}" ]] || exit 1
+  printf 'Name: %s\nLocation: %s\n' "$4" "$(cat "$DOTFILES_TEST_STATE/pip-installed/$4")"
+  exit 0
+fi
+if [[ "${1:-}" == "-m" && "${2:-}" == "pip" && "${3:-}" == "uninstall" ]]; then
+  [[ "$*" == *--break-system-packages* && -f "$DOTFILES_TEST_STATE/pip-predates-break-system-packages" ]] && exit 2
+  rm -f "$DOTFILES_TEST_STATE/pip-installed/${*: -1}"
+  exit 0
+fi
 if [[ "${1:-}" == "-m" && "${2:-}" == "pip" && "${3:-}" == "install" ]]; then
   if [[ "$*" == *" --upgrade "* && -f "$DOTFILES_TEST_STATE/pip-upgrade-fails" ]]; then
     exit 1
   fi
-  if [[ "$*" == *" pyyaml" && "$*" != *" --user "* \
+  if [[ "$*" == *" uv" && "$*" != *" --user "* \
     && "$0" != "$HOME/.local/share/dotfiles/python-tools/"* ]]; then
     exit 1
   fi
@@ -459,10 +469,13 @@ mapPackageToCommands python3 "python3"
 
 mkdir -p "$stubState/pip-modules"
 printf 'ruff\n' > "$stubState/pip-modules/ruff"
-printf 'yaml\n' > "$stubState/pip-modules/pyyaml"
 printf 'uv\n' > "$stubState/pip-modules/uv"
 
 printf 'glissa\n' > "$stubState/npm-installed/glissa"
+printf 'postiz\n2.0.29\n' > "$stubState/npm-installed/postiz"
+printf '%s/.local/lib/python3/site-packages\n' "$sandbox" > "$stubState/pip-installed/pyyaml"
+: > "$stubState/pip-predates-break-system-packages"
+mkdir -p "$sandbox/.npm-global/lib/node_modules/@xai-official"
 
 runInstall() {
   runInStubbedSandbox "$sandbox" \
@@ -691,16 +704,19 @@ check "the npm prefix moves to the per account one" logHas "npm config set prefi
 check "~/.bashrc keeps ~/.local/bin on PATH" grep -q '\.local/bin' "$sandbox/.bashrc"
 check "~/.bashrc keeps the npm prefix on PATH" grep -q '\.npm-global/bin' "$sandbox/.bashrc"
 
-for wantedNpmPackage in @ast-grep/napi @biomejs/biome @earendil-works/pi-coding-agent \
-  @openai/codex mcp-remote postiz typescript typescript-language-server; do
+for wantedNpmPackage in @biomejs/biome @openai/codex mcp-remote typescript typescript-language-server; do
   check "$wantedNpmPackage is installed globally" logHas "npm install -g $wantedNpmPackage"
 done
 check "the installed glissa runtime is never uninstalled" logLacks "uninstall -g glissa"
+check "a retired npm global is uninstalled" logHas "npm uninstall -g postiz"
+check "a retired pip package in the user site is uninstalled" test ! -e "$stubState/pip-installed/pyyaml"
+check "the retired @xai-official scope directory is removed" test ! -e "$sandbox/.npm-global/lib/node_modules/@xai-official"
+printf '/usr/lib/python3/dist-packages\n' > "$stubState/pip-installed/pyyaml"
 
 check "ruff is installed with noninteractive pip" logHas "pip install --quiet --no-input ruff"
-check "pyyaml first uses noninteractive pip" logHas "pip install --quiet --no-input pyyaml"
-check "pyyaml retry uses noninteractive pip" \
-  logHas "pip install --quiet --no-input --user --break-system-packages pyyaml"
+check "uv first uses noninteractive pip" logHas "pip install --quiet --no-input uv"
+check "uv retry uses noninteractive pip" \
+  logHas "pip install --quiet --no-input --user --break-system-packages uv"
 
 check "no command was refused for reaching outside the stubs" logLacks "sudo refused"
 check "systemd is never touched" logLacks "systemctl "
@@ -793,7 +809,7 @@ check "a profile that varies the groups exits clean" test "$workRunStatus" -eq 0
 check "the work profile installs biome through npm-globals" logHas "npm install -g @biomejs/biome"
 check "the work profile installs no system package" logLacks "install -y"
 check "the work profile installs no flatpak" logLacks "flatpak install"
-check "switching to work removes the personal model CLI" logHas "npm uninstall -g @earendil-works/pi-coding-agent"
+check "a retired pip package the system owns is left alone" test -e "$stubState/pip-installed/pyyaml"
 check "switching to work removes the personal MCP proxy" logHas "npm uninstall -g mcp-remote"
 check "the work profile skips casks without warning on linux" \
   outputMatches "$workRunOutput" '\[ -- \].*casks.*skipped, requires macOS'

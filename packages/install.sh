@@ -696,6 +696,28 @@ ensurePythonPackage() {
   noteWarned "$packageName" "pip install failed"
 }
 
+removeRetiredPythonTools() {
+  local pythonCommand="$1"
+  local packageName
+  local installedLocation
+  local uninstallCommand
+  while read -r packageName; do
+    installedLocation="$("$pythonCommand" -m pip show "$packageName" 2>/dev/null | sed -n 's/^Location: //p')"
+    [[ "$installedLocation" == "$HOME"/* ]] || continue
+    noteStarting "$packageName" "pip uninstall"
+    uninstallCommand=("$pythonCommand" -m pip uninstall --yes --quiet "$packageName")
+    if "${uninstallCommand[@]}" </dev/null >/dev/null 2>&1; then
+      noteApplied "$packageName" "removed"
+      continue
+    fi
+    if ! isDarwin && "${uninstallCommand[@]}" --break-system-packages </dev/null >/dev/null 2>&1; then
+      noteApplied "$packageName" "removed"
+      continue
+    fi
+    noteWarned "$packageName" "pip uninstall failed"
+  done < <(readPackageList "$packagesDirectory/python-tools-remove.txt")
+}
+
 pythonToolsEnvironmentNeedsRebuild() {
   local environmentPython="$1/bin/python3"
   local interpreterItWouldBeBuiltFrom="$2"
@@ -741,6 +763,7 @@ installPythonTools() {
     fi
     ensurePythonPackage "$pythonCommand" "$moduleName" "$packageName"
   done < <(readPackageList "$packagesDirectory/python-tools.txt")
+  removeRetiredPythonTools "$pythonCommand"
 }
 
 # The nightly converge has no sudo, so apt upgrades run from the root apt-daily-upgrade timer through unattended-upgrades.

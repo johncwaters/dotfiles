@@ -1,0 +1,7 @@
+@ast-grep/napi
+@earendil-works/pi-coding-agent
+@github/copilot
+@google/gemini-cli
+@moonshot-ai/kimi-code
+@qwen-code/qwen-code
+postiz
