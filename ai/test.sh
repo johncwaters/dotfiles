@@ -29,6 +29,27 @@ workSkillNames=()
 for workSkillManifestPath in "$repoRoot"/profiles/work/skills/*/SKILL.md; do
   workSkillNames+=("$(basename -- "$(dirname -- "$workSkillManifestPath")")")
 done
+everySkillIsAbsent() {
+  local skillsDirectory="$1" skillName
+  shift
+  for skillName in "$@"; do
+    [[ ! -e "$skillsDirectory/$skillName" && ! -L "$skillsDirectory/$skillName" ]] || { printf 'present: %s\n' "$skillName" >&2; return 1; }
+  done
+}
+everySkillIsALink() {
+  local skillsDirectory="$1" skillName
+  shift
+  for skillName in "$@"; do
+    [[ -L "$skillsDirectory/$skillName" ]] || { printf 'not a link: %s\n' "$skillName" >&2; return 1; }
+  done
+}
+everySkillLinksInto() {
+  local skillsDirectory="$1" targetDirectory="$2" skillName
+  shift 2
+  for skillName in "$@"; do
+    [[ -L "$skillsDirectory/$skillName" && "$(readlink -- "$skillsDirectory/$skillName")" == "$targetDirectory/$skillName" ]] || { printf 'wrong link: %s\n' "$skillName" >&2; return 1; }
+  done
+}
 profileDependencySkillPath="$stagedRepo/profiles/work/skills/locked-profile-skill-test"
 mkdir -p "$profileDependencySkillPath"
 printf '{}\n' > "$profileDependencySkillPath/package-lock.json"
@@ -208,10 +229,8 @@ printf '{"version":"2.6.5"}\n' > "$sandbox/npm-global/lib/node_modules/@biomejs/
 engineRepairOutput="$(runTopicInstall "$stagedTopicDir")" || true
 check "the converge reinstalls a syntax engine that cannot start, at its installed version, until it starts" \
   outputHas "$engineRepairOutput" "reinstalled @biomejs/biome@2.6.5"
-for skillName in "${workSkillNames[@]}"; do
-  check "personal profile leaves work skill $skillName absent" \
-    bash -c '[[ ! -e "$1" && ! -L "$1" ]]' _ "$sandbox/.claude/skills/$skillName"
-done
+check "personal profile leaves every work skill absent" \
+  everySkillIsAbsent "$sandbox/.claude/skills" "${workSkillNames[@]}"
 check "personal profile installs no work skill dependencies" \
   bash -c '! grep -qF /profiles/work/skills/ "$1"' _ "$skillDependencyLog"
 check "converge installs a skill's locked dependencies from inside its directory because npm 11 ci --prefix from elsewhere reports the skill missing from its own lock" \
@@ -363,11 +382,8 @@ check "all work hooks resolve imports through the installed symlink" \
   bash -c 'for hookName in gate-posthog-exec-write require-worktree; do env HOME="$1" node "$1/.claude/profile-hooks/$hookName.mjs" <<< "{\"tool_name\":\"unrelated\",\"tool_input\":{}}" || exit 1; done' _ "$sandbox"
 check "work renders its worktree guard into agy's hooks beside the shared ones" \
   bash -c 'grep -qF "profile-hooks/require-worktree.mjs\\\" --agent=agy" "$1" && grep -qF "hooks/edit-judge.mjs" "$1"' _ "$sandbox/.gemini/config/hooks.json"
-for skillName in "${workSkillNames[@]}"; do
-  check "work profile links skill $skillName through the alias" \
-    bash -c '[[ -L "$1" && "$(readlink -- "$1")" == "$2" ]]' _ \
-    "$sandbox/.claude/skills/$skillName" "$sandbox/.dotfiles/profiles/work/skills/$skillName"
-done
+check "work profile links every work skill through the alias" \
+  everySkillLinksInto "$sandbox/.claude/skills" "$sandbox/.dotfiles/profiles/work/skills" "${workSkillNames[@]}"
 check "work profile installs its skill's locked dependencies inside its directory" \
   grep -qx "npm ci --omit=dev in .*/profiles/work/skills/locked-profile-skill-test" "$skillDependencyLog"
 check "work adds posthog with no consumer header and preserves unmanaged runtime state" \
@@ -583,11 +599,8 @@ for skillName in "${workSkillNames[@]}"; do
   ln -s "$sandbox/.dotfiles/ai/skills/$skillName" "$skillsPath/$skillName"
 done
 runTopicInstall "$stagedTopicDir" work > /dev/null
-for skillName in "${workSkillNames[@]}"; do
-  check "work profile migrates the former shared skill $skillName" \
-    bash -c '[[ -L "$1" && "$(readlink -- "$1")" == "$2" ]]' _ \
-    "$skillsPath/$skillName" "$sandbox/.dotfiles/profiles/work/skills/$skillName"
-done
+check "work profile migrates every former shared work skill" \
+  everySkillLinksInto "$skillsPath" "$sandbox/.dotfiles/profiles/work/skills" "${workSkillNames[@]}"
 mkdir -p "$stagedRepo/profiles/work/skills/leftover-profile-skill/node_modules"
 ln -s "$sandbox/.dotfiles/profiles/work/skills/leftover-profile-skill" "$skillsPath/leftover-profile-skill"
 runTopicInstall "$stagedTopicDir" work > /dev/null
@@ -600,10 +613,8 @@ ln -s "$sandbox/.dotfiles/profiles/retired/skills/landing" "$skillsPath/commit-f
 ln -s "$stagedRepo/profiles/retired/skills/deleted" "$skillsPath/deleted-profile-skill"
 ln -s "$sandbox/.dotfiles/profiles/work/skills/deleted" "$skillsPath/.hidden-profile-skill"
 runTopicInstall "$stagedTopicDir" personal > /dev/null
-for skillName in "${workSkillNames[@]}" commit-from-retired-profile deleted-profile-skill locked-profile-skill-test .hidden-profile-skill; do
-  check "personal profile removes profile skill link $skillName through the alias or clone path" \
-    bash -c '[[ ! -e "$1" && ! -L "$1" ]]' _ "$skillsPath/$skillName"
-done
+check "personal profile removes every profile skill link through the alias or clone path" \
+  everySkillIsAbsent "$skillsPath" "${workSkillNames[@]}" commit-from-retired-profile deleted-profile-skill locked-profile-skill-test .hidden-profile-skill
 profileConflictSkillPath="$stagedRepo/profiles/work/skills/landing"
 mkdir -p "$profileConflictSkillPath"
 printf '{}\n' > "$profileConflictSkillPath/package-lock.json"
@@ -626,23 +637,19 @@ runTopicInstallWithoutProfile "$stagedTopicDir" > /dev/null || noProfileSkillsSt
 check "a missing profile still installs a shared skill's locked dependencies" \
   grep -qx "npm ci --omit=dev in .*/ai/skills/composing-social-images" "$skillDependencyLog"
 check "a missing profile still warns" test "$noProfileSkillsStatus" -eq 1
-for skillName in "${workSkillNames[@]}"; do
-  check "a missing profile preserves work skill $skillName" \
-    test -L "$skillsPath/$skillName"
-done
+check "a missing profile preserves every work skill" everySkillIsALink "$skillsPath" "${workSkillNames[@]}"
 check "a missing profile keeps shared skills linked" \
   bash -c '[[ -L "$1" && "$(readlink -- "$1")" == "$2" ]]' _ \
   "$skillsPath/landing" "$sandbox/.dotfiles/ai/skills/landing"
 runTopicInstall "$stagedTopicDir" personal > /dev/null
 check "skills is a plain directory, never a whole-directory link" \
   bash -c '[[ -d "$1" && ! -L "$1" ]]' _ "$skillsPath"
+sharedSkillNames=()
 for repoSkillManifestPath in "$stagedTopicDir"/skills/*/SKILL.md; do
-  skillName="$(basename -- "$(dirname -- "$repoSkillManifestPath")")"
-  installedSkillPath="$skillsPath/$skillName"
-  check "skill $skillName is linked through the alias" \
-    bash -c '[[ -L "$1" && "$(readlink -- "$1")" == "$2" ]]' _ \
-    "$installedSkillPath" "$sandbox/.dotfiles/ai/skills/$skillName"
+  sharedSkillNames+=("$(basename -- "$(dirname -- "$repoSkillManifestPath")")")
 done
+check "every shared skill is linked through the alias" \
+  everySkillLinksInto "$skillsPath" "$sandbox/.dotfiles/ai/skills" "${sharedSkillNames[@]}"
 retiredSkillPath="$skillsPath/retired-skill-test"
 ln -s "$sandbox/.dotfiles/ai/skills/retired-skill-test" "$retiredSkillPath"
 runTopicInstall "$stagedTopicDir" > /dev/null
@@ -755,10 +762,8 @@ for skillsHome in "$sandbox/.agents/skills" "$sandbox/.gemini/config/skills"; do
   check "work-server links the shared house style into $skillsHome" \
     test "$(readlink "$skillsHome/applying-house-style")" = "$sandbox/.dotfiles/ai/skills/applying-house-style"
 done
-for skillName in "${workSkillNames[@]}"; do
-  check "work-server inherits $skillName without a copy" \
-    test "$(readlink "$sandbox/.claude/skills/$skillName")" = "$sandbox/.dotfiles/profiles/work/skills/$skillName"
-done
+check "work-server inherits every work skill without a copy" \
+  everySkillLinksInto "$sandbox/.claude/skills" "$sandbox/.dotfiles/profiles/work/skills" "${workSkillNames[@]}"
 check "work-server inherits the review checklist" \
   test "$(readlink "$reviewChecklistPath")" = "$sandbox/.dotfiles/profiles/work/review-checklist.md"
 check "work-server inherits the work owned repo list" \
@@ -934,9 +939,7 @@ check "a converge without node still links the shared AGENTS.md" \
   bash -c '[[ -L "$1" && "$(readlink -- "$1")" == "$2" ]]' _ "$sandbox/.claude/AGENTS.md" "$sandbox/.dotfiles/ai/AGENTS.md"
 check "a converge without node still links shared skills" \
   bash -c '[[ -L "$1" && "$(readlink -- "$1")" == "$2" ]]' _ "$skillsPath/landing" "$sandbox/.dotfiles/ai/skills/landing"
-for skillName in "${workSkillNames[@]}"; do
-  check "a converge without node preserves work skill $skillName" test -L "$skillsPath/$skillName"
-done
+check "a converge without node preserves every work skill" everySkillIsALink "$skillsPath" "${workSkillNames[@]}"
 check "a converge without node keeps the profile hooks link" \
   bash -c '[[ -L "$1" && "$(readlink "$1")" == "$2" ]]' _ "$sandbox/.claude/profile-hooks" "$sandbox/.dotfiles/profiles/work/hooks"
 check "a converge without node leaves Claude instructions alone" cmp -s "$sandbox/.claude/CLAUDE.md" "$nodelessSnapshot/CLAUDE.md"
