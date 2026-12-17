@@ -630,7 +630,7 @@ check "failed pip update is pending" grep -qx 'pip ruff 0.2.0 0.2.1' "$upgradeFa
 rm -f "$stubState/pip-upgrade-fails"
 : > "$commandLog"
 runInStubbedSandbox "$upgradeHome" DOTFILES_PLATFORM=linux DOTFILES_UPGRADE=1 DOTFILES_UPGRADE_TOPIC=packages \
-  NO_COLOR=1 bash -c 'source "$1/script/lib/packages.sh"; upgradePythonPackage python3 ruff; finishPackageUpgrades' _ "$repoRoot" > /dev/null
+  NO_COLOR=1 bash -c 'source "$1/script/lib/packages.sh"; source "$1/packages/lib.sh"; upgradePythonPackage python3 ruff; finishPackageUpgrades' _ "$repoRoot" > /dev/null
 check "Linux pip upgrades only the user site" logHas 'pip list --outdated --format=json --user'
 check "Linux pip applies through the user install path" logHas 'pip install --quiet --no-input --upgrade --user --break-system-packages ruff==0.2.1'
 printf '[]\n' > "$stubState/pip-outdated.json"
@@ -969,7 +969,27 @@ check "a profile with no package list exits non-zero" test "$profilelessRunStatu
 
 source "$repoRoot/script/lib/context.sh"
 source "$repoRoot/script/lib/packages.sh"
+source "$topicDir/lib.sh"
 source "$topicDir/flatpak.sh"
+
+aptRemovalRefusesDependents() (
+  local probeLog="$sandboxTemp/nodesource-removal.log"
+  local actualRemovalMarker="$sandboxTemp/nodesource-removed"
+  : > "$probeLog"
+  runPackageManagerCommand() {
+    if [[ "$*" == *' -s remove npm' ]]; then
+      printf 'Remv npm [1.0]\nRemv npm-dependent [1.0]\n'
+      return 0
+    fi
+    : > "$actualRemovalMarker"
+  }
+  ! removeAptPackageWithoutDependents npm "$probeLog" \
+    && [[ ! -e "$actualRemovalMarker" ]] \
+    && grep -q 'would also remove: npm-dependent' "$probeLog"
+)
+
+check "NodeSource refuses an npm removal plan that includes dependents" \
+  aptRemovalRefusesDependents
 
 check "a scoped floor entry resolves its package name" \
   test "$(npmPackageName '@openai/codex>=0.159.0')" = '@openai/codex'

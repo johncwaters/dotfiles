@@ -7,6 +7,7 @@ if [[ -z "${dotfilesRepo:-}" ]]; then
 fi
 # shellcheck source=../script/lib/packages.sh
 source "$dotfilesRepo/script/lib/packages.sh"
+source "$dotfilesRepo/packages/lib.sh"
 # shellcheck source=../script/lib/apt.sh
 source "$dotfilesRepo/script/lib/apt.sh"
 # shellcheck source=./flatpak.sh

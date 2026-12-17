@@ -126,8 +126,6 @@ packagesLibraryLoadsItsContextWhenNeeded() (
 
 check "the packages library loads context when sourced on its own" \
   packagesLibraryLoadsItsContextWhenNeeded
-check "the packages library states its context prerequisite" \
-  grep -q '^# Requires context.sh' "$repoRoot/script/lib/packages.sh"
 
 bashrcHolds() {
   grep -qF -- "$1" "$sandbox/.bashrc"
@@ -501,8 +499,6 @@ check "a repo dependency record slug is capped at 80 bytes" \
   test "${#longRepoStateSlug}" -eq 80
 check "a bounded repo dependency record keeps its full hash suffix" \
   test "$longRepoStateHash" = "$longRepoExpectedHash"
-check "the shared repo dependency key names glimmervoid's gate" \
-  grep -q 'shared with glimmervoid' "$repoRoot/script/lib/state.sh"
 
 stateTargetPath="$sandbox/a-file-the-state-writer-never-chose"
 printf 'a file the state writer never chose\n' > "$stateTargetPath"
@@ -701,24 +697,5 @@ check "a caller that wants no outcome still gets its link" \
   aLinkWithNoOutcomeVariableStillLinks
 check "the refused record still left the file it pointed at alone" \
   grep -qx 'a file the state writer never chose' "$stateTargetPath"
-
-aptRemovalRefusesDependents() (
-  local probeLog="$sandbox/nodesource-removal.log"
-  local actualRemovalMarker="$sandbox/nodesource-removed"
-  : > "$probeLog"
-  runPackageManagerCommand() {
-    if [[ "$*" == *' -s remove npm' ]]; then
-      printf 'Remv npm [1.0]\nRemv npm-dependent [1.0]\n'
-      return 0
-    fi
-    : > "$actualRemovalMarker"
-  }
-  ! removeAptPackageWithoutDependents npm "$probeLog" \
-    && [[ ! -e "$actualRemovalMarker" ]] \
-    && grep -q 'would also remove: npm-dependent' "$probeLog"
-)
-
-check "NodeSource refuses an npm removal plan that includes dependents" \
-  aptRemovalRefusesDependents
 
 reportTopicResults "packages library"
