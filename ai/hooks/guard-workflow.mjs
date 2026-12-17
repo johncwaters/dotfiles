@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import v8 from "node:v8";
-import { allow, COMMAND_START, COMMAND_WRAPPERS, denyPreToolUse, isAttendedMainLoopCall, nearestExistingDirectory, readPayload } from "./hook-io.mjs";
+import { allow, COMMAND_START, COMMAND_WRAPPERS, denyPreToolUse, isAttendedMainLoopCall, nearestExistingDirectory, RAW_COMMIT_DENIAL_OPENING, readPayload } from "./hook-io.mjs";
 import { importOrReport } from "./lazy-import.mjs";
 import { declaredAgent, fileChangesOf } from "./agent-payload.mjs";
 import { hasSkillRunInSession, isSkillRun } from "./skill-run.mjs";
@@ -151,7 +151,7 @@ const ABSOLUTE_LITERAL_PATH = /^\/[\w.:/@+=-]*$/;
 const DRY_RUN_PUSH_OPTIONS = new Set(["--dry-run", "-n", "--verbose", "-v", "--quiet", "-q", "--porcelain", "--set-upstream", "-u", "--force", "-f", "--tags"]);
 
 const RAW_COMMIT_REASON =
-  "Raw `git commit` and `git push` are denied outside /landing, so every landing commits a tree a review gate stamped. " +
+  `${RAW_COMMIT_DENIAL_OPENING}, so every landing commits a tree a review gate stamped. ` +
   "Run the review gate (the intent's gate, else /gating-reviews), then /landing, which also commits without pushing (land.ts --no-push) when asked; /gating-reviews stamps a pure rename or a reviewer's suggestion applied verbatim without a review pass. " +
   "Never commit a WIP set-aside to integrate mainline: uncommitted work proceeds behind mainline, land.ts --promote rebases the landed commit onto it, and a conflict there resolves through landing recovery; work that needs mainline's new code before it can be finished is set aside as a patch instead: `git diff --binary HEAD > <scratchpad>/set-aside.patch`, unstage with `git reset -q`, delete each file the patch adds (`git apply --summary` names them as create mode), restore each other changed file with `git show HEAD:./<path> > <path>`, integrate mainline, then `git apply --3way <scratchpad>/set-aside.patch`. " +
   "Commits already made (a mainline sync's merge) push through /landing's land.ts with no message, which withholds any commit no review recorded. " +

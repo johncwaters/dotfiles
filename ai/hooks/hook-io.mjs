@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { declaredAgent, isCodexSessionAttended, normalizePayload } from "./agent-payload.mjs";
 
 export const SPAWN_TOOLS = new Set(["Agent", "Task"]);
+export const RAW_COMMIT_DENIAL_OPENING = "Raw `git commit` and `git push` are denied outside /landing";
 
 export const COMMAND_START = String.raw`(?:^|[;&|({!\x60]|\$\(|\b(?:then|do|else)\b|\b(?:ba|z|da)?sh\s+(?:-\S+\s+)*-c\s+)`;
 export const COMMAND_WRAPPERS = String.raw`(?:[A-Za-z_]\w*=\S*\s+|(?:\S*/)?(?:xargs|time|sudo|nice|nohup|exec|command|env|timeout|stdbuf|eval|watch|npx|bunx|npm\s+(?:exec|x)|bun\s+x|pnpm\s+dlx|yarn\s+dlx)(?:\s+(?:-[A-Za-z]\s+[^-\s]\S*|-\S+|\S+=\S*|\d+\S*))*\s+)*`;

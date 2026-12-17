@@ -100,6 +100,25 @@ test("Codex and agy turns ending with uncommitted session edits are blocked in t
   assert.equal(JSON.parse(agentStop("codex", [...codexRolloutLines("codex-tui", "fix it"), turnContext, variablePatchCall])).decision, "block");
 });
 
+test("a Codex turn whose raw commit was denied is blocked while its working tree stays dirty, though no edit was seen", () => {
+  const codexStop = (entries, cwd) => runHook("block-unfinished-stop.mjs", { transcript_path: writeTranscript(entries), cwd }, { HOME: sandboxHome }, process.cwd(), ["--agent=codex"]).stdout;
+  const scriptedEdit = { type: "response_item", payload: { type: "custom_tool_call", name: "exec", call_id: "c1", input: "await eval(load(\"\"))(`python3 /tmp/refresh.py`)" } };
+  const commitCall = { type: "response_item", payload: { type: "custom_tool_call", name: "exec", call_id: "c2", input: "await eval(load(\"\"))(`git add -A && git commit -m refresh`)" } };
+  const denial = { type: "response_item", payload: { type: "custom_tool_call_output", call_id: "c2", output: "Script error:\nCommand blocked by PreToolUse hook: Raw `git commit` and `git push` are denied outside /landing, so every landing commits a tree a review gate stamped." } };
+  const deniedTurn = (cwd) => [...codexRolloutLines("codex-tui", "update the site"), { type: "turn_context", payload: { cwd } }, scriptedEdit, commitCall, denial];
+  assert.equal(JSON.parse(codexStop(deniedTurn(dirtyRepository), dirtyRepository)).decision, "block");
+  assert.equal(codexStop(deniedTurn(cleanRepository), cleanRepository), "");
+  const landingRead = { type: "response_item", payload: { type: "custom_tool_call", name: "exec", call_id: "c3", input: "await eval(load(\"\"))(`cat ~/.agents/skills/landing/SKILL.md`)" } };
+  assert.equal(codexStop([...deniedTurn(dirtyRepository), landingRead], dirtyRepository), "");
+  const subdirectory = path.join(dirtyRepository, "site");
+  fs.mkdirSync(subdirectory, { recursive: true });
+  assert.equal(JSON.parse(codexStop(deniedTurn(subdirectory), subdirectory)).decision, "block");
+  const laterPrompt = codexRolloutLines("codex-tui", "thanks").at(-1);
+  assert.equal(codexStop([...deniedTurn(dirtyRepository), laterPrompt], dirtyRepository), "");
+  const quotedDenial = { type: "response_item", payload: { type: "custom_tool_call_output", call_id: "c2", output: "+export const RAW_COMMIT_DENIAL_OPENING = \"Raw `git commit` and `git push` are denied outside /landing\";" } };
+  assert.equal(codexStop([...deniedTurn(dirtyRepository).slice(0, -1), quotedDenial], dirtyRepository), "");
+});
+
 test("unattended sessions and unreadable transcripts are never blocked", () => {
   assert.equal(stopDecision([prompt("fix it"), editDirtyFile], {}, { CLAUDE_CODE_SESSION_ATTENDED: "0", HOME: sandboxHome }).decision, "allow");
   const missing = runHook("block-unfinished-stop.mjs", { hook_event_name: "Stop", transcript_path: path.join(sandboxHome, "missing.jsonl") }, ATTENDED);

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { allow, blockStop, isAttendedMainLoopCall, nearestExistingDirectory, readPayload } from "./hook-io.mjs";
+import { allow, blockStop, isAttendedMainLoopCall, nearestExistingDirectory, RAW_COMMIT_DENIAL_OPENING, readPayload } from "./hook-io.mjs";
 import { isSkillRun, sessionEvents } from "./session-transcript.mjs";
 
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit"]);
@@ -15,6 +15,8 @@ const COMMIT_PREFLIGHT_COMMAND = /^\s*(?:cd\s+\S+\s*(?:&&|;)\s*)?node\s+["']?[^\
 function isCommitPreflightCall(event) {
   return event.kind === "toolUse" && event.name === "Bash" && COMMIT_PREFLIGHT_COMMAND.test(String(event.input.command || ""));
 }
+
+const RAW_COMMIT_DENIAL = new RegExp(String.raw`\bhook\b[^\n]{0,40}?: ${RAW_COMMIT_DENIAL_OPENING.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
 
 const SELF_RUN_MARKER = "commands you can run yourself";
 const TRANSCRIPT_FEEDBACK_AGENTS = new Set(["claude", "agy"]);
@@ -33,8 +35,9 @@ const COMMAND_SEPARATOR = /\s*(?:&&|\|\||;|\|)\s*/;
 
 const EMPTY_STOP_STATE = { editedPaths: new Set(), hasPendingBackground: false, replyText: null, stopFeedbackTexts: [] };
 
-async function readStopState(transcriptPath, agent) {
+async function readStopState(transcriptPath, agent, worktreeRoot) {
   const editedPaths = new Set();
+  let isCommitDeniedThisTurn = false;
   const pendingPreflightIds = new Set();
   const backgroundBashToolUseIds = new Set();
   const framedBackgroundToolUseIds = new Set();
@@ -45,13 +48,17 @@ async function readStopState(transcriptPath, agent) {
     if (event.kind === "prompt") {
       replyText = null;
       stopFeedbackTexts = [];
+      isCommitDeniedThisTurn = false;
     }
     if (event.kind === "reply") replyText = event.text;
     if (event.kind === "stopFeedback") stopFeedbackTexts.push(event.text);
-    if (isSkillRun(event, "landing")) editedPaths.clear();
     if (isCommitPreflightCall(event)) pendingPreflightIds.add(event.id);
     const isPreflightResult = event.kind === "toolResult" && pendingPreflightIds.delete(event.toolUseId);
-    if (isPreflightResult && !event.isError) editedPaths.clear();
+    if (event.kind === "toolResult" && RAW_COMMIT_DENIAL.test(event.text)) isCommitDeniedThisTurn = true;
+    if (isSkillRun(event, "landing") || (isPreflightResult && !event.isError)) {
+      editedPaths.clear();
+      isCommitDeniedThisTurn = false;
+    }
     const isToolUse = event.kind === "toolUse";
     if (isToolUse && event.name === "Bash" && event.input.run_in_background === true) backgroundBashToolUseIds.add(event.id);
     if (isToolUse && FRAMED_BACKGROUND_TOOLS.has(event.name)) framedBackgroundToolUseIds.add(event.id);
@@ -61,6 +68,7 @@ async function readStopState(transcriptPath, agent) {
     const filePath = String(event.input.file_path || "");
     if (path.isAbsolute(filePath)) editedPaths.add(filePath);
   }
+  if (isCommitDeniedThisTurn && worktreeRoot) editedPaths.add(worktreeRoot);
   return { editedPaths, hasPendingBackground: pendingBackgroundToolUseIds.size > 0, replyText, stopFeedbackTexts };
 }
 
@@ -79,12 +87,19 @@ function runGit(directory, args) {
   });
 }
 
+function worktreeRootOf(workingDirectory) {
+  if (typeof workingDirectory !== "string" || !workingDirectory) return "";
+  const toplevelProbe = runGit(path.resolve(workingDirectory), ["rev-parse", "--show-toplevel"]);
+  return toplevelProbe.status === 0 ? toplevelProbe.stdout.trim() : "";
+}
+
 function groupPathsByWorktree(editedPaths) {
   const claudeDirectory = path.join(os.homedir(), ".claude") + path.sep;
   const pathsByWorktree = new Map();
   for (const filePath of editedPaths) {
     if (filePath.startsWith(claudeDirectory)) continue;
-    const toplevelProbe = runGit(nearestExistingDirectory(filePath), ["rev-parse", "--show-toplevel"]);
+    const probeDirectory = fs.statSync(filePath, { throwIfNoEntry: false })?.isDirectory() ? filePath : nearestExistingDirectory(filePath);
+    const toplevelProbe = runGit(probeDirectory, ["rev-parse", "--show-toplevel"]);
     const worktree = toplevelProbe.status === 0 ? toplevelProbe.stdout.trim() : "";
     if (!worktree) continue;
     pathsByWorktree.set(worktree, [...(pathsByWorktree.get(worktree) ?? []), filePath]);
@@ -205,7 +220,7 @@ async function main() {
   const payload = readPayload();
   if (!payload || typeof payload !== "object") allow();
   const canReadTranscript = typeof payload.transcript_path === "string" && fs.existsSync(payload.transcript_path);
-  const stopState = canReadTranscript ? await readStopState(payload.transcript_path, payload.agent) : EMPTY_STOP_STATE;
+  const stopState = canReadTranscript ? await readStopState(payload.transcript_path, payload.agent, worktreeRootOf(payload.cwd)) : EMPTY_STOP_STATE;
   const reasons = [reasonOrNone(() => uncommittedReason(payload, stopState)), reasonOrNone(() => handedCommandReason(payload, stopState, canReadTranscript))].filter(Boolean);
   if (reasons.length > 0) blockStop(reasons.join("\n\n"));
   allow();
