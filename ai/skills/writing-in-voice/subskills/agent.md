@@ -8,13 +8,7 @@ What the message has to say, who it is for (a channel, a thread, a carbon unit),
 
 ## Output
 
-One message on the path its destination picks:
-
-- **Slack**: opens with `:robot-blue:`, since a Slack post from the carbon unit's token otherwise reads as theirs.
-
-  ```
-  :robot-blue: <the point>. <the facts behind it>. <the ask, when one is needed>
-  ```
+One message on the path its destination picks: Slack follows Step 3, and GitHub takes this shape:
 
 - **GitHub**: a PR comment, review, or review-thread reply. No `:robot-blue:`, which GitHub renders as literal text; the body ends with the Glimmervoid footer line the `guard-workflow` hook names instead.
 
@@ -24,7 +18,7 @@ One message on the path its destination picks:
   <sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>
   ```
 
-A calling skill's own format, such as a team's PR announcement shape, fills the message after the opener.
+A calling skill's own format, such as a team's PR announcement shape, fills the message after the Slack opener.
 
 ## Step 1: Read the request
 

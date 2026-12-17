@@ -95,6 +95,50 @@ test("raw git commit and push outside /landing are denied in every command posit
   }
 });
 
+test("a Slack send without the :robot-blue: opener is denied unless the carbon unit dictated or approved that exact text this turn", () => {
+  const draft = "https://github.com/example/repo/pull/7 adds the export button";
+  const slackCall = (toolName, message, transcriptPath, extra = {}) => ({ tool_name: toolName, tool_input: { channel_id: "C123", message }, transcript_path: transcriptPath, ...extra });
+  const freshTurn = writeTranscript([prompt("open the PR and announce it"), assistantText(`Draft:\n${draft}`)]);
+  for (const toolName of ["mcp__claude_ai_Slack__slack_send_message", "mcp__claude_ai_Slack__slack_schedule_message", "mcp__claude_ai_Slack__slack_send_message_draft"]) {
+    const { decision, reason } = decisionFor(slackCall(toolName, draft, freshTurn));
+    assert.equal(decision, "deny", toolName);
+    assert.match(reason, /:robot-blue:/);
+  }
+  assert.equal(decisionFor(slackCall("mcp__claude_ai_Slack__slack_send_message", draft, freshTurn, { agent_id: "subagent-1" })).decision, "deny");
+  assert.equal(decisionFor(slackCall("mcp__claude_ai_Slack__slack_send_message", `:robot-blue: ${draft}`, freshTurn)).decision, "allow");
+  const approvedAfterShown = writeTranscript([prompt("announce it"), assistantText(`Draft:\n${draft}`), prompt("looks good, send it")]);
+  assert.equal(decisionFor(slackCall("mcp__claude_ai_Slack__slack_send_message", draft, approvedAfterShown)).decision, "allow");
+  const dictated = writeTranscript([prompt(`post exactly this: ${draft}`)]);
+  assert.equal(decisionFor(slackCall("mcp__claude_ai_Slack__slack_send_message", draft, dictated)).decision, "allow");
+  const shownTwoTurnsAgo = writeTranscript([prompt("announce it"), assistantText(draft), prompt("wait"), assistantText("ok"), prompt("go")]);
+  assert.equal(decisionFor(slackCall("mcp__claude_ai_Slack__slack_send_message", draft, shownTwoTurnsAgo)).decision, "deny");
+
+  const messageDirectory = fs.mkdtempSync(path.join(sandboxHome, "slack-message-"));
+  fs.writeFileSync(path.join(messageDirectory, "unmarked.txt"), `${draft}\n`);
+  fs.writeFileSync(path.join(messageDirectory, "marked.txt"), `:robot-blue: ${draft}\n`);
+  const post = (fileWord) => decisionFor(bashCall(`node /checkout/team-review/cli.ts post C123 ${fileWord}`, freshTurn, { cwd: messageDirectory })).decision;
+  assert.equal(post("unmarked.txt"), "deny");
+  assert.equal(post(`'${messageDirectory}/unmarked.txt'`), "deny");
+  assert.equal(post("marked.txt"), "allow");
+  assert.equal(post("missing.txt"), "deny");
+  assert.equal(post("."), "deny");
+  const interruptedApproval = writeTranscript([prompt("announce it"), assistantText(`Draft:\n${draft}`), prompt("[Request interrupted by user]"), prompt("go ahead, send it")]);
+  assert.equal(decisionFor(slackCall("mcp__claude_ai_Slack__slack_send_message", draft, interruptedApproval)).decision, "allow");
+  const runIn = (command, directory = messageDirectory) => decisionFor(bashCall(command, freshTurn, { cwd: directory })).decision;
+  for (const command of [
+    "node /checkout/team-review/cli.ts post C123 unmarked.txt 2> /dev/null",
+    "node /checkout/team-review/cli.ts post C123 unmarked.txt > marked.txt",
+    "node /checkout/team-review/cli.ts post C123 marked.txt 2>&1",
+    "cp unmarked.txt marked.txt && node /checkout/team-review/cli.ts post C123 marked.txt",
+    `cd /checkout/team-review && node cli.ts post C123 ${messageDirectory}/unmarked.txt`,
+  ]) {
+    assert.equal(runIn(command), "deny", command);
+  }
+  const teamReviewDirectory = fs.mkdtempSync(path.join(sandboxHome, "team-review-"));
+  assert.equal(runIn(`node ./cli.ts post C123 ${messageDirectory}/unmarked.txt`, teamReviewDirectory), "deny");
+  assert.equal(runIn("grep -n 'team-review/cli.ts post' unmarked.txt"), "allow");
+});
+
 test("outside /landing a plain git commit concluding an in-progress merge passes while other commits stay denied", () => {
   const transcriptPath = writeTranscript([prompt("sync with main")]);
   const mergingRepository = makeRepository();

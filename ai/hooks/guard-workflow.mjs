@@ -150,6 +150,15 @@ const INERT_WORD = /^(?:[\w.:/@+=-]+|'[^']*'|"[^"$`\\]*")$/;
 const ABSOLUTE_LITERAL_PATH = /^\/[\w.:/@+=-]*$/;
 const DRY_RUN_PUSH_OPTIONS = new Set(["--dry-run", "-n", "--verbose", "-v", "--quiet", "-q", "--porcelain", "--set-upstream", "-u", "--force", "-f", "--tags"]);
 
+const SLACK_SEND_TOOL = /^mcp__.*slack.*__slack_(?:send_message|schedule_message|send_message_draft)$/i;
+const TEAM_REVIEW_POST_CALL = /(?:^|[\s;&|(])(?:\S*\/)?cli\.ts\s+post(?=\s|$)/;
+const AGENT_SLACK_MARKER = ":robot-blue:";
+const SLACK_MARKER_REASON =
+  `A Slack message an agent sends opens with \`${AGENT_SLACK_MARKER}\`, since a post from the carbon unit's token otherwise reads as theirs. ` +
+  "Add the opener and send again, drafted on the writing-in-voice agent path. Text the carbon unit dictated in their latest prompt, or approved this turn after it was shown in the reply before that prompt, passes verbatim without it.";
+const TEAM_REVIEW_POST_SHAPE_REASON =
+  `The ${AGENT_SLACK_MARKER} check reads a team-review post's message file before the post runs, so the post runs alone in its Bash call, with no cd, redirect, or variable, after the message file was written in an earlier call: \`node <checkout>/team-review/cli.ts post [<channel-id>] <message file>\`.`;
+const INTERRUPTED_PROMPT = /^\[Request interrupted by user/;
 const MERGE_CONCLUSION_FLAGS = new Set(["--no-edit", "-q", "--quiet"]);
 
 const RAW_COMMIT_REASON =
@@ -503,6 +512,51 @@ function guardKillSelfMatch(command) {
     if (toolName === "pkill" || isKillInCall) killArgumentTexts.add(argumentText);
   }
   if ([...killArgumentTexts].some((argumentText) => isSelfMatchingKill(argumentText, command))) denyPreToolUse(KILL_SELF_MATCH_REASON);
+}
+
+function teamReviewPostTexts(command, cwd) {
+  const executedText = maskSingleQuotedText(maskLiteralHeredocBodies(command.replace(/\\\r?\n/g, " ")), { shouldMaskInertDoubleQuotes: true });
+  const mentionsTeamReview = executedText.includes("team-review") || cwd.includes("team-review");
+  if (!mentionsTeamReview || !TEAM_REVIEW_POST_CALL.test(executedText)) return [];
+  const statements = topLevelStatements(command);
+  const words = statements.length === 1 ? statements[0].text.match(QUOTE_AWARE_WORD) ?? [] : [];
+  const postIndex = words.indexOf("post");
+  const isLonePostCall = postIndex > 0 && /team-review\/cli\.ts$/.test(words[postIndex - 1]) && words.length - postIndex <= 3 && words.every((word) => INERT_WORD.test(word));
+  if (!isLonePostCall) denyPreToolUse(TEAM_REVIEW_POST_SHAPE_REASON);
+  const messageFilePath = path.resolve(cwd, unquotedShellWord(words.at(-1)));
+  const messageText = fs.existsSync(messageFilePath) && fs.statSync(messageFilePath).isFile() ? readFileText(messageFilePath) : "";
+  if (messageText.trim() === "") denyPreToolUse(TEAM_REVIEW_POST_SHAPE_REASON);
+  return [messageText];
+}
+
+function slackMessageTexts(payload, toolInput, cwd) {
+  if (SLACK_SEND_TOOL.test(String(payload.tool_name))) return typeof toolInput.message === "string" ? [toolInput.message] : [];
+  if (payload.tool_name !== "Bash") return [];
+  return teamReviewPostTexts(String(toolInput.command || ""), cwd);
+}
+
+async function approvedSlackTexts(transcriptPath) {
+  const approvedTexts = [];
+  if (typeof transcriptPath !== "string" || !fs.existsSync(transcriptPath)) return approvedTexts;
+  let latestPromptText = "";
+  let repliesBeforeLatestPrompt = [];
+  let repliesSinceLatestPrompt = [];
+  for await (const event of sessionEvents(transcriptPath)) {
+    if (event.kind === "reply") repliesSinceLatestPrompt.push(event.text);
+    if (event.kind !== "prompt" || INTERRUPTED_PROMPT.test(String(event.text ?? ""))) continue;
+    latestPromptText = String(event.text ?? "");
+    repliesBeforeLatestPrompt = repliesSinceLatestPrompt;
+    repliesSinceLatestPrompt = [];
+  }
+  return [latestPromptText, ...repliesBeforeLatestPrompt];
+}
+
+async function guardSlackAgentMarker(payload, toolInput, cwd) {
+  const unmarkedTexts = slackMessageTexts(payload, toolInput, cwd).map((text) => text.trim()).filter((text) => text !== "" && !text.startsWith(AGENT_SLACK_MARKER));
+  if (unmarkedTexts.length === 0) return;
+  const approvedTexts = await approvedSlackTexts(payload.transcript_path);
+  if (unmarkedTexts.every((text) => approvedTexts.some((approvedText) => approvedText.includes(text)))) return;
+  denyPreToolUse(SLACK_MARKER_REASON);
 }
 
 function isPushDryRun(argumentWords) {
@@ -1115,11 +1169,12 @@ async function main() {
   const payload = readPayload();
   if (!payload || typeof payload !== "object") allow();
   if (payload.tool_name === "Bash" && payload.tool_input && typeof payload.tool_input === "object") guardForegroundBuild(payload.tool_input);
-  if (payload.agent_id) allow();
-  if (typeof payload.transcript_path !== "string") allow();
   const toolInput = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input : {};
   const sessionDirectory = typeof payload.cwd === "string" && path.isAbsolute(payload.cwd) ? payload.cwd : process.cwd();
   const commandDirectory = typeof toolInput.cwd === "string" && path.isAbsolute(toolInput.cwd) ? toolInput.cwd : sessionDirectory;
+  await guardSlackAgentMarker(payload, toolInput, commandDirectory);
+  if (payload.agent_id) allow();
+  if (typeof payload.transcript_path !== "string") allow();
   if (payload.tool_name === "Bash") await guardRawCommit(String(toolInput.command || ""), payload.transcript_path, commandDirectory);
   if (payload.tool_name === "Bash") await guardProsePost(String(toolInput.command || ""), payload.transcript_path, sessionDirectory);
   if (payload.tool_name === "Bash") await guardRawPullRequestCreate(String(toolInput.command || ""), payload.transcript_path);

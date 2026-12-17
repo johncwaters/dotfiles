@@ -25,7 +25,7 @@ function* entryEvents(entry, skillNamesByToolUseId) {
     const promptText = contentText(content).trim();
     const slashCommandName = promptText.match(SLASH_COMMAND)?.[1];
     if (slashCommandName && entry.isMeta !== true) yield { kind: "slashCommand", name: slashCommandName };
-    if (!isSyntheticPrompt(promptText, entry)) yield { kind: "prompt" };
+    if (!isSyntheticPrompt(promptText, entry)) yield { kind: "prompt", text: promptText };
     if (entry.isMeta === true && promptText.startsWith("Stop hook feedback:")) yield { kind: "stopFeedback", text: promptText };
     yield* taskNotifications(content);
     for (const block of contentBlocks(entry)) {
@@ -162,7 +162,7 @@ function* codexToolEvents(id, name, input, workingDirectory) {
 function* codexUserMessageEvents(message) {
   for (const block of Array.isArray(message.content) ? message.content : []) {
     const text = asText(asObject(block)?.text).trim();
-    if (text && !CODEX_SYNTHETIC_PROMPT.test(text)) yield { kind: "prompt" };
+    if (text && !CODEX_SYNTHETIC_PROMPT.test(text)) yield { kind: "prompt", text };
     const skillName = text.match(CODEX_SKILL_MESSAGE)?.[1]?.trim();
     if (skillName) yield { kind: "skillRun", name: skillName };
   }
@@ -226,7 +226,7 @@ async function* agyTranscriptEvents(transcriptPath) {
     if (step.type === "USER_INPUT") {
       const requestText = agyRequestText(content);
       const slashCommandName = requestText.match(AGY_SLASH_COMMAND)?.[1];
-      if (requestText) yield { kind: "prompt" };
+      if (requestText) yield { kind: "prompt", text: requestText };
       if (slashCommandName) yield { kind: "slashCommand", name: slashCommandName };
       continue;
     }
