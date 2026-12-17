@@ -523,15 +523,10 @@ glimmervoidServerProcessIdFromServiceManager() {
 }
 
 glimmervoidServerExecutableInode() {
-  local nodePath="$1"
-  local serverProcessId="$2"
+  local serverProcessId="$1"
   local lsofPath
-  if isDarwin; then
-    lsofPath="$(resolveSystemCommand lsof)" || return 0
-    "$lsofPath" -a -p "$serverProcessId" -d txt -Fi 2>/dev/null | sed -n 's/^i//p' | head -n 1
-    return 0
-  fi
-  "$nodePath" -p 'require("fs").statSync(process.argv[1]).ino' "/proc/$serverProcessId/exe" 2>/dev/null
+  lsofPath="$(resolveSystemCommand lsof)" || return 0
+  "$lsofPath" -a -p "$serverProcessId" -d txt -Fi 2>/dev/null | sed -n 's/^i//p' | head -n 1
 }
 
 runningGlimmervoidServerIsInstalledBinary() {
@@ -539,17 +534,33 @@ runningGlimmervoidServerIsInstalledBinary() {
   local serverProcessId runningInode installedInode
   serverProcessId="$(glimmervoidServerProcessIdFromServiceManager)"
   [[ "$serverProcessId" =~ ^[1-9][0-9]*$ ]] || return 1
-  runningInode="$(glimmervoidServerExecutableInode "$nodePath" "$serverProcessId")"
+  runningInode="$(glimmervoidServerExecutableInode "$serverProcessId")"
   installedInode="$("$nodePath" -p 'require("fs").statSync(process.argv[1]).ino' "$glimmervoidBinaryPath" 2>/dev/null)"
   [[ -n "$runningInode" && "$runningInode" == "$installedInode" ]]
 }
 
+glimmervoidProcRoot() {
+  trustedPlatformTestPath "${DOTFILES_TEST_PROC_ROOT:-}" || printf '/proc\n'
+}
+
+runningGlimmervoidServerVersion() {
+  local nodePath="$1"
+  local serverProcessId
+  if isDarwin; then
+    runningGlimmervoidServerIsInstalledBinary "$nodePath" || return 1
+    "$glimmervoidBinaryPath" --version 2>/dev/null
+    return
+  fi
+  serverProcessId="$(glimmervoidServerProcessIdFromServiceManager)"
+  [[ "$serverProcessId" =~ ^[1-9][0-9]*$ ]] || return 1
+  "$(glimmervoidProcRoot)/$serverProcessId/exe" --version 2>/dev/null
+}
+
 glimmervoidServerKeepsOutsideWrites() {
   local nodePath="$1"
-  local installedVersion
-  runningGlimmervoidServerIsInstalledBinary "$nodePath" || return 1
-  installedVersion="$("$glimmervoidBinaryPath" --version 2>/dev/null)" || return 1
-  isVersionAtLeast "$installedVersion" "$firstGlimmervoidVersionRereadingConfigBeforeSave"
+  local runningVersion
+  runningVersion="$(runningGlimmervoidServerVersion "$nodePath")" || return 1
+  isVersionAtLeast "$runningVersion" "$firstGlimmervoidVersionRereadingConfigBeforeSave"
 }
 
 runGlimmervoidSettingsApply() {

@@ -101,6 +101,10 @@ case "${2:-}" in
     touch "$stateDir/unit-active"
     exit 0
     ;;
+  show)
+    [[ -f "$stateDir/main-pid" ]] && cat "$stateDir/main-pid"
+    exit 0
+    ;;
 esac
 exit 0
 STUB
@@ -338,6 +342,7 @@ runInstall() {
     DOTFILES_MARKER_PATH="$machineHome/.machine-profile" \
     DOTFILES_TEST_MACHINE="$(basename -- "$machineHome")" \
     DOTFILES_TEST_REAL_NODE="$realNodePath" \
+    DOTFILES_TEST_PROC_ROOT="$machineHome/proc" \
     DOTFILES_CGROUP_FILE="${DOTFILES_CGROUP_FILE:-$outsideServiceCgroup}" \
     NO_COLOR=1 \
     bash "$topicDir/install.sh" < "$stdinPath"
@@ -416,6 +421,22 @@ printf '{"port":%s}\n' "$(cat "$liveWritePortFile")" > "$liveWriteHome/.glimmerv
 rm -f "$liveWriteHome/.glimmervoid/dotfiles-settings-base.json"
 liveWriteOutput="$(runInstall "$liveWriteHome" work "" /dev/null darwin)" || true
 check "a running server older than the save fix still defers shared settings" \
+  outputMatches "$liveWriteOutput" 'changes pending'
+mkdir -p "$liveWriteHome/proc/4242" "$stubState/$(basename -- "$liveWriteHome")"
+printf '4242\n' > "$stubState/$(basename -- "$liveWriteHome")/main-pid"
+printf '#!/bin/sh\necho 0.63.1\n' > "$liveWriteHome/proc/4242/exe"
+chmod +x "$liveWriteHome/proc/4242/exe"
+printf '{"port":%s}\n' "$(cat "$liveWritePortFile")" > "$liveWriteHome/.glimmervoid/config.json"
+rm -f "$liveWriteHome/.glimmervoid/dotfiles-settings-base.json"
+liveWriteOutput="$(runInstall "$liveWriteHome" server)" || true
+check "a linux server still running a fixed release takes shared settings live after an update swapped its binary" \
+  bash -c '! grep -q "changes pending" <<< "$1" && test -s "$2"' _ "$liveWriteOutput" "$liveWriteHome/.glimmervoid/dotfiles-settings-base.json"
+printf '#!/bin/sh\necho 0.63.0\n' > "$liveWriteHome/proc/4242/exe"
+printf '#!/bin/sh\necho 0.63.1\n' > "$liveWriteHome/.glimmervoid/bin/glimmervoid"
+printf '{"port":%s}\n' "$(cat "$liveWritePortFile")" > "$liveWriteHome/.glimmervoid/config.json"
+rm -f "$liveWriteHome/.glimmervoid/dotfiles-settings-base.json"
+liveWriteOutput="$(runInstall "$liveWriteHome" server)" || true
+check "a linux server still running a release older than the save fix defers even when the installed binary is newer" \
   outputMatches "$liveWriteOutput" 'changes pending'
 kill "$liveWriteListenerPid" 2>/dev/null || true
 withdrawCommand lsof
