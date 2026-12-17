@@ -3,6 +3,7 @@
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "0",
     "CAVEMAN_DEFAULT_MODE": "ultracave",
     "CAVEMAN_TELEMETRY": "0",
+    "CAVEMAN_SUBAGENT_MATCHER": "(?!)",
     "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
     "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5"
   },
