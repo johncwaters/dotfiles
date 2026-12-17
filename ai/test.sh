@@ -184,6 +184,24 @@ check "install exits clean" test "$installStatus" -eq 0
 check "personal converge removes a retired managed MCP server" retiredManagedServerIsAbsent
 check "personal cleanup preserves foreign hooks, MCP config, skills, and hook trust" foreignCodexConfigIsPreserved
 check "install says what it did" test -n "$firstRunOutput"
+check "the converge trusts every hook it renders for Codex and no foreign hook, since Codex skips an untrusted hook" \
+  node - "$sandbox/.codex" <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const codexHome = process.argv[2];
+const trustRecord = JSON.parse(fs.readFileSync(path.join(codexHome, 'stub-hook-trust.json'), 'utf8'));
+const trustedKeys = Object.keys(trustRecord);
+const events = JSON.parse(fs.readFileSync(path.join(codexHome, 'hooks.json'), 'utf8')).hooks;
+const handlers = Object.values(events).flatMap((groups) => groups.flatMap((group) => group.hooks));
+const ownedHandlerCount = handlers.filter((handler) => handler.command.includes('--agent=codex')).length;
+process.exit(ownedHandlerCount > 0 && trustedKeys.length === ownedHandlerCount ? 0 : 1);
+NODE
+: > "$sandbox/.fail-codex-app-server"
+rm -f "$sandbox/.codex/stub-hook-trust.json"
+trustFailureOutput="$(runTopicInstall "$stagedTopicDir")" || true
+rm -f "$sandbox/.fail-codex-app-server"
+check "a converge that cannot reach the Codex app-server says how to trust the hooks by hand" \
+  outputHas "$trustFailureOutput" "review them with /hooks in the Codex TUI"
 mkdir -p "$sandbox/npm-global/lib/node_modules/@biomejs/biome"
 printf '{"version":"2.6.5"}\n' > "$sandbox/npm-global/lib/node_modules/@biomejs/biome/package.json"
 : > "$sandbox/.syntax-engine-cannot-start"

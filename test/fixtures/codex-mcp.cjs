@@ -1,24 +1,46 @@
 #!/usr/bin/env node
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const readline = require('node:readline');
 const argumentsPassed = process.argv.slice(2);
 fs.appendFileSync(process.env.CODEX_MCP_COMMAND_LOG, `${JSON.stringify(argumentsPassed)}\n`);
-const configPath = path.join(process.env.CODEX_HOME, 'config.toml');
-const configText = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
-if (configText.includes('invalid toml')) process.exit(1);
-const serverSection = /\n?\[mcp_servers\.backchannels\]\n([\s\S]*?)(?=\n\[|$)/.exec(configText);
-const [group, action, serverName] = argumentsPassed;
-if (group !== 'mcp') process.exit(1);
-if (action === 'list') {
-  console.log('[]');
-  process.exit(0);
+const codexHome = process.env.CODEX_HOME || path.join(process.env.HOME, '.codex');
+const hooksPath = path.join(codexHome, 'hooks.json');
+const trustRecordPath = path.join(codexHome, 'stub-hook-trust.json');
+const eventKeys = { SessionStart: 'session_start', SessionEnd: 'session_end', PreToolUse: 'pre_tool_use', PostToolUse: 'post_tool_use', Stop: 'stop' };
+
+function readTrustRecord() {
+  return fs.existsSync(trustRecordPath) ? JSON.parse(fs.readFileSync(trustRecordPath, 'utf8')) : {};
 }
-if (action === 'get') {
-  if (serverName !== 'backchannels' || !serverSection) process.exit(1);
-  const url = /^url = "(.*)"$/m.exec(serverSection[1])?.[1];
-  console.log(JSON.stringify({name: serverName, enabled: !serverSection[1].includes('enabled = false'), transport: {type:'streamable_http', url}}));
-  process.exit(0);
+
+function listedHooks() {
+  const trustRecord = readTrustRecord();
+  const events = JSON.parse(fs.readFileSync(hooksPath, 'utf8')).hooks;
+  return Object.entries(events).flatMap(([eventName, groups]) => groups.flatMap((group, groupIndex) => group.hooks.map((handler, handlerIndex) => {
+    const key = `${hooksPath}:${eventKeys[eventName]}:${groupIndex}:${handlerIndex}`;
+    const currentHash = `sha256:${crypto.createHash('sha256').update(JSON.stringify([eventName, group.matcher ?? null, handler])).digest('hex')}`;
+    const trustStatus = trustRecord[key] === currentHash ? 'trusted' : 'untrusted';
+    return { key, command: handler.command, source: 'user', sourcePath: hooksPath, currentHash, trustStatus };
+  })));
 }
-if (action !== 'remove' || serverName !== 'backchannels' || !serverSection) process.exit(1);
-if (fs.existsSync(path.join(process.env.HOME, '.fail-codex-mcp-remove'))) process.exit(1);
-fs.writeFileSync(configPath, configText.replace(serverSection[0], ''));
+
+function answer(message) {
+  if (message.method === 'initialize') return {};
+  if (message.method === 'hooks/list') return { data: [{ cwd: message.params.cwds[0], hooks: listedHooks() }] };
+  if (message.method !== 'config/batchWrite') return null;
+  const trustRecord = readTrustRecord();
+  for (const edit of message.params.edits) {
+    for (const [key, state] of Object.entries(edit.value)) trustRecord[key] = state.trusted_hash;
+  }
+  fs.writeFileSync(trustRecordPath, JSON.stringify(trustRecord));
+  return { status: 'ok' };
+}
+
+if (argumentsPassed[0] !== 'app-server') process.exit(1);
+if (fs.existsSync(path.join(process.env.HOME, '.fail-codex-app-server'))) process.exit(1);
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const message = JSON.parse(line);
+  if (message.id === undefined) return;
+  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: message.id, result: answer(message) })}\n`);
+});

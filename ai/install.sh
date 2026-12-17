@@ -617,6 +617,20 @@ renderCodexHooks() {
   renderAgentHooks "Codex hooks" "$basePath" "$declarationPath" "$codexHome/hooks.json" ai-codex-owned-hook-commands
   clearDotfilesState ai-codex-hook-trust-epoch
   clearDotfilesState ai-codex-hook-trust-baseline
+  trustRenderedCodexHooks
+}
+
+trustRenderedCodexHooks() {
+  local trustedCount
+  command -v codex > /dev/null 2>&1 || return 0
+  [[ -f "$codexHome/hooks.json" ]] || return 0
+  dotfilesStatePath ai-codex-owned-hook-commands || return 0
+  [[ -f "$dotfilesStatePathValue" ]] || return 0
+  if ! trustedCount="$(node "$dotfilesRepo/ai/trust-codex-hooks.mjs" "$codexHome/hooks.json" "$dotfilesStatePathValue")"; then
+    noteWarned "Codex hook trust" "could not trust the rendered hooks; review them with /hooks in the Codex TUI"
+    return 0
+  fi
+  [[ "$trustedCount" == 0 ]] || noteApplied "Codex hook trust" "trusted $trustedCount rendered hooks"
 }
 
 renderAgyHooks() {
