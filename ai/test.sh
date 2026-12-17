@@ -449,59 +449,39 @@ check "personal profile preserves a non-repo review checklist" \
   grep -qx 'local review notes' "$reviewChecklistPath"
 rm -f -- "$reviewChecklistPath"
 profileAgentsPath="$sandbox/.claude/AGENTS.profile.md"
-printf '#!/bin/sh\nexit 0\n' > "$skillDependencyStubBin/kimi"
-chmod +x "$skillDependencyStubBin/kimi"
-mkdir -p "$sandbox/.kimi-code"
-printf '{"mcpServers":{"foreign":{"url":"https://unmanaged.invalid/mcp"}},"keepMe":true}\n' > "$sandbox/.kimi-code/mcp.json"
-kimiMcpServersMatch() {
-  node - "$sandbox/.kimi-code/mcp.json" "$1" <<'NODE'
-const fs = require('node:fs');
-const { isDeepStrictEqual } = require('node:util');
-const [mcpConfigPath, expectsWorkServers] = process.argv.slice(2);
-const mcpConfig = JSON.parse(fs.readFileSync(mcpConfigPath, 'utf8'));
-const expectedServers = { foreign: { url: 'https://unmanaged.invalid/mcp' } };
-if (expectsWorkServers === 'work') expectedServers.posthog = { url: 'https://mcp.posthog.com/mcp' };
-if (expectsWorkServers === 'work') expectedServers.gauge = { url: 'https://app.withgauge.com/mcp' };
-process.exit(isDeepStrictEqual(mcpConfig.mcpServers, expectedServers) && mcpConfig.keepMe === true ? 0 : 1);
-NODE
-}
 runTopicInstall "$stagedTopicDir" work > /dev/null
-check "work Kimi mcp.json gains the declared servers and keeps hand-added ones" \
-  kimiMcpServersMatch work
 check "work profile links its own AGENTS.md through the alias" \
   bash -c '[[ -L "$1" && "$(readlink -- "$1")" == "$2" ]]' _ \
   "$profileAgentsPath" "$sandbox/.dotfiles/profiles/work/AGENTS.md"
-for toolName in codex kimi-code; do
-  toolAgentsPath="$sandbox/.$toolName/AGENTS.md"
+for toolName in codex agy; do
+  toolHome="$sandbox/.codex"
+  [[ "$toolName" == agy ]] && toolHome="$sandbox/.gemini"
   check "work $toolName AGENTS.md is a rendered plain file" \
-    bash -c '[[ -f "$1" && ! -L "$1" ]]' _ "$toolAgentsPath"
-  toolMapPath="/dev/null"
-  [[ "$toolName" == codex ]] && toolMapPath="$stagedRepo/ai/codex-tools.md"
+    bash -c '[[ -f "$1" && ! -L "$1" ]]' _ "$toolHome/AGENTS.md"
   check "work $toolName AGENTS.md carries the shared rules, the work rules, then its tool map" \
-    bash -c 'diff -q "$1" <(cat "$2"; printf "\n"; cat "$3"; [[ -s "$4" ]] && { printf "\n"; cat "$4"; }) > /dev/null' _ \
-    "$toolAgentsPath" "$stagedRepo/ai/AGENTS.md" "$stagedRepo/profiles/work/AGENTS.md" "$toolMapPath"
+    bash -c 'diff -q "$1" <(cat "$2"; printf "\n"; cat "$3"; printf "\n"; cat "$4") > /dev/null' _ \
+    "$toolHome/AGENTS.md" "$stagedRepo/ai/AGENTS.md" "$stagedRepo/profiles/work/AGENTS.md" "$stagedRepo/ai/$toolName-tools.md"
 done
 runTopicInstall "$stagedTopicDir" personal > /dev/null
 check "personal profile removes the work AGENTS.profile.md link" \
   bash -c '[[ ! -e "$1" && ! -L "$1" ]]' _ "$profileAgentsPath"
-for toolName in codex kimi-code; do
-  toolMapPath="/dev/null"
-  [[ "$toolName" == codex ]] && toolMapPath="$stagedRepo/ai/codex-tools.md"
+for toolName in codex agy; do
+  toolHome="$sandbox/.codex"
+  [[ "$toolName" == agy ]] && toolHome="$sandbox/.gemini"
   check "personal $toolName AGENTS.md holds only the shared rules and its tool map" \
-    bash -c 'diff -q "$1" <(cat "$2"; [[ -s "$3" ]] && { printf "\n"; cat "$3"; }) > /dev/null' _ \
-    "$sandbox/.$toolName/AGENTS.md" "$stagedRepo/ai/AGENTS.md" "$toolMapPath"
+    bash -c 'diff -q "$1" <(cat "$2"; printf "\n"; cat "$3") > /dev/null' _ \
+    "$toolHome/AGENTS.md" "$stagedRepo/ai/AGENTS.md" "$stagedRepo/ai/$toolName-tools.md"
 done
-check "personal Kimi mcp.json drops the work servers and keeps hand-added ones" kimiMcpServersMatch personal
-printf '{"mcpServers":{"posthog":{"url":"https://mine.invalid/mcp"}},}\n' > "$sandbox/.kimi-code/mcp.json"
+printf '{"mcpServers":{"posthog":{"serverUrl":"https://mine.invalid/mcp"}},}\n' > "$sandbox/.gemini/config/mcp_config.json"
 runTopicInstall "$stagedTopicDir" work > /dev/null || true
-printf '{"mcpServers":{"posthog":{"url":"https://mine.invalid/mcp"}}}\n' > "$sandbox/.kimi-code/mcp.json"
+printf '{"mcpServers":{"posthog":{"serverUrl":"https://mine.invalid/mcp"}}}\n' > "$sandbox/.gemini/config/mcp_config.json"
 runTopicInstall "$stagedTopicDir" work > /dev/null || true
-check "a Kimi mcp.json that failed to parse never hands its hand-added server to dotfiles" \
-  grep -qF 'https://mine.invalid/mcp' "$sandbox/.kimi-code/mcp.json"
-printf '{"mcpServers":[]}\n' > "$sandbox/.kimi-code/mcp.json"
+check "an agy mcp_config.json that failed to parse never hands its hand-added server to dotfiles" \
+  grep -qF 'https://mine.invalid/mcp' "$sandbox/.gemini/config/mcp_config.json"
+printf '{"mcpServers":[]}\n' > "$sandbox/.gemini/config/mcp_config.json"
 arrayServersOutput="$(runTopicInstall "$stagedTopicDir" work)" || true
-check "a Kimi mcp.json whose mcpServers is not an object warns instead of converging" \
-  outputHas "$arrayServersOutput" "could not read mcp.json"
+check "an agy mcp_config.json whose mcpServers is not an object warns instead of converging" \
+  outputHas "$arrayServersOutput" "could not read mcp_config.json"
 printf '{"mcpServers":{"foreign":{"serverUrl":"https://unmanaged.invalid/mcp","disabled":false},"posthog":{"disabled":false,"serverUrl":"https://mcp.posthog.com/mcp"}}}\n' \
   > "$sandbox/.gemini/config/mcp_config.json"
 agyMcpServersMatch() {
@@ -540,18 +520,15 @@ check "a converge warns nothing about an agy server agy mcp enable left with no 
 runTopicInstall "$stagedTopicDir" personal > /dev/null || true
 check "personal agy mcp_config.json drops the work servers and keeps hand-added ones" agyMcpServersMatch personal
 : > "$sandbox/.gemini/config/mcp_config.json"
-rm -f "$skillDependencyStubBin/kimi"
-rm -rf "$sandbox/.kimi-code"
-kimilessBin="$sandbox/kimiless-bin"
-mkdir -p "$kimilessBin"
-linkCoreUtilities --into "$kimilessBin" bash basename dirname cat cmp cp chmod find git grep head \
-  ln ls mkdir mktemp mv readlink rm rmdir sed stat tail tr uname wc node
-emptyAgyConfigOutput="$(env HOME="$sandbox" DOTFILES_PROFILE=personal NO_COLOR=1 PATH="$skillDependencyStubBin:$kimilessBin" \
-  bash "$stagedTopicDir/install.sh")" || true
+mkdir -p "$sandbox/.kimi-code"
+printf 'rendered rules\n' | tee "$sandbox/.kimi-code/AGENTS.md" > "$sandbox/.kimi-code/AGENTS.md.pre-dotfiles.rendered"
+printf 'posthog\n' > "$XDG_STATE_HOME/dotfiles/ai-managed-kimi-mcp-servers"
+emptyAgyConfigOutput="$(runTopicInstall "$stagedTopicDir" personal)" || true
 check "an empty agy mcp_config.json converges as an empty object instead of warning" \
   bash -c '! grep -qF "could not read mcp_config.json" <<< "$1" && node -e "process.exit(require(process.argv[1]).mcpServers ? 0 : 1)" "$2"' _ "$emptyAgyConfigOutput" "$sandbox/.gemini/config/mcp_config.json"
 rm -f "$sandbox/.gemini/config/mcp_config.json"
-check "a converge without kimi on PATH leaves ~/.kimi-code absent" test ! -e "$sandbox/.kimi-code"
+check "a converge retires an unedited Kimi AGENTS.md render, its sidecar and its MCP state" \
+  bash -c '[[ ! -e "$1/AGENTS.md" && ! -e "$1/AGENTS.md.pre-dotfiles.rendered" && ! -e "$2" ]]' _ "$sandbox/.kimi-code" "$XDG_STATE_HOME/dotfiles/ai-managed-kimi-mcp-servers"
 lockedSkillCount="$(find "$stagedTopicDir/skills" "$stagedRepo/profiles/work/skills" -mindepth 2 -maxdepth 2 -name package-lock.json | wc -l)"
 check "converge skips npm ci while a skill's installed lock is current" \
   test "$(grep -c '^npm ci ' "$skillDependencyLog")" -eq "$lockedSkillCount"

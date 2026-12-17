@@ -13,7 +13,6 @@ fi
 
 claudeHome="$HOME/.claude"
 codexHome="$HOME/.codex"
-kimiHome="$HOME/.kimi-code"
 agyHome="$HOME/.gemini"
 codexSkillsHome="$HOME/.agents"
 agySkillsHome="$agyHome/config"
@@ -342,7 +341,7 @@ convergeProfileEntryDirectory skills "Codex skill" "$codexSkillsHome"
 convergeProfileEntryDirectory skills "agy skill" "$agySkillsHome"
 installProfileSkillDependencies
 
-# Codex, agy, and Kimi read one global AGENTS.md with no imports, so the profile rules are rendered into it.
+# Codex and agy read one global AGENTS.md with no imports, so the profile rules are rendered into it.
 renderProfileAgents() {
   local label="$1"
   local toolHome="$2"
@@ -370,9 +369,20 @@ renderProfileAgents() {
 
 renderProfileAgents "Codex AGENTS.md" "$codexHome" "$dotfilesRepo/ai/codex-tools.md"
 renderProfileAgents "agy AGENTS.md" "$agyHome" "$dotfilesRepo/ai/agy-tools.md"
-if command -v kimi > /dev/null 2>&1; then
-  renderProfileAgents "Kimi AGENTS.md" "$kimiHome"
-fi
+
+retireKimi() {
+  local kimiAgentsPath="$HOME/.kimi-code/AGENTS.md"
+  clearDotfilesState ai-managed-kimi-mcp-servers
+  [[ -f "$kimiAgentsPath" ]] || return 0
+  if destinationHoldsHandEdits "$kimiAgentsPath"; then
+    noteWarned "Kimi AGENTS.md" "hand edits kept at $kimiAgentsPath; remove it once they are saved elsewhere"
+    return 0
+  fi
+  rm -f -- "$kimiAgentsPath" "$(renderedCopyPath "$kimiAgentsPath")"
+  noteApplied "Kimi AGENTS.md" "retired render removed"
+}
+
+retireKimi
 
 mcpPlanNeedsClaude() {
   local serverAction
@@ -399,10 +409,6 @@ try {
 if (!currentServers || typeof currentServers !== 'object' || Array.isArray(currentServers)) currentServers = {};
 const managedNameSet = new Set(managedNames.split('\n').filter(Boolean));
 const serverNames = new Set([...managedNameSet, ...Object.keys(declaredServers)]);
-// Kimi infers HTTP from `url` and names SSE through `transport` (moonshotai.github.io/kimi-code customization/mcp).
-function kimiServerConfig({ type, ...serverConfig }) {
-  return type === 'sse' ? { ...serverConfig, transport: 'sse' } : serverConfig;
-}
 // Shape `agy mcp add` writes; agy speaks only stdio and http, and owns `disabled` through `agy mcp enable|disable`.
 function agyServerConfig({ type, url, ...serverConfig }, currentConfig) {
   if (type === 'sse') return undefined;
@@ -421,7 +427,7 @@ function codexServerConfig({ type, headers, ...serverConfig }, currentConfig) {
     ? Object.fromEntries(Object.entries(currentConfig).filter(([key]) => !CODEX_TRANSPORT_KEYS.has(key))) : {};
   return { ...transportConfig, ...carbonUnitSettings };
 }
-const runtimeServerConfigByShape = { kimi: kimiServerConfig, agy: agyServerConfig, codex: codexServerConfig };
+const runtimeServerConfigByShape = { agy: agyServerConfig, codex: codexServerConfig };
 const plan = [];
 for (const serverName of serverNames) {
   if (!serverName || /[\t\r\n]/.test(serverName)) process.exit(1);
@@ -783,9 +789,6 @@ repairSyntaxEngine
 convergeMcpServers claude "MCP servers" ai-managed-mcp-servers
 if command -v codex > /dev/null 2>&1; then
   convergeMcpServers codex "Codex MCP servers" ai-managed-codex-mcp-servers
-fi
-if command -v kimi > /dev/null 2>&1; then
-  convergeFileMcpServers "Kimi MCP servers" "$kimiHome/mcp.json" ai-managed-kimi-mcp-servers kimi
 fi
 convergeFileMcpServers "agy MCP servers" "$agySkillsHome/mcp_config.json" ai-managed-agy-mcp-servers agy
 
