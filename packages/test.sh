@@ -199,6 +199,19 @@ if [[ "$1" == "outdated" ]]; then
   cat "$DOTFILES_TEST_STATE/npm-outdated.json" 2>/dev/null || printf '{}\n'
   exit 1
 fi
+if [[ "$1" == "view" ]]; then
+  viewedName="${2%@latest}"
+  if [[ -f "$DOTFILES_TEST_STATE/npm-view-fails" ]]; then
+    exit 1
+  fi
+  if [[ -f "$DOTFILES_TEST_STATE/npm-dist-tag-latest" ]]; then
+    cat "$DOTFILES_TEST_STATE/npm-dist-tag-latest"
+    exit 0
+  fi
+  node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]].latest)' \
+    "$DOTFILES_TEST_STATE/npm-outdated.json" "$viewedName"
+  exit 0
+fi
 if [[ "$1" == "ls" ]]; then
   printf '%s/lib/node_modules\n' "$(currentPrefix)"
   for recordFile in "$installedDir"/*; do
@@ -236,11 +249,12 @@ if [[ "$1" == "install" ]]; then
   if [[ "$packageSpec" == *@latest ]]; then
     packageVersion=999.0.0
   fi
+  if [[ "$packageSpec" =~ ^(@?[^@]+)@([0-9][^@]*)$ ]]; then
+    packageName="${BASH_REMATCH[1]}"
+    packageVersion="${BASH_REMATCH[2]}"
+  fi
   if [[ "$packageName" == "@openai/codex" ]]; then
     packageVersion=0.159.0
-  fi
-  if [[ "$packageName" == typescript && "$packageSpec" == *@latest && -f "$DOTFILES_TEST_STATE/npm-latest-version" ]]; then
-    read -r packageVersion < "$DOTFILES_TEST_STATE/npm-latest-version"
   fi
   printf '%s\n%s\n' "$packageName" "$packageVersion" > "$installedDir/$(encodeName "$packageName")"
   exit 0
@@ -512,7 +526,6 @@ check "a plain converge runs no brew upgrade" logLacks 'brew upgrade'
 check "a plain converge runs no pip upgrade" logLacks '--upgrade'
 printf '{"formulae":[{"name":"git","installed_versions":["2.1.0"],"current_version":"2.2.0"},{"name":"node","installed_versions":["22.18.0"],"current_version":"22.19.0"},{"name":"python@3.14","installed_versions":["3.14.0"],"current_version":"3.14.1"},{"name":"vale","installed_versions":["3.0.0"],"current_version":"3.1.0"},{"name":"gh","installed_versions":["2.0.0"],"current_version":"2.1.0","pinned":true}],"casks":[{"name":"slack","installed_versions":["4.1.0"],"current_version":"4.2.0"}]}\n' > "$stubState/brew-outdated.json"
 printf '{"typescript":{"current":"1.0.0","latest":"1.2.0"},"npm":{"current":"11.0.0","latest":"11.1.0"}}\n' > "$stubState/npm-outdated.json"
-printf '1.2.0\n' > "$stubState/npm-latest-version"
 printf '[{"name":"ruff","version":"0.2.0","latest_version":"0.2.1"}]\n' > "$stubState/pip-outdated.json"
 : > "$commandLog"
 DOTFILES_UPGRADE=1 runUpgradeInstall > /dev/null
@@ -530,7 +543,7 @@ check "every brew upgrade skips auto-update and dependent upgrades" \
 check "pinned formula is never upgraded" logLacks 'brew upgrade gh'
 check "pinned formula is never recorded" bash -c '! grep -qs "formula gh " "$1" "$2"' _ "$upgradeHeldPath" "$upgradeFailedPath"
 check "npm latest is queried once" test "$(countLogLines '^npm outdated -g --json$')" -eq 1
-check "same-major npm applies" logHas 'npm install -g typescript@latest'
+check "same-major npm applies the version latest resolves to" logHas 'npm install -g typescript@1.2.0'
 check "same-major npm is never held" bash -c '! grep -qs "npm typescript " "$1"' _ "$upgradeHeldPath"
 check "unowned brew packages remain untouched" logLacks 'brew upgrade vale'
 check "unowned npm globals remain untouched" logLacks 'npm install -g npm@'
@@ -558,7 +571,7 @@ check "major pip is recorded" grep -qx 'pip ruff 0.2.0 1.0.0' "$upgradeHeldPath"
 DOTFILES_UPGRADE=all runUpgradeInstall > /dev/null
 check "approval applies major formula" logHas 'brew upgrade git'
 check "approval applies major cask" logHas 'brew upgrade --cask slack'
-check "approval applies major npm through latest" logHas 'npm install -g typescript@latest'
+check "approval applies major npm at the version latest resolves to" logHas 'npm install -g typescript@2.0.0'
 check "approval applies major pip" logHas '--upgrade ruff==1.0.0'
 check "approval clears the held record" test ! -e "$upgradeHeldPath"
 printf '{"formulae":[{"name":"git","installed_versions":["2.1.0"],"current_version":"2.2.0"}],"casks":[]}\n' > "$stubState/brew-outdated.json"
@@ -578,6 +591,7 @@ rm -f "$stubState/brew-upgrade-fails"
 printf '{"formulae":[],"casks":[]}\n' > "$stubState/brew-outdated.json"
 
 printf '{"typescript":{"current":"1.2.0","latest":"1.3.0"}}\n' > "$stubState/npm-outdated.json"
+printf 'typescript\n1.2.0\n' > "$stubState/npm-installed/typescript"
 touch "$stubState/npm-upgrade-fails"
 failedNpmStatus=0
 failedNpmOutput="$(DOTFILES_UPGRADE=all runUpgradeInstall)" || failedNpmStatus=$?
@@ -585,6 +599,14 @@ check "failed npm update fails the topic" test "$failedNpmStatus" -eq 1
 check "failed npm update warns once" test "$(grep -cE '\[warn\].*typescript' <<< "$failedNpmOutput")" -eq 1
 check "failed npm update is pending" grep -qx 'npm typescript 1.2.0 1.3.0' "$upgradeFailedPath"
 rm -f "$stubState/npm-upgrade-fails"
+printf '{"typescript":{"current":"1.2.0","latest":"1.3.0"}}\n' > "$stubState/npm-outdated.json"
+printf '1.2.0\n' > "$stubState/npm-dist-tag-latest"
+: > "$commandLog"
+staleLatestStatus=0
+DOTFILES_UPGRADE=1 runUpgradeInstall > /dev/null || staleLatestStatus=$?
+check "an outdated version the latest dist-tag does not name installs nothing" logLacks 'npm install -g typescript'
+check "an outdated version the latest dist-tag does not name leaves the topic clean" test "$staleLatestStatus" -eq 0
+rm -f "$stubState/npm-dist-tag-latest"
 printf '{}\n' > "$stubState/npm-outdated.json"
 printf '[{"name":"ruff","version":"0.2.0","latest_version":"0.2.1"}]\n' > "$stubState/pip-outdated.json"
 touch "$stubState/pip-upgrade-fails"

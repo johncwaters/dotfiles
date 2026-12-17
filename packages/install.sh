@@ -513,14 +513,17 @@ upgradeNpmGlobal() {
     recordFailedUpgrade npm "$packageName" "$installedVersion" unknown
     return 0
   fi
-  availableVersion="${latestNpmVersions[$packageName]:-}"
-  [[ -n "$availableVersion" ]] || return 0
+  [[ -n "${latestNpmVersions[$packageName]:-}" ]] || return 0
+  if ! availableVersion="$(npm view "$packageName@latest" version --json=false 2>/dev/null)" || [[ ! "$availableVersion" =~ ^[0-9] ]]; then
+    recordFailedUpgrade npm "$packageName" "$installedVersion" unknown
+    return 0
+  fi
   versionIsNewer "$installedVersion" "$availableVersion" || return 0
   if shouldHoldUpgrade "$installedVersion" "$availableVersion"; then
     recordHeldUpgrade npm "$packageName" "$installedVersion" "$availableVersion"
     return 0
   fi
-  if installNpmGlobalEntry "$packageName" "$installedVersion" "$packageName@latest"; then
+  if installNpmGlobalEntry "$packageName" "$installedVersion" "$packageName@$availableVersion"; then
     return 0
   fi
   recordFailedUpgradeAlreadyWarned npm "$packageName" "$installedVersion" "$availableVersion"
