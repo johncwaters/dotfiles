@@ -40,7 +40,9 @@ check "a personal machine never probes the remote listener" logLacks "http://127
 
 "$realNodePath" -e 'const fs=require("fs");const config=require(process.argv[1]);config.port=Number(process.argv[2]);fs.writeFileSync(process.argv[1], JSON.stringify(config))' \
   "$personalHome/.glimmervoid/config.json" "$isolatedWorkPort"
+: > "$personalHome/.glimmervoid/bin/rtk"
 runInstall "$personalHome" personal > /dev/null || true
+check "a converge removes the rtk binary Glimmervoid retired" test ! -e "$personalHome/.glimmervoid/bin/rtk"
 check "a personal machine converges the shared glimmervoid hooks, which no longer carry the comment guard every agent session runs" \
   test "$(configValue "$personalHome" 'require(process.argv[1]).hooks.length')" = "0"
 check "the shared settings resolve the home token to this home" \
@@ -189,7 +191,7 @@ DOTFILES_TEST_HOMEBREW_PREFIX="$homebrewNodePrefix" \
   runInstall "$homebrewNodeHome" work "" /dev/null darwin "$(id -un)" > /dev/null || true
 rm -f "$stubBin/dscl" "$stubBin/.dscl-account-home" "$stubBin/.dscl-login-shell"
 check "node reachable only at the homebrew prefix still applies shared settings" \
-  test "$(configValue "$homebrewNodeHome" 'require(process.argv[1]).rtk')" = true
+  test "$(configValue "$homebrewNodeHome" 'require(process.argv[1]).scrollback')" = 50000
 check "node reachable only at the homebrew prefix still installs the binary" \
   test -x "$homebrewNodeHome/.glimmervoid/bin/glimmervoid"
 

@@ -119,6 +119,16 @@ seedGlimmervoidConfig() {
   noteApplied "$label" "seeded from $seedDescription"
 }
 
+removeRtkBinaryGlimmervoidRetired() {
+  local rtkBinaryPath="$glimmervoidConfigDirectory/bin/rtk"
+  [[ -e "$rtkBinaryPath" || -L "$rtkBinaryPath" ]] || return 0
+  if ! rm -f -- "$rtkBinaryPath"; then
+    noteWarned "glimmervoid rtk" "cannot remove the retired ~/.glimmervoid/bin/rtk"
+    return 0
+  fi
+  noteApplied "glimmervoid rtk" "retired binary removed"
+}
+
 copyGlimmervoidSoundsAsRegularFiles() {
   local soundSourcePath
   local soundFileName
@@ -597,6 +607,7 @@ if [[ "$profileName" != work ]]; then
   seedGlimmervoidConfig
 fi
 applyGlimmervoidSharedSettings
+removeRtkBinaryGlimmervoidRetired
 copyGlimmervoidSoundsAsRegularFiles
 protectGlimmervoidConfig
 

@@ -7,7 +7,6 @@
   "cursorBlink": false,
   "debugMode": false,
   "calmLayout": false,
-  "rtk": true,
   "skipPermissionsByDefault": true,
   "repoRoots": [
     "{{HOME}}/Projects"
