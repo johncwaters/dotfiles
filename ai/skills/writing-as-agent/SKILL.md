@@ -1,11 +1,11 @@
 ---
 name: writing-as-agent
-description: "Writes what the carbon unit's agent posts as itself: Slack messages opening with :robot-blue:, and GitHub PR comments, reviews, and review-thread replies ending in the Glimmervoid footer, leading with the point and sticking to sourced facts. Use when the agent drafts anything it posts as itself, such as a review-thread reply from shepherding-prs, a reviewing-prs comment, or an opening-prs Slack announcement, or for \"agent voice\", \"write this as the bot\", or a :robot-blue: message."
+description: "Writes what the carbon unit's agent posts as itself: Slack messages opening with :robot-blue:, and GitHub PR comments, reviews, and review-thread replies ending in the Glimmervoid footer, leading with the point and sticking to sourced facts. Use when the agent drafts anything it posts as itself, such as a reviewing-prs comment or an opening-prs Slack announcement, or for \"agent voice\", \"write this as the bot\", or a :robot-blue: message."
 ---
 
 # Writing as the agent
 
-A message from the agent is a message from a teammate who happens to be software: marked as such, short, and certain only about what it checked. It borrows the clarity half of `talking-like-a-founder` (point first, specifics, a plain ask) and leaves the pitch structures and slang behind, since slang from a bot reads as performance.
+A message from the agent is a message from a teammate who happens to be software: marked as such, short, and certain only about what it checked. It leads with the point, gives specifics, and makes a plain ask, with no pitch structure or slang, since slang from a bot reads as performance.
 
 ## Input
 
@@ -54,7 +54,7 @@ Facts come from two places: the request itself, relayed plainly as given, and wh
 
 Save the draft, without the footer, to a scratch file and run `node ~/.claude/skills/writing-in-voice/scripts/lint-draft.mjs <file>`, rewriting each flagged sentence until it exits 0. Slack runs it with no `--longform`, so its message checks and 50-word cap apply; GitHub adds `--longform`, since a reply naming code needs more than one code span.
 
-A calling skill that names its own send step, such as `shepherding-prs` or `reviewing-prs` posting unasked or a profile skill's own `post` command, sends that way. Otherwise show the draft to the carbon unit and send it only on their go-ahead, since a send they did not approve posts from their account: a Slack message through the Slack tools, resolving each @name to the person's Slack mention first, and a GitHub post with `gh`, footer appended.
+A calling skill that names its own send step, such as `reviewing-prs` posting unasked or a profile skill's own `post` command, sends that way. Otherwise show the draft to the carbon unit and send it only on their go-ahead, since a send they did not approve posts from their account: a Slack message through the Slack tools, resolving each @name to the person's Slack mention first, and a GitHub post with `gh`, footer appended.
 
 ## Check
 
