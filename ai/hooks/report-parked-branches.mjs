@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
@@ -8,6 +8,7 @@ const OVERALL_DEADLINE_MS = 10000;
 const PROBE_TIMEOUT_MS = 5000;
 const MAX_PRINTED_LENGTH = 120;
 const MAX_PRINTED_CONFLICTS = 10;
+const MAX_REPORTED_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const COMMIT_PATTERN = /^[0-9a-f]{7,64}$/;
 const SCHEME_URL_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//i;
 const HOST_URL_PATTERN = /^[^/]*:/;
@@ -261,6 +262,42 @@ function groupByCommonDir(entries) {
   return entriesByCommonDir;
 }
 
+function sessionDirectoryOf() {
+  try {
+    const payload = JSON.parse(readFileSync(0, "utf8"));
+    return typeof payload?.cwd === "string" && isAbsolute(payload.cwd) ? payload.cwd : null;
+  } catch {
+    return null;
+  }
+}
+
+function realPathOrSelf(filePath) {
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return filePath;
+  }
+}
+
+function sessionGitCommonDir(sessionDirectory) {
+  const probe = spawnSync("git", ["-C", sessionDirectory, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    encoding: "utf8",
+    env: { ...environmentWithoutGitOverrides, GIT_TERMINAL_PROMPT: "0" },
+    timeout: PROBE_TIMEOUT_MS,
+    killSignal: "SIGKILL",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return probe.status === 0 ? realPathOrSelf(probe.stdout.trim()) : "";
+}
+
+function isStale(entry) {
+  return Date.now() - Date.parse(entry.at) > MAX_REPORTED_AGE_MS;
+}
+
+function isReportedForSession(entry, sessionCommonDir) {
+  return !isStale(entry) && (sessionCommonDir === null || realPathOrSelf(entry.gitCommonDir) === sessionCommonDir);
+}
+
 function conflictsLine(conflicts) {
   const shown = conflicts.slice(0, MAX_PRINTED_CONFLICTS).map(inert).join(", ");
   if (conflicts.length > MAX_PRINTED_CONFLICTS) {
@@ -309,9 +346,13 @@ try {
   const addressableEntries = entries.filter(entryPathsAreAbsolute);
   const newestEntries = newestEntryPerBranch(addressableEntries);
   const droppedKeys = supersededKeys(addressableEntries, newestEntries);
+  const sessionDirectory = sessionDirectoryOf();
+  const sessionCommonDir = sessionDirectory === null ? null : sessionGitCommonDir(sessionDirectory);
+  const sessionEntries = [...newestEntries].filter((entry) => isReportedForSession(entry, sessionCommonDir));
+  for (const staleEntry of [...newestEntries].filter(isStale)) droppedKeys.add(entryKey(staleEntry));
   const deadlineAtMs = Date.now() + OVERALL_DEADLINE_MS;
   const liveReports = [];
-  for (const [gitCommonDir, repositoryEntries] of groupByCommonDir(newestEntries)) {
+  for (const [gitCommonDir, repositoryEntries] of groupByCommonDir(sessionEntries)) {
     for (const report of repositoryReports(gitCommonDir, repositoryEntries, deadlineAtMs)) {
       if (report.status === "resolved") {
         droppedKeys.add(entryKey(report.entry));

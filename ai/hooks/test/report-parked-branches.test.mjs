@@ -124,15 +124,21 @@ function commitAnotherChange(repository) {
   return gitOutput(repository, ["rev-parse", "HEAD"]);
 }
 
-test("parked branch report prints and keeps a live remote branch", () => {
+test("parked branch report prints and keeps a live remote branch of the session repository, leaving other repositories out and pruning stale entries", () => {
   const { origin, repository, gitCommonDir } = makeRepositoryWithOrigin();
   const { directory, ledgerPath } = makeLedgerFile();
   try {
-    writeLedgerLines(ledgerPath, [entryLine({ gitCommonDir })]);
+    const otherRepository = makeRepository();
+    const otherRepositoryEntry = entryLine({ gitCommonDir: path.join(otherRepository, ".git"), branch: "other-repo-branch" });
+    const staleEntry = entryLine({ gitCommonDir, branch: "stale-branch", at: new Date(Date.now() - 15 * 24 * 60 * 60 * 1000).toISOString() });
+    writeLedgerLines(ledgerPath, [entryLine({ gitCommonDir }), otherRepositoryEntry, staleEntry]);
 
-    const processResult = runHook("report-parked-branches.mjs", {}, {
+    const processResult = runHook("report-parked-branches.mjs", { cwd: repository }, {
       CLAUDE_COMMIT_LEDGER: ledgerPath,
     });
+    removeAll(otherRepository);
+    assert.doesNotMatch(processResult.stdout, /other-repo-branch|stale-branch/);
+    assert.doesNotMatch(fs.readFileSync(ledgerPath, "utf8"), /stale-branch/);
 
     assert.equal(processResult.status, 0);
     assert.match(processResult.stdout, /Parked branches:/);
