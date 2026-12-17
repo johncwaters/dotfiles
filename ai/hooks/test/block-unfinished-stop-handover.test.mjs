@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { agyStep, runHook } from "./harness.mjs";
 
 function stopDecision(lastAssistantMessage, extraPayload = {}) {
-  const hookProcess = runHook("require-carbon-unit.mjs", { last_assistant_message: lastAssistantMessage, ...extraPayload });
+  const hookProcess = runHook("block-unfinished-stop.mjs", { last_assistant_message: lastAssistantMessage, ...extraPayload });
   if (hookProcess.stdout === "") return { decision: "allow", reason: "" };
   return JSON.parse(hookProcess.stdout);
 }
@@ -32,16 +32,16 @@ test("the hook blocks once per turn on its own feedback, not on another Stop hoo
 });
 
 test("Codex and agy replies are judged once per turn, agy's read from its transcript", () => {
-  const codexStop = (extraPayload) => runHook("require-carbon-unit.mjs", { last_assistant_message: "Run `! npm test`.", ...extraPayload }, {}, process.cwd(), ["--agent=codex"]).stdout;
+  const codexStop = (extraPayload) => runHook("block-unfinished-stop.mjs", { last_assistant_message: "Run `! npm test`.", ...extraPayload }, {}, process.cwd(), ["--agent=codex"]).stdout;
   assert.equal(JSON.parse(codexStop({ transcript_path: transcriptOf(prompt("ship it"), ownFeedback) })).decision, "block");
   assert.equal(codexStop({ stop_hook_active: true }), "");
   const agyTranscript = transcriptOf(agyStep(0, "USER_INPUT", "<USER_REQUEST>\nship it\n</USER_REQUEST>"), agyStep(1, "PLANNER_RESPONSE", "Landed. Run `! npm test`."));
-  const agyStop = (extraPayload) => runHook("require-carbon-unit.mjs", { transcriptPath: agyTranscript, ...extraPayload }, {}, process.cwd(), ["--agent=agy"]).stdout;
+  const agyStop = (extraPayload) => runHook("block-unfinished-stop.mjs", { transcriptPath: agyTranscript, ...extraPayload }, {}, process.cwd(), ["--agent=agy"]).stdout;
   assert.equal(JSON.parse(agyStop({})).decision, "continue");
   const agyStopFeedback = (stepIndex, reason) => agyStep(stepIndex, "SYSTEM_MESSAGE", `<SYSTEM_MESSAGE>\nStop hook blocked termination: ${reason}\n</SYSTEM_MESSAGE>`);
   const afterCommitGate = transcriptOf(agyStep(0, "USER_INPUT", "<USER_REQUEST>\nship it\n</USER_REQUEST>"), agyStopFeedback(1, "This turn ends with uncommitted edits this session made and no /landing since: a.ts."), agyStep(2, "PLANNER_RESPONSE", "Landed. Run `! npm test`."));
   const afterOwnBlock = transcriptOf(agyStep(0, "USER_INPUT", "<USER_REQUEST>\nship it\n</USER_REQUEST>"), agyStopFeedback(1, "The reply hands over `npm test`, commands you can run yourself."), agyStep(2, "PLANNER_RESPONSE", "Landed. Run `! npm test`."));
-  const agyContinuedStop = (transcriptPath) => runHook("require-carbon-unit.mjs", { transcriptPath, continuationActive: false, executionNum: 1 }, {}, process.cwd(), ["--agent=agy"]).stdout;
+  const agyContinuedStop = (transcriptPath) => runHook("block-unfinished-stop.mjs", { transcriptPath, continuationActive: false, executionNum: 1 }, {}, process.cwd(), ["--agent=agy"]).stdout;
   assert.equal(JSON.parse(agyContinuedStop(afterCommitGate)).decision, "continue");
   assert.equal(agyContinuedStop(afterOwnBlock), "");
 });

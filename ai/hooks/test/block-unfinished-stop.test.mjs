@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { agyStep, codexPatchCall, codexRolloutLines, makeRepository, removeAll, runHook } from "./harness.mjs";
 
-const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), "require-commit-home-"));
+const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), "block-unfinished-stop-home-"));
 const dirtyRepository = makeRepository("one\n", "two\n");
 const cleanRepository = makeRepository("same\n", "same\n");
 const ATTENDED = { CLAUDE_CODE_SESSION_ATTENDED: "1", HOME: sandboxHome };
@@ -37,7 +37,7 @@ function writeTranscript(entries) {
 }
 
 function stopDecision(entries, extra = {}, env = ATTENDED) {
-  const processResult = runHook("require-commit-on-stop.mjs", { hook_event_name: "Stop", transcript_path: writeTranscript(entries), ...extra }, env);
+  const processResult = runHook("block-unfinished-stop.mjs", { hook_event_name: "Stop", transcript_path: writeTranscript(entries), ...extra }, env);
   assert.equal(processResult.status, 0, processResult.stderr);
   if (processResult.stdout === "") return { decision: "allow", reason: "" };
   return JSON.parse(processResult.stdout);
@@ -77,14 +77,14 @@ test("a background launch that has not reported back lets the turn end until its
   assert.equal(stopDecision([prompt("fix it"), editDirtyFile, ...backgroundTests, prompt(notificationText)]).decision, "block");
   assert.equal(stopDecision([prompt("fix it"), editDirtyFile, ...backgroundTests, midTurnNotification]).decision, "block");
   assert.equal(stopDecision([prompt("fix it"), editDirtyFile, ...bashRun("npm test", "# pass 12")]).decision, "block");
-  const foregroundGrep = bashRun("grep -n BACKGROUND ai/hooks/require-commit-on-stop.mjs", "12:const BACKGROUND_LAUNCH_RESULT = /running in background|launched in background|Async agent launched/i;");
+  const foregroundGrep = bashRun("grep -n BACKGROUND ai/hooks/block-unfinished-stop.mjs", "12:const BACKGROUND_LAUNCH_RESULT = /running in background|launched in background|Async agent launched/i;");
   assert.equal(stopDecision([prompt("fix it"), editDirtyFile, ...foregroundGrep]).decision, "block");
 });
 
 test("Codex and agy turns ending with uncommitted session edits are blocked in their own reply shape", () => {
   const agentStop = (agent, entries, extra = {}) => {
     const transcriptPath = writeTranscript(entries);
-    return runHook("require-commit-on-stop.mjs", { transcript_path: transcriptPath, transcriptPath, ...extra }, { HOME: sandboxHome }, process.cwd(), [`--agent=${agent}`]).stdout;
+    return runHook("block-unfinished-stop.mjs", { transcript_path: transcriptPath, transcriptPath, ...extra }, { HOME: sandboxHome }, process.cwd(), [`--agent=${agent}`]).stdout;
   };
   const patch = "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+two\n*** End Patch";
   const turnContext = { type: "turn_context", payload: { cwd: dirtyRepository } };
@@ -102,6 +102,6 @@ test("Codex and agy turns ending with uncommitted session edits are blocked in t
 
 test("unattended sessions and unreadable transcripts are never blocked", () => {
   assert.equal(stopDecision([prompt("fix it"), editDirtyFile], {}, { CLAUDE_CODE_SESSION_ATTENDED: "0", HOME: sandboxHome }).decision, "allow");
-  const missing = runHook("require-commit-on-stop.mjs", { hook_event_name: "Stop", transcript_path: path.join(sandboxHome, "missing.jsonl") }, ATTENDED);
+  const missing = runHook("block-unfinished-stop.mjs", { hook_event_name: "Stop", transcript_path: path.join(sandboxHome, "missing.jsonl") }, ATTENDED);
   assert.equal(missing.stdout, "");
 });

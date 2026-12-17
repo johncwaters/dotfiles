@@ -115,9 +115,9 @@
         "by": [
           "ai/hooks/agent-payload.mjs",
           "ai/hooks/guard-workflow.mjs",
-          "ai/hooks/require-carbon-unit.mjs",
-          "ai/hooks/test/guard-workflow.test.mjs",
-          "ai/hooks/test/require-carbon-unit.test.mjs"
+          "ai/hooks/block-unfinished-stop.mjs",
+          "ai/hooks/test/block-unfinished-stop-handover.test.mjs",
+          "ai/hooks/test/guard-workflow.test.mjs"
         ]
       },
       "spec_first": {
@@ -140,7 +140,7 @@
       "land_when_done": {
         "kind": "check",
         "by": [
-          "ai/hooks/require-commit-on-stop.mjs"
+          "ai/hooks/block-unfinished-stop.mjs"
         ]
       },
       "reuse_before_create": {

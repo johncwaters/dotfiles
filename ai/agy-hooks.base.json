@@ -40,12 +40,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "node \"{{HOME}}/.claude/hooks/require-commit-on-stop.mjs\" --agent=agy",
-        "timeout": 30
-      },
-      {
-        "type": "command",
-        "command": "node \"{{HOME}}/.claude/hooks/require-carbon-unit.mjs\" --agent=agy",
+        "command": "node \"{{HOME}}/.claude/hooks/block-unfinished-stop.mjs\" --agent=agy",
         "timeout": 30
       }
     ]
