@@ -19,5 +19,11 @@
       }
     ]
   },
+  "autoMode": {
+    "environment": [
+      "Source control: the PostHog org on GitHub and every repo under it",
+      "Development host: the Coder devbox reached through coder ssh"
+    ]
+  },
   "switchModelsOnFlag": false
 }

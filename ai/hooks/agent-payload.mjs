@@ -207,6 +207,7 @@ const AGY_TOOL_MAPPERS = {
     tool_name: "Bash",
     tool_input: { command: textArgument(args.CommandLine), run_in_background: agyRunsInBackground(args), cwd: textArgument(args.Cwd) },
   }),
+  read_file: (args) => ({ tool_name: "Read", tool_input: { file_path: textArgument(args.Path) } }),
   write_file: (args) => ({ tool_name: "Write", tool_input: { file_path: textArgument(args.Path), content: textArgument(args.Content) } }),
   edit_file: (args) => ({ tool_name: "MultiEdit", tool_input: { file_path: textArgument(args.Path), edits: agyEditFileEdits(args) } }),
   create_file: (args) => ({ tool_name: "Write", tool_input: { file_path: textArgument(args.Path), content: textArgument(args.Content) } }),

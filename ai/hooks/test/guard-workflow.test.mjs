@@ -882,3 +882,61 @@ test("posting prose with gh is denied until writing-in-voice has run in the sess
     assert.doesNotMatch(decisionFor(bashCall(command, withVoice)).reason ?? "", /Glimmervoid footer/, command);
   }
 });
+
+test("guard-workflow denies .env secret reads and irreversible git destruction across Claude, Codex, and agy including subagents", () => {
+  const symlinkDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "env-symlink-"));
+  fs.writeFileSync(path.join(symlinkDirectory, ".env"), "SECRET=1\n");
+  fs.symlinkSync(path.join(symlinkDirectory, ".env"), path.join(symlinkDirectory, "config.txt"));
+  try {
+    for (const envPath of ["/repo/.env", "/repo/.env.local", "/repo/.env.production", path.join(symlinkDirectory, "config.txt")]) {
+      const claudeRead = decisionFor({ tool_name: "Read", tool_input: { file_path: envPath }, agent_id: "sub-1", cwd: repository });
+      assert.equal(claudeRead.decision, "deny", `claude Read ${envPath}`);
+      const claudeGrep = decisionFor({ tool_name: "Grep", tool_input: { pattern: ".", path: envPath }, agent_id: "sub-1", cwd: repository });
+      assert.equal(claudeGrep.decision, "deny", `claude Grep ${envPath}`);
+      const agyRead = runHook("guard-workflow.mjs", { toolCall: { name: "read_file", args: { Path: envPath } }, cwd: repository }, { HOME: sandboxHome }, repository, ["--agent=agy"]);
+      assert.match(agyRead.stdout, /deny/, `agy read_file ${envPath}`);
+    }
+    for (const envCommand of ["cat .env", "head -n 5 .env.production", "grep SECRET .env.local", `cat ${path.join(symlinkDirectory, "config.txt")}`, "cat < .env"]) {
+      const claudeBash = decisionFor({ tool_name: "Bash", tool_input: { command: envCommand }, agent_id: "sub-1", cwd: repository });
+      assert.equal(claudeBash.decision, "deny", `claude Bash ${envCommand}`);
+      const codexBash = runHook("guard-workflow.mjs", { tool_name: "Bash", tool_input: { command: envCommand }, cwd: repository }, { HOME: sandboxHome }, repository, ["--agent=codex"]);
+      assert.match(codexBash.stdout, /deny/, `codex Bash ${envCommand}`);
+      const agyBash = runHook("guard-workflow.mjs", { toolCall: { name: "run_command", args: { CommandLine: envCommand, WaitMsBeforeAsync: 5000 } }, cwd: repository }, { HOME: sandboxHome }, repository, ["--agent=agy"]);
+      assert.match(agyBash.stdout, /deny/, `agy run_command ${envCommand}`);
+    }
+    for (const safeTemplate of ["/repo/.env.example", "/repo/.env.sample", "/repo/.env.template"]) {
+      assert.equal(decisionFor({ tool_name: "Read", tool_input: { file_path: safeTemplate }, cwd: repository }).decision, "allow", safeTemplate);
+    }
+    for (const destructiveCommand of [
+      "git reset --hard",
+      "git reset '--hard'",
+      "git -C \"/tmp/dir with spaces\" reset --hard",
+      "git -c alias.wipe='reset --hard' wipe",
+      "git checkout -- src/app.ts",
+      "git checkout .",
+      "git checkout HEAD src/app.ts",
+      "git checkout -f",
+      "git checkout --force main",
+      "git switch -f main",
+      "git switch --discard-changes main",
+      "git 'restore' src/app.ts",
+      "git clean -fd",
+      "git clean '-fd'",
+      "git clean --force",
+      "git -c clean.requireForce=false clean -d",
+      "sh -c 'git reset --hard'",
+    ]) {
+      const claudeRun = decisionFor({ tool_name: "Bash", tool_input: { command: destructiveCommand }, agent_id: "sub-1", cwd: repository });
+      assert.equal(claudeRun.decision, "deny", `claude ${destructiveCommand}`);
+      const codexRun = runHook("guard-workflow.mjs", { tool_name: "Bash", tool_input: { command: destructiveCommand }, cwd: repository }, { HOME: sandboxHome }, repository, ["--agent=codex"]);
+      assert.match(codexRun.stdout, /deny/, `codex ${destructiveCommand}`);
+      const agyRun = runHook("guard-workflow.mjs", { toolCall: { name: "run_command", args: { CommandLine: destructiveCommand, WaitMsBeforeAsync: 5000 } }, cwd: repository }, { HOME: sandboxHome }, repository, ["--agent=agy"]);
+      assert.match(agyRun.stdout, /deny/, `agy ${destructiveCommand}`);
+    }
+    for (const safeCommand of ["git show HEAD:./src/app.ts > src/app.ts", "git clean -n", "git clean --dry-run", "git checkout -b feat/new", "git checkout main", "cat .env.example"]) {
+      assert.equal(decisionFor({ tool_name: "Bash", tool_input: { command: safeCommand }, cwd: repository }).decision, "allow", safeCommand);
+    }
+  } finally {
+    fs.rmSync(symlinkDirectory, { recursive: true, force: true });
+  }
+});

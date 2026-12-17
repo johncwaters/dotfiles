@@ -1,0 +1,6 @@
+/.github/ @johncwaters
+/ai/hooks/ @johncwaters
+/ai/settings.base.json @johncwaters
+/ai/protected-paths.mjs @johncwaters
+/rule-enforcement.json @johncwaters
+/test/ @johncwaters

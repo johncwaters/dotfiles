@@ -1206,6 +1206,8 @@ checkProfileClaudeSettings() {
     grep -qF '"caveman@caveman": true' "$renderedProfileSettingsPath"
   check "the $profileName profile leaves caveman mode to the plugin, which honors CAVEMAN_DEFAULT_MODE since 3.1.0" \
     bash -c '! grep -qF caveman-ultra.mjs "$1"' _ "$renderedProfileSettingsPath"
+  check "the $profileName profile preserves base autoMode defaults and merges profile environment entries" \
+    node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const env=s.autoMode?.environment||[];const hasBase=env.includes("$defaults")&&env.some((e)=>e.includes("johncwaters"));const isWork=process.argv[2]==="work"||process.argv[2]==="work-server";const hasWork=!isWork||env.some((e)=>e.includes("PostHog"));process.exit(hasBase&&hasWork?0:1)' "$renderedProfileSettingsPath" "$profileName"
 }
 
 for profileJsonPath in "$repoRoot"/profiles/*/profile.json; do

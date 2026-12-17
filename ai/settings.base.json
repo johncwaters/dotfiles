@@ -59,6 +59,18 @@
       "Bash(git *stash pop*)",
       "Bash(git *stash drop*)",
       "Bash(git *stash clear*)",
+      "Bash(git * --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .)",
+      "Bash(git checkout -f*)",
+      "Bash(git checkout --force*)",
+      "Bash(git switch -f*)",
+      "Bash(git switch --force*)",
+      "Bash(git switch --discard-changes*)",
+      "Bash(git restore *)",
+      "Bash(git clean *)",
+      "Read(.env)",
+      "Read(.env.local)",
       "Bash(npm pub*)",
       "Bash(npm -* pub*)",
       "Bash(gh repo delete*)",
@@ -68,6 +80,23 @@
       "Bash(gh config get* oauth_token*)"
     ],
     "defaultMode": "auto"
+  },
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "Source control: the johncwaters account on GitHub and every repo under it",
+      "Local supervisor: Glimmervoid HTTP and signing endpoints on localhost and 127.0.0.1"
+    ],
+    "allow": [
+      "$defaults"
+    ],
+    "soft_deny": [
+      "$defaults"
+    ],
+    "hard_deny": [
+      "$defaults",
+      "Never send repository code or secrets to third-party review or paste services"
+    ]
   },
   "hooks": {
     "PreToolUse": [
@@ -90,7 +119,7 @@
         ]
       },
       {
-        "matcher": "^(Bash|Write|Edit|MultiEdit|AskUserQuestion|mcp__.*[Ss]lack.*__slack_(send_message|schedule_message|send_message_draft))$",
+        "matcher": "^(Bash|Read|Grep|Write|Edit|MultiEdit|AskUserQuestion|mcp__.*[Ss]lack.*__slack_(send_message|schedule_message|send_message_draft))$",
         "hooks": [
           {
             "type": "command",

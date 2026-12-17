@@ -13,11 +13,13 @@ function mergeHookEvents(baseHooks, overlayHooks) {
   return mergedHooks;
 }
 
-function mergeAllowLists(baseAllowList, overlayAllowList) {
-  if (!Array.isArray(baseAllowList) || !Array.isArray(overlayAllowList)) {
+const MERGED_ARRAY_KEYS = new Set(["allow", "environment", "soft_deny", "hard_deny"]);
+
+function mergeUniqueLists(baseList, overlayList) {
+  if (!Array.isArray(baseList) || !Array.isArray(overlayList)) {
     return undefined;
   }
-  return [...new Set([...baseAllowList, ...overlayAllowList])];
+  return [...new Set([...baseList, ...overlayList])];
 }
 
 const [basePath, overlayPath, destinationPath, homeOverride] = process.argv.slice(2);
@@ -35,8 +37,8 @@ try {
     destinationPath,
     home: homeOverride || os.homedir(),
     mergeProperty: ({ key, baseValue, overlayValue }) => {
-      if (key === "allow") {
-        return mergeAllowLists(baseValue, overlayValue);
+      if (MERGED_ARRAY_KEYS.has(key)) {
+        return mergeUniqueLists(baseValue, overlayValue);
       }
       if (key !== "hooks") {
         return undefined;

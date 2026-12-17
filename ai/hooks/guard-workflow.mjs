@@ -1213,6 +1213,150 @@ function guardForegroundBuild(toolInput) {
   );
 }
 
+const PROTECTED_ENV_BASENAME = /^\.env(?:\..+)?$/i;
+const SAFE_ENV_TEMPLATE_SUFFIX = /\.(?:example|sample|template|dist)$/i;
+const SHELL_ENV_READ_COMMANDS = new Set([
+  "cat", "head", "tail", "less", "more", "sed", "awk", "grep", "rg", "egrep", "fgrep",
+  "cut", "bat", "nl", "od", "xxd", "strings", "base64", "source", ".",
+]);
+const GIT_GLOBAL_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"]);
+const DESTRUCTIVE_GIT_ALIAS = /-c\s*['"]?alias\.[^=\s]+=\s*[^;&|\n]*\b(?:reset|restore|clean|checkout|switch)\b/i;
+
+function isProtectedEnvBaseName(baseName) {
+  return PROTECTED_ENV_BASENAME.test(baseName) && !SAFE_ENV_TEMPLATE_SUFFIX.test(baseName);
+}
+
+function isProtectedEnvFilePath(filePath, baseDirectory = "") {
+  const rawPath = String(filePath || "").trim();
+  if (!rawPath) return false;
+  if (isProtectedEnvBaseName(path.basename(rawPath))) return true;
+  const resolvedCandidate = baseDirectory && !path.isAbsolute(rawPath) ? path.resolve(baseDirectory, rawPath) : rawPath;
+  try {
+    if (fs.existsSync(resolvedCandidate)) {
+      return isProtectedEnvBaseName(path.basename(fs.realpathSync(resolvedCandidate)));
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function denyProtectedEnvRead(targetLabel) {
+  denyPreToolUse(
+    `Reading \`${targetLabel}\` directly is denied so secrets stay out of transcripts across Claude, Codex, and agy. ` +
+    "Use an `.env.example` template, fake test values, or Glimmervoid's secrets tool instead.",
+  );
+}
+
+function guardEnvFileRead(toolName, toolInput, sessionDirectory) {
+  if (toolName === "Read") {
+    const targetPath = String(toolInput.file_path || "");
+    if (isProtectedEnvFilePath(targetPath, sessionDirectory)) denyProtectedEnvRead(path.basename(targetPath));
+    return;
+  }
+  if (toolName === "Grep") {
+    const targetPath = String(toolInput.path || "");
+    if (isProtectedEnvFilePath(targetPath, sessionDirectory)) denyProtectedEnvRead(path.basename(targetPath));
+  }
+}
+
+function normalizedShellWords(statementText) {
+  return (statementText.match(QUOTE_AWARE_WORD) ?? []).map((word) => unquotedShellWord(word));
+}
+
+function stripCommandWrappers(words) {
+  let index = 0;
+  while (index < words.length) {
+    const word = words[index];
+    if (/^[A-Za-z_]\w*=/.test(word) || word === "command" || word === "env" || word === "exec" || word === "time" || word === "nohup") {
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  return words.slice(index);
+}
+
+function guardBashEnvRead(command, commandDirectory) {
+  const unheredocedCommand = maskLiteralHeredocBodies(command.replace(/\\\r?\n/g, " "));
+  for (const statement of topLevelStatements(unheredocedCommand)) {
+    const rawWords = statement.text.match(QUOTE_AWARE_WORD) ?? [];
+    for (let wordIndex = 0; wordIndex < rawWords.length; wordIndex += 1) {
+      const currentWord = rawWords[wordIndex];
+      if (currentWord === "<" && rawWords[wordIndex + 1]) {
+        const redirectedPath = unquotedShellWord(rawWords[wordIndex + 1]);
+        if (isProtectedEnvFilePath(redirectedPath, commandDirectory)) denyProtectedEnvRead(path.basename(redirectedPath));
+      }
+      if (/^<[^<&]/.test(currentWord)) {
+        const redirectedPath = unquotedShellWord(currentWord.slice(1));
+        if (isProtectedEnvFilePath(redirectedPath, commandDirectory)) denyProtectedEnvRead(path.basename(redirectedPath));
+      }
+    }
+    const words = stripCommandWrappers(normalizedShellWords(statement.text));
+    if (words.length < 2) continue;
+    const programName = path.basename(words[0]);
+    if (!SHELL_ENV_READ_COMMANDS.has(programName)) continue;
+    for (const argumentWord of words.slice(1)) {
+      if (!argumentWord || argumentWord.startsWith("-")) continue;
+      if (isProtectedEnvFilePath(argumentWord, commandDirectory)) denyProtectedEnvRead(path.basename(argumentWord));
+    }
+  }
+}
+
+function isDestructiveGitInvocation(words) {
+  const trimmedWords = stripCommandWrappers(words);
+  if (trimmedWords.length < 2 || path.basename(trimmedWords[0]) !== "git") return false;
+  let index = 1;
+  while (index < trimmedWords.length) {
+    const word = trimmedWords[index];
+    if (GIT_GLOBAL_VALUE_OPTIONS.has(word)) {
+      index += 2;
+      continue;
+    }
+    if (word.startsWith("-")) {
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  const subcommand = trimmedWords[index];
+  const args = trimmedWords.slice(index + 1);
+  if (subcommand === "restore") return true;
+  if (subcommand === "reset") return args.includes("--hard");
+  if (subcommand === "clean") return !args.some((arg) => arg === "-n" || arg === "--dry-run" || /^-[A-Za-z]*n[A-Za-z]*$/.test(arg));
+  if (subcommand === "switch") return args.some((arg) => arg === "-f" || arg === "--force" || arg === "--discard-changes" || /^-[A-Za-z]*f[A-Za-z]*$/.test(arg));
+  if (subcommand === "checkout") {
+    if (args.some((arg) => arg === "-f" || arg === "--force" || arg === "--" || /^-[A-Za-z]*f[A-Za-z]*$/.test(arg))) return true;
+    const positionals = args.filter((arg) => !arg.startsWith("-"));
+    if (positionals.includes(".")) return true;
+    if (positionals.length >= 2 && (positionals[0] === "HEAD" || /^HEAD[~^]/.test(positionals[0]))) return true;
+  }
+  return false;
+}
+
+function guardDestructiveGitCommand(command) {
+  const unheredocedCommand = maskLiteralHeredocBodies(command.replace(/\\\r?\n/g, " "));
+  if (DESTRUCTIVE_GIT_ALIAS.test(unheredocedCommand)) {
+    denyPreToolUse(
+      "Inline git alias targeting a destructive git subcommand is denied across Claude, Codex, and agy. " +
+      "Undo your own edit to a tracked file with `git show HEAD:./<path> > <path>`, or ask the carbon unit before discarding changes.",
+    );
+  }
+  for (const statement of topLevelStatements(unheredocedCommand)) {
+    const words = normalizedShellWords(statement.text);
+    if (isDestructiveGitInvocation(words)) {
+      denyPreToolUse(
+        `\`${statement.text.trim()}\` discards uncommitted work irreversibly and is denied across Claude, Codex, and agy. ` +
+        "Undo your own edit to a tracked file with `git show HEAD:./<path> > <path>`, or ask the carbon unit before discarding changes.",
+      );
+    }
+  }
+  const wrappedShellMatch = /\b(?:(?:ba|z|da|k)?sh)\s+(?:-\S+\s+)*-c\s+(['"])([\s\S]*?)\1/.exec(unheredocedCommand);
+  if (wrappedShellMatch) {
+    guardDestructiveGitCommand(wrappedShellMatch[2]);
+  }
+}
+
 async function guardGlimmervoidHandOff(command, transcriptPath) {
   if (!GLIMMERVOID_SPAWN_OR_SEND.test(command)) return;
   const denial = await childTemplateHandOffDenial(command, transcriptPath);
@@ -1226,6 +1370,12 @@ async function main() {
   const toolInput = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input : {};
   const sessionDirectory = typeof payload.cwd === "string" && path.isAbsolute(payload.cwd) ? payload.cwd : process.cwd();
   const commandDirectory = typeof toolInput.cwd === "string" && path.isAbsolute(toolInput.cwd) ? toolInput.cwd : sessionDirectory;
+  guardEnvFileRead(payload.tool_name, toolInput, sessionDirectory);
+  if (payload.tool_name === "Bash") {
+    const bashCommand = String(toolInput.command || "");
+    guardBashEnvRead(bashCommand, commandDirectory);
+    guardDestructiveGitCommand(bashCommand);
+  }
   await guardSlackAgentMarker(payload, toolInput, commandDirectory);
   if (payload.agent_id) allow();
   if (typeof payload.transcript_path !== "string") allow();

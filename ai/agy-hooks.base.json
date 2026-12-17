@@ -27,7 +27,7 @@
         ]
       },
       {
-        "matcher": "^(run_command|ask_question)$",
+        "matcher": "^(run_command|read_file|ask_question)$",
         "hooks": [
           {
             "type": "command",
