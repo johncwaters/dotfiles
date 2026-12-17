@@ -1,6 +1,6 @@
 ---
 name: opening-support-tickets
-description: "Opens a PostHog support ticket on behalf of a community or forum user who cannot open one themselves, usually a free org that needs PostHog to act (data deletion, account or billing fixes). Use for \"open a ticket for them\", \"create a ticket on their behalf\", a forum post that needs support, or when diagnosing-posthog-customers finds a free org it cannot route. Shows every draft first and sends nothing without an explicit go-ahead."
+description: "Opens a PostHog support ticket for a community or forum user who cannot, usually a free org needing PostHog to act (data deletion, account or billing fixes), sending only on a go-ahead. Use for \"open a ticket for them\", a forum post that needs support, or a free org diagnosis cannot route."
 ---
 
 # Opening a ticket on someone's behalf

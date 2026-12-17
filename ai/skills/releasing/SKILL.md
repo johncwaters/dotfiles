@@ -1,6 +1,6 @@
 ---
 name: releasing
-description: Executes a versioned release for the current repo using its .claude/release-profile.json (deriving and saving that profile on first run). Preflight gates, changelog freeze, version bump, archetype-specific publish (tag-CI, workflow-dispatch, local script, or push-deploy), and evidence-based verification. Use when asked to release, ship, publish, cut a version, or bump and tag.
+description: "Cuts a versioned release from the repo's .claude/release-profile.json (derived on first run): preflight gates, changelog freeze, version bump, archetype-specific publish, and evidence-based verification. Use when asked to release, ship, publish, cut a version, or bump and tag."
 ---
 
 # Release
@@ -14,10 +14,9 @@ No program enforces the Step 1 and Step 2 checks; you apply them, and every chec
 1. Read `.claude/release-profile.json` in the repo root and [references/profile-schema.md](references/profile-schema.md) for its schema and field rules.
 2. Check it against the linked schema (required fields present, `type` and `publish.trigger` from their enums) and against the repo: version file exists and parses, changelog path exists (unless `status: MISSING`), branches exist, referenced workflow files and npm scripts exist, tag prefix consistent. Any failure = stop, show it, fix profile or repo first.
 3. **Present**: beyond the schema check, sanity-check judgment fields against reality (does the release-commit pattern match `git log` history, does the trigger archetype match how past releases actually shipped). Contradiction = stop, show the mismatch, ask whether to fix the profile or the repo.
-4. **Absent, but a `.claude/release-profile.yml` is present**: it is the retired YAML format. Convert it field for field to `.claude/release-profile.json`, delete the YAML in the same commit, and continue at Step 1 item 2 rather than re-deriving from the repo.
-5. **Absent**: derive it by surveying the repo (branches and their roles, CI workflows and triggers, version source file, changelog file and format, tag format and release-commit pattern from `git log`/`git tag`, deploy/publish mechanism, verification surfaces). Start from the linked schema, write the profile, re-run the Step 1 item 2 checks against it, show it to the carbon unit for review, and include it in the release commit. Leave out any field lacking evidence and say so.
-6. The repo's own CLAUDE.md overrides everything (e.g. `releases run only through CI: dispatch and monitor, never build locally`).
-7. **Live state beats cached notes.** Any profile field describing mutable remote state (a CI/CD variable, a store track, a feature switch) must carry the command that reads it live (convention: a `*_live_check` key). Run that command and act on the live value; a stale note about a release-gating switch is a safety bug, not a doc nit.
+4. **Absent**: follow [subskills/derive-profile.md](subskills/derive-profile.md).
+5. The repo's own CLAUDE.md overrides everything (e.g. `releases run only through CI: dispatch and monitor, never build locally`).
+6. **Live state beats cached notes.** Any profile field describing mutable remote state (a CI/CD variable, a store track, a feature switch) must carry the command that reads it live (convention: a `*_live_check` key). Run that command and act on the live value; a stale note about a release-gating switch is a safety bug, not a doc nit.
 
 ## Step 2: Preflight (every release)
 
@@ -63,12 +62,7 @@ Pass `--branch <integration>` when the release fast-forwards the integration bra
 
 ## Failure and rollback posture
 
-- Forward-fix first: a broken release gets a new patch version, keeping previous versions and tags intact.
-- npm: `npm deprecate` the bad version and point `latest` back; keep the version published.
-- Play: halt the staged rollout, fix, ship next build number; staged rollout defaults 10 -> 50 -> 100 when the profile enables it.
-- Netlify: lock auto-publish, publish the previous deploy, fix forward.
-- Electron feed: pull/point the feed at the prior installer only if the app is unusable; otherwise forward-fix; use only a version the updater has yet to see.
-- A release that fails mid-flight: report exactly which step and item, what is already irreversible (pushed tag? published package?), and the safe continuation. Check the state before retrying.
+On a broken or half-shipped release, follow [subskills/rollback.md](subskills/rollback.md).
 
 ## Scripts
 

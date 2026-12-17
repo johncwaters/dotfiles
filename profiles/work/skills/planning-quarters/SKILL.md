@@ -1,6 +1,6 @@
 ---
 name: planning-quarters
-description: "Fills the carbon unit's part of their team's quarterly planning Google Doc (reflections, HOGS, goals, anti-goals, roadmap) from their real quarter of work, in the team's style and their voice, tied to PostHog's business missions, with every number checked. Drafts locally and writes to the live doc only on a go-ahead, as suggestions by default. Use for \"quarterly planning\", \"fill out my planning doc\", \"HOGS\", \"Q1 goals\", \"reflections\", or a link to a planning doc or its Slack thread."
+description: "Fills the carbon unit's part of the team's quarterly planning Google Doc (reflections, HOGS, goals, roadmap) from their real quarter, numbers checked, as suggestions on a go-ahead. Use for \"quarterly planning\", \"fill out my planning doc\", \"HOGS\", \"Q1 goals\", or a planning doc link."
 ---
 
 # Quarterly planning

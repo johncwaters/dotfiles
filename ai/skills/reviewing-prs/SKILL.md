@@ -1,6 +1,6 @@
 ---
 name: reviewing-prs
-description: Reviews a GitHub pull request and posts the result to it. Resolves the PR to a base and head SHA without touching the working tree, runs one reviewing-code pass over that range, then posts one batched review of inline comments without asking, a no-findings note included. Fixes nothing, runs one pass, and pushes nothing. Use when asked to review a PR, review somebody's changes, or leave review comments on GitHub.
+description: "Reviews a GitHub pull request and posts one batched review of inline comments, a no-findings note included, from one reviewing-code pass over its base and head SHAs. Fixes and pushes nothing. Use when asked to review a PR, review somebody's changes, or leave review comments on GitHub."
 hooks:
   Stop:
     - hooks:
@@ -56,7 +56,7 @@ Invoke `/reviewing-code` with the base and head SHAs, the repo path, and context
 
 Post every completed review, with no question first, zero findings and draft PRs included: the carbon unit chose a posted record over being asked each run, and a clean pass leaves a visible "no findings" note on the PR.
 
-The review and its comments post as the agent under the Glimmervoid footer, so write each one with `writing-as-agent` on its GitHub path before posting.
+The review and its comments post as the agent under the Glimmervoid footer, so write each one with `writing-in-voice` on its agent path, GitHub side, before posting.
 
 ## Step 4: Post the review
 

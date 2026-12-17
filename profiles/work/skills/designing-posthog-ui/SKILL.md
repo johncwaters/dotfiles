@@ -1,6 +1,6 @@
 ---
 name: designing-posthog-ui
-description: "Supplies the taste for UI in any PostHog repo, which the designing-ui skill resolves to there. Use when building, styling, or reviewing frontend in a PostHog repository (the PostHog app, posthog.com, or another PostHog project). Points at the repo's own design system; the designing-ui skill owns the process."
+description: "Supplies the taste for UI in any PostHog repo, which designing-ui resolves to there. Use when building, styling, or reviewing frontend in a PostHog repository (the app, posthog.com, or another PostHog project). Points at the repo's own design system; designing-ui owns the process."
 ---
 
 # PostHog design

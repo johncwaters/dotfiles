@@ -1,6 +1,6 @@
 ---
 name: assimilating
-description: Assimilates the good bits of someone else's skill, repo, project, site, or tool, or a list of them, into the carbon unit's own process in dotfiles or glimmervoid. Hunts the source's public code, maps each piece against both repos and work in flight, probes its assumptions, ranks it from full adoption down, and hands picks to /specifying with license-correct credit. Use for /assimilating, "assimilate this", "what can we steal from X", "compare to my setup", "catch up with", or a link to borrow from.
+description: "Assimilates the good bits of someone else's skill, repo, site, or tool into dotfiles or glimmervoid: maps each piece against both repos, ranks adoption, and hands picks to /specifying. Use for \"assimilate this\", \"what can we steal from X\", \"compare to my setup\", or a link to borrow from."
 ---
 
 # Assimilate

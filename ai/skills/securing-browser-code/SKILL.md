@@ -1,6 +1,6 @@
 ---
 name: securing-browser-code
-description: Audits any repo that ships third-party browser code (an SDK it has a module for, or a cross-origin script tag) against install-security practices, and names a fix for every failure. Both review gates run it before stamping. Use when a gate refuses a stamp with browser-code failures, or for "check browser SDK security", "audit my third-party scripts", or hardening a site's analytics or payments install.
+description: "Audits a repo shipping third-party browser code (an SDK or a cross-origin script tag) against install-security practices and names a fix per failure; both review gates run it. Use when a gate refuses a stamp for browser code, or for \"check browser SDK security\" or \"audit my third-party scripts\"."
 ---
 
 # Securing browser code

@@ -1,6 +1,6 @@
 ---
 name: posting-sprint-updates
-description: "Drafts and posts the carbon unit's comment on their team's weekly `[SPRINT]` GitHub issue (PostHog/company-internal, label `sprint`) from their real PRs, the issue template, and past ratings, in their voice and at the team's length. Shows the draft and posts or edits the comment only on an explicit go-ahead. Run it every Monday. Use for \"fill out the sprint issue\", \"sprint update\", \"retro post\", or a link to a `[SPRINT]` issue."
+description: "Drafts and posts the carbon unit's comment on the team's weekly `[SPRINT]` GitHub issue from their real PRs and past ratings, in their voice, posting only on a go-ahead. Run it every Monday. Use for \"fill out the sprint issue\", \"sprint update\", \"retro post\", or a `[SPRINT]` issue link."
 ---
 
 # Sprint Update

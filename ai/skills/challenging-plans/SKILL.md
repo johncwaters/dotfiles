@@ -1,6 +1,6 @@
 ---
 name: challenging-plans
-description: Challenges a fresh plan with read-only subagents to simplify every step. A simplify lane argues for cutting, shrinking, or merging each step, and a scale lane, when the plan handles growing data, argues for the lowest algorithmic bound. The caller re-checks each verdict, records it in a ledger, revises the plan, and stamps it with a CHALLENGE line. Use when the specifying skill reaches its challenge step or a drafted plan needs a direct challenge.
+description: "Challenges a plan with read-only lanes: simplify argues to cut, shrink, or merge each step, and scale, for growing data, argues for the lowest bound. The caller rechecks each verdict and stamps a CHALLENGE line. Use when specifying reaches its challenge step or a drafted plan needs a challenge."
 ---
 
 # Plan Challenge

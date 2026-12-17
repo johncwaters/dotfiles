@@ -1,6 +1,6 @@
 ---
 name: diagnosing-posthog-customers
-description: "Diagnoses a PostHog customer's reported issue (support ticket, Discord, Slack, or CSM forward, often with a screenshot) down to a proven cause and a reply. Use for \"look into this customer report\", \"why isn't X working for them\", \"how is this number possible\", a pasted customer message with a project id, or \"prove it before answering\". Checks every hypothesis against the customer's own data and a platform-wide baseline before stating a verdict, and loads domain detail from the PostHog MCP's server skills."
+description: "Diagnoses a PostHog customer's reported issue to a proven cause and a reply, checking each hypothesis against their data and a platform baseline. Use for \"look into this customer report\", \"why isn't X working for them\", \"how is this number possible\", or a pasted customer message."
 ---
 
 # Diagnosing a PostHog customer issue

@@ -1,6 +1,6 @@
 ---
 name: auditing-brand
-description: Audits a repo's brand against a typed brand bible. Lists every brand surface of any repo (colors, type, motion, shape, assets, copy) as targeted findings without judging them, validates a repo's brand-bible/ folder against the opinionated schema, and writes editor JSON Schemas for it. Use for "brand audit", "brand bible", "check brand consistency", "validate the brand bible", or consolidating a project's identity.
+description: "Audits a repo's brand: lists every brand surface (colors, type, motion, shape, assets, copy) as findings, validates a brand-bible/ folder against its schema, and writes editor JSON Schemas. Use for \"brand audit\", \"brand bible\", \"check brand consistency\", or consolidating an identity."
 ---
 
 # Auditing brand

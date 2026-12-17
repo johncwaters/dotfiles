@@ -1,6 +1,6 @@
 ---
 name: auditing-with-openrouter
-description: "Runs an occasional PostHog security audit step on OpenRouter instead of Claude: a blind severity vote from a second model family, or a defensive local proof when Claude's safeguards stopped a proof agent. Use for \"second opinion on this finding's severity\", \"rate this finding blind\", a proof agent that ended with [cyber], a threat-model, poc-build, poc-verify, or chain-search step, or a whole audit pipeline over one folder of PostHog-owned code."
+description: "Runs a PostHog security audit step on OpenRouter: a blind severity vote from a second model family, or a local proof when Claude's safeguards stopped a proof agent. Use for \"rate this finding blind\", a proof agent that ended with [cyber], a threat-model, poc, or chain-search step."
 ---
 
 # Auditing with OpenRouter

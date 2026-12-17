@@ -1,6 +1,6 @@
 ---
 name: triaging-posthog-errors
-description: "Triages PostHog error tracking issues during a daily or on-call review. Use when the carbon unit asks \"what's broken?\", \"what new errors do we have?\", \"show me top errors today\", \"what should I look at this morning\", or wants a prioritized list of active issues to work on. Surfaces new and high-impact issues, ranks by users affected and recency, points at linked replays, and proposes next actions (investigate, assign, suppress, merge)."
+description: "Triages PostHog error tracking issues for a daily or on-call review, ranking new and high-impact issues by users affected and recency, with replays and next actions. Use for \"what's broken?\", \"what new errors do we have?\", \"top errors today\", or \"what should I look at this morning\"."
 ---
 
 # Triaging error tracking issues

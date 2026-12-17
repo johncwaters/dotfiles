@@ -1,6 +1,6 @@
 ---
 name: gating-reviews
-description: Reviews local work once before it lands. Runs landing preflight, one /reviewing-code pass over the working tree, fixes only what that review proved broken, then stamps the reviewed tree so /landing commits exactly what was judged. Use for /gating-reviews, "review this before committing", or the review step before /landing.
+description: "Reviews local work once before it lands: landing preflight, one /reviewing-code pass, fixes only what it proved broken, then stamps the tree so /landing commits exactly what was judged. Use for /gating-reviews, \"review this before committing\", or the review step before /landing."
 ---
 
 # Gating Reviews

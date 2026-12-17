@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const SKILL_FILE_MAX_BYTES = 12288;
 const SKILL_MARKDOWN_MAX_BYTES = 8192;
 const DESCRIPTION_MIN_CHARACTERS = 200;
-const DESCRIPTION_MAX_CHARACTERS = 520;
+const DESCRIPTION_MAX_CHARACTERS = 300;
 const NAME_MAX_CHARACTERS = 64;
 const TOC_REQUIRED_ABOVE_LINES = 100;
 const BUNDLED_PATH_PATTERN = /`((?:subskills|references|scripts|templates)\/[^`\s]+)`/g;

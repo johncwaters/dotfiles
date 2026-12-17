@@ -1,6 +1,6 @@
 ---
 name: reading-gauges
-description: "Reads Gauge Agent Experience eval runs from evidence instead of grep. Use when asked to read, analyze, compare, or explain a Gauge batch or run (\"what did the agents do\", \"why did Claude fail the docs eval\", \"did they read the docs\", a cmv… batch or run id). Runs read.ts first, then answers only from its per-run table, marking anything the table cannot show as inferred."
+description: "Reads Gauge Agent Experience eval runs from evidence: runs read.ts first and answers only from its per-run table, marking the rest inferred. Use for reading, comparing, or explaining a Gauge batch or run (\"what did the agents do\", \"why did Claude fail the docs eval\", a cmv… id)."
 ---
 
 # Reading Gauge runs

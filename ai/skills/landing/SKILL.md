@@ -1,6 +1,6 @@
 ---
 name: landing
-description: Lands reviewed work through the personal commit workflow. Reads the review stamp, then runs land.ts, which stages exactly the tree a review gate stamped, commits, and pushes (or, with --no-push, commits locally only) with typed outcomes, then promotes the feature branch onto the resolved mainline or leaves it pushed for /opening-prs, per the machine's commit policy. Use for /landing, "commit this", "commit and push", "commit locally", or landing finished work.
+description: "Lands reviewed work: reads the review stamp, runs land.ts to commit exactly the stamped tree and push (or commit locally), then promotes onto mainline or leaves the branch for /opening-prs per machine policy. Use for /landing, \"commit this\", \"commit and push\", \"commit locally\"."
 ---
 
 # Commit

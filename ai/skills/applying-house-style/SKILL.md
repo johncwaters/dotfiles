@@ -1,6 +1,6 @@
 ---
 name: applying-house-style
-description: Applies the carbon unit's own UI taste for personal projects, the taste the designing-ui skill resolves to there. Use when building, styling, or reviewing any frontend in a personal project (sites, dashboards, tools, artifacts, glimmervoid, hud), or when asked for "my style", a house style, or a look from one of the saved references. Not for PostHog product UI, which follows PostHog's own design system.
+description: "Applies the carbon unit's own UI taste to personal projects (sites, dashboards, tools, artifacts, glimmervoid, hud), the taste designing-ui resolves to there. Use for building, styling, or reviewing that UI, \"my style\", a house style, or a saved reference look. Not for PostHog product UI."
 ---
 
 # House style

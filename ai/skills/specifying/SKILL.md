@@ -1,6 +1,6 @@
 ---
 name: specifying
-description: Turns a feature request into a design spec, a typed and validated JSON graph of decisions and units of work. Sketches it from the repo and outside research, settles each decision on research, leaving the carbon unit only contested or irreversible ones, cuts it into ticket-sized units with verifiable contracts, and runs challenging-plans on them. Use for /specifying, "spec this", "sharpen this", "grill me on this", and before the first edit of any change that involves a choice, as the spec_first rule defines it.
+description: "Turns a feature request into a design spec: a validated JSON graph of decisions and ticket-sized units, settled on research and challenged. Use for /specifying, \"spec this\", \"sharpen this\", \"grill me on this\", and before the first edit of any change that involves a choice, per spec_first."
 ---
 
 # Spec

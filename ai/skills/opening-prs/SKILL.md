@@ -1,6 +1,6 @@
 ---
 name: opening-prs
-description: Opens or updates GitHub pull requests under repo rules, stating each design choice with its reason. Follows installed opening-prs-* extensions, works only from landed commits, and posts without asking unless the change may be sensitive or not meant to be public. Use for /opening-prs, "open a PR", "put up a draft", "contribute this upstream", or "get early feedback on this", or a Slack message sharing a PR.
+description: "Opens or updates GitHub PRs from landed commits under repo rules, stating each design choice with its reason and following opening-prs-* extensions. Use for /opening-prs, \"open a PR\", \"put up a draft\", \"contribute this upstream\", \"get early feedback\", or a Slack message sharing a PR."
 ---
 
 # Open PR
@@ -13,16 +13,16 @@ Each repo owns its PR conventions and they differ, even within one organization.
 
 Load every `opening-prs-` extension before Step 1; the steps an extension adds, such as a closing announcement, run after Step 6 in the order it lists them. Terms: extension. Defined in `~/.dotfiles/GLOSSARY.md`.
 
-Asked only for the announcement of an open PR, such as a Slack message for it: run Step 1's PR lookup, skip Steps 2 to 6 so nothing on GitHub changes, and run the extensions' announcement step for that PR as a first post, not update mode, unless the carbon unit says it was posted before. No extension adds one: draft it with `/writing-as-agent` on its Slack path.
+Asked only for the announcement of an open PR, follow [subskills/announcement-only.md](subskills/announcement-only.md).
 
 ## Step 1: Preconditions
 
-- Base repository: `gh repo view --json isFork,parent,owner,name,viewerPermission`. Below `WRITE` (`READ`, `TRIAGE`, or no permission), the work needs a fork: ask the carbon unit first, since it creates a new public repo on their account, then run `gh repo fork --remote`. On a fork, the PR targets `parent` and its default branch, and `<mainline>` below means the parent's: add it as an `upstream` remote when missing, then `git fetch upstream`. Set `<base>` to `upstream/<mainline>`; the branch must be rebased onto it before its work lands. Otherwise the PR targets origin's mainline and `<base>` is `origin/<mainline>`.
-- Base requires verified signatures (`gh api repos/<owner>/<name>/rules/branches/<mainline>`, on a fork the parent's owner and name, lists a `required_signatures` rule, or a push is rejected for unverified signatures): commits sign through Glimmervoid's Commit signing, which is on when `git config gpg.format` prints `ssh`. When it prints nothing, ask the carbon unit to switch on Commit signing in Glimmervoid and stop until they have. Then list the branch's unsigned commits, those `git log --format='%h %G?' <base>..HEAD` marks `N`; when any are listed, name them to the carbon unit and stop, since rewriting landed commits is their call. Commit signing is the one signing path, so leave key files unread and leave signing to it rather than a re-sign script.
+- Base repository: `gh repo view --json isFork,parent,owner,name,viewerPermission`. Below `WRITE`, or on a fork, follow [subskills/fork.md](subskills/fork.md). Otherwise the PR targets origin's mainline and `<base>` is `origin/<mainline>`.
+- Base requires verified signatures (`gh api repos/<owner>/<name>/rules/branches/<mainline>`, on a fork the parent's owner and name, lists a `required_signatures` rule, or a push is rejected for unverified signatures): follow [subskills/signed-commits.md](subskills/signed-commits.md).
 - Uncommitted changes: stop, and route them to `/specifying` or `/gating-reviews` to land first. This skill opens or updates PRs only from commits already on the branch; landing them is the gate's job.
 - Branch is mainline: stop. A PR needs a feature branch.
 - Remote branch missing or not at local HEAD (`git fetch origin <branch>`, then `git rev-parse HEAD` differs from `git rev-parse origin/<branch>`): stop and ask the carbon unit to push. Reviewers see only what was pushed.
-- `gh pr view --json number,url,body,isDraft,state,author` (on a fork, `gh pr list --repo <parent> --head <branch> --state open --json number,url,body,isDraft,state,author`) finds a PR for this branch with state `OPEN`: this run is update mode. A merged or closed PR does not count; open a new one. Record the mode and act on it only after Step 2.
+- `gh pr view --json number,url,body,isDraft,state,author` finds a PR for this branch with state `OPEN`: this run is update mode. A merged or closed PR does not count; open a new one. Record the mode and act on it only after Step 2.
 
 ## Step 2: Load the repo's PR rules
 
@@ -71,9 +71,8 @@ Update mode: delete any `Feedback wanted` or `PR status` block an older body car
 Post without asking. Stop and ask only when the PR may disclose something meant to stay private: the landing disclosure check held the change back, or the diff or body may carry customer data, secrets, or internal material the public-repo rule in Step 5 keeps out. When stopping, show the title, draft state, and full body (in update mode, the body diff) with the reason.
 
 - New PR: `gh pr create --title "<title>" --body-file -`, body on stdin, ready for review. Add `--draft` only when the carbon unit asks for a draft or the repo's draft rule from Step 2 requires one.
-- Fork: add `--repo <parent> --base <parent default branch> --head <owner>:<branch>`, so the PR opens on the upstream project rather than on the fork.
 - Update mode: `gh pr edit <number> --body-file -`, body on stdin. On a draft: `gh pr ready <number>`, unless the carbon unit asked for a draft or the repo's draft rule requires one. Keep a ready PR ready.
-- Draft under a repo rule that names when to mark it ready (such as CI passing), new or in update mode: carry it to ready in this run, since a draft requests no reviewers. Run `gh pr checks <number> --watch --fail-fast` in the background; a fresh PR can report no checks for its first minute, so rerun it after a minute when it says so. On exit 0, run `gh pr ready <number>`. Otherwise keep it a draft and report each failing check from `gh pr checks <number> --json name,bucket,link`. A draft the carbon unit asked for stays a draft.
+- Draft under a repo rule that names when to mark it ready (such as CI passing), new or in update mode: follow [subskills/draft-ready.md](subskills/draft-ready.md).
 - Leave merging and enqueueing outside this run.
 - The rules ask for an assignee or labels: resolve the handle from `gh api user --jq .login` and pass `--assignee`/`--label`; use only the resolved handle.
 

@@ -1,6 +1,6 @@
 ---
 name: capturing-ui-posthog
-description: "Extends the capturing-ui skill on a work machine with PostHog's capture conventions: the posthog.com browser-screenshots guide, the fast minimal dev server, and the theme and cookie-banner flags every posthog.com capture needs. Use when the capturing-ui skill loads work-machine extensions; invoke capturing-ui instead of this skill."
+description: "Extends capturing-ui on a work machine with PostHog capture conventions: the posthog.com browser-screenshots guide, the fast dev server, and the theme and cookie-banner flags. Use when capturing-ui loads work-machine extensions; invoke capturing-ui instead of this skill."
 ---
 
 # Capturing UI: PostHog
