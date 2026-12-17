@@ -336,6 +336,7 @@ printf '%s\n' "$darwinHomebrewPrefix/bin/bash" >> "$darwinShellsFile"
 
 darwinInteractiveShell() {
   env -i HOME="$sandbox" PATH="${inheritedPath:-/usr/bin:/bin}" TERM=dumb DOTFILES_PLATFORM=darwin \
+    BASH_COMPLETION_VERSINFO="${inheritedCompletionVersion:-}" \
     DOTFILES_TEST_STUB_BIN="$darwinStubBin" \
     DOTFILES_TEST_HOMEBREW_PREFIX="$darwinHomebrewPrefix" \
     DOTFILES_TEST_APPLICATIONS_DIRECTORY="$darwinApplicationsDirectory" \
@@ -361,6 +362,10 @@ check "darwin puts the VSCodium CLI directory on PATH" \
     _ "$darwinPath" "$darwinApplicationsDirectory"
 check "darwin loads Homebrew bash completion" \
   test "$(darwinInteractiveShell 'printf %s "${darwinCompletionLoaded:-0}"')" = "1"
+check "a shell that inherits a loaded bash completion loads it no second time" \
+  test "$(inheritedCompletionVersion=2 darwinInteractiveShell 'printf %s "${darwinCompletionLoaded:-0}"')" = "0"
+check "a shell that inherits a loaded bash completion still completes project names" \
+  test "$(inheritedCompletionVersion=2 darwinInteractiveShell 'complete -p c')" = "complete -o filenames -o nospace -F _completeProjectNames c"
 
 : > "$darwinCommandLog"
 setStubbedDarwinLoginShell "$darwinStubBin" "$darwinHomebrewPrefix/bin/bash"
