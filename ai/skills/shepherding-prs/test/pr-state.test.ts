@@ -43,6 +43,7 @@ test("a PR merges only once checks, threads, approval, and mergeability all clea
     [{ isInMergeQueue: true }, "waitQueue"],
     [{ mergeStateStatus: "BEHIND" }, "mergeBase"],
     [{ mergeStateStatus: "BLOCKED" }, "handBack"],
+    [{ mergePath: "unknown" }, "handBack"],
     [{ isCrossRepository: true }, "handBack"],
     [{ state: "CLOSED" }, "handBack"],
     [{ state: "MERGED" }, "done"],

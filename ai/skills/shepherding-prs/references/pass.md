@@ -29,6 +29,7 @@ Before the first pass on a repo, read its PR, merge, and push rules: `AGENTS.md`
   - `repoSkill`: invoke the repo's `merging-prs` skill and follow it to merged.
   - `githubQueue`: `gh pr merge <n> --squash --auto`.
   - `directSquash`: `gh pr merge <n> --squash --match-head-commit <headSha>`, adding `--delete-branch` only when no other open PR is based on this branch.
+  - `unknown`: `pr-state.ts` returns `handBack` before `merge`, since the repo's instructions name a merge queue it found no route to.
 - `handBack`: name the one decision needed and its evidence. A child sends it to the coordinator with `session send`; the coordinator, or a run without Glimmervoid, says it in chat. Keep shepherding the other PRs.
 - `done`: confirm with `gh pr view <n> --json state,mergedAt,mergeCommit` and record the merge commit.
 

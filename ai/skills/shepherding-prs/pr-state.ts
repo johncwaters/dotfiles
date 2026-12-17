@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 
-export type MergePath = "repoSkill" | "githubQueue" | "directSquash";
+export type MergePath = "repoSkill" | "githubQueue" | "directSquash" | "unknown";
 export type NextAction =
   | "done"
   | "handBack"
@@ -46,6 +46,8 @@ const FAILING_CHECK_RUN_CONCLUSIONS = new Set(["FAILURE", "CANCELLED", "TIMED_OU
 const FAILING_STATUS_STATES = new Set(["FAILURE", "ERROR"]);
 const PENDING_STATUS_STATES = new Set(["PENDING", "EXPECTED"]);
 const REPO_MERGE_SKILL_PATHS = [".agents/skills/merging-prs/SKILL.md", ".claude/skills/merging-prs/SKILL.md"];
+const REPO_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md"];
+const MERGE_QUEUE_MENTION = /merge queue|trunk merge|gh pr merge|merging-prs/i;
 const UNREADABLE_EXIT_CODE = 2;
 
 export function chooseNextAction(facts: PullRequestFacts): { next: NextAction; reason: string } {
@@ -65,6 +67,7 @@ export function chooseNextAction(facts: PullRequestFacts): { next: NextAction; r
   if (facts.reportedCheckCount === 0) return { next: "waitChecks", reason: "no check has reported on the head yet" };
   if (facts.mergeStateStatus === "BEHIND" && facts.mergePath === "directSquash") return { next: "mergeBase", reason: `behind ${facts.baseBranch} and the branch must be up to date` };
   if (facts.mergeStateStatus === "BLOCKED" && facts.mergePath === "directSquash") return { next: "handBack", reason: "blocked by a rule with checks green and threads resolved; read the ruleset's required reviewers" };
+  if (facts.mergePath === "unknown") return { next: "handBack", reason: "repo instructions name a merge queue but no merge skill or merge_queue rule was found; name the merge path" };
   return { next: "merge", reason: `ready to merge via ${facts.mergePath}` };
 }
 
@@ -193,13 +196,22 @@ function existsOnGitHub(apiPath: string): boolean {
   throw new Error(`${apiPath}: ${response.stderr.trim()}`);
 }
 
+function readGitHubFile(repo: string, filePath: string): string {
+  const apiPath = `repos/${repo}/contents/${filePath}`;
+  const response = runGh(["api", apiPath, "-H", "Accept: application/vnd.github.raw"]);
+  if (response.ok) return response.stdout;
+  if (/HTTP 404/.test(response.stderr)) return "";
+  throw new Error(`${apiPath}: ${response.stderr.trim()}`);
+}
+
 function readMergePath(repo: string, baseBranch: string): MergePath {
   const hasRepoMergeSkill = REPO_MERGE_SKILL_PATHS.some((skillPath) => existsOnGitHub(`repos/${repo}/contents/${skillPath}`));
   if (hasRepoMergeSkill) return "repoSkill";
   const branchRules = runGh(["api", "--paginate", "--slurp", `repos/${repo}/rules/branches/${baseBranch}`]);
   if (!branchRules.ok) throw new Error(`repos/${repo}/rules/branches/${baseBranch}: ${branchRules.stderr.trim()}`);
   const rules = (JSON.parse(branchRules.stdout) as { type: string }[][]).flat();
-  return rules.some((rule) => rule.type === "merge_queue") ? "githubQueue" : "directSquash";
+  if (rules.some((rule) => rule.type === "merge_queue")) return "githubQueue";
+  return REPO_INSTRUCTION_FILES.some((filePath) => MERGE_QUEUE_MENTION.test(readGitHubFile(repo, filePath))) ? "unknown" : "directSquash";
 }
 
 function listHumanApproversOfHead(latestReviews: LatestReview[], headSha: string): string[] {

@@ -44,7 +44,7 @@ Waiting happens only through these wakes, so it survives the session going idle 
 
 ## Scripts
 
-- `pr-state.ts`: prints one JSON entry per PR with its checks, threads, unanswered comments and review bodies (no thumbs-up from the carbon unit since their last edit), human approvals of the head, merge path (`repoSkill`, `githubQueue`, `directSquash`), and the typed `next` action; exits 2 when a PR cannot be read.
+- `pr-state.ts`: prints one JSON entry per PR with its checks, threads, unanswered comments and review bodies (no thumbs-up from the carbon unit since their last edit), human approvals of the head, merge path (`repoSkill`, `githubQueue`, `directSquash`, or `unknown` when the repo's instructions name a queue it cannot route to), and the typed `next` action; exits 2 when a PR cannot be read.
 
 ## Check
 
