@@ -1,6 +1,6 @@
 ---
 name: animating
-description: Makes authored animations and motion inside running apps or games, covering storyboard, scene, motion principles, narration, sound, frame checks, test-audience review, and rendering. Authored pieces use one SVG page rendered to MP4 or PNG and published as a downloadable Artifact. Use for any animation request, "add animations", "make this animation better", an explainer, an animated poster or still, "make an animation like the reference", or motion craft questions.
+description: "Makes animations and in-app motion: storyboard, scene, motion principles, narration, sound, frame checks, audience review, and rendering an SVG page to MP4 or PNG. Use for any animation request, \"add animations\", \"make this animation better\", an explainer, an animated poster, or motion craft."
 ---
 
 # Animation

@@ -1,6 +1,6 @@
 ---
 name: reviewing-code
-description: Reviews diffs as the internal engine. Pins an immutable object, runs the qa-swarm lanes, gives every finding one disposition, and returns a verdict plus dispositioned findings. Stays read-only except its REVIEW_FILE, with no git history changes, posts, or repeat passes. Use when /gating-reviews or /reviewing-prs invokes the engine; direct requests route through those entry points.
+description: "Reviews a diff as the review engine: pins an immutable target, runs the qa-swarm lanes, gives each finding one disposition, and returns a verdict. Read-only except its REVIEW_FILE; one pass, no posts. Use when /gating-reviews or /reviewing-prs runs it, or to review a diff without landing it."
 allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/route-lanes.mjs *)
 ---
 
@@ -17,8 +17,6 @@ One pass. Pin, find, triage, judge, return. A change gets this pass once, so it 
 **Guaranteed output.** The [Step 5](#step-5-return) return, with a `disposition` field per finding. Nothing after it.
 
 **Boundaries.** No file edits beyond the `REVIEW_FILE`. No `git add`, `commit`, `push`, or branch operations. No PR comments (that is `/reviewing-prs`). No second round: no caller carries findings from one pass into another, because a second sweep of the same diff turns up fresh MEDIUM findings every time.
-
-**Not a direct entry point.** Asked to review something conversationally, route it: local work goes through `/gating-reviews`, a pull request goes through `/reviewing-prs`. Both call this skill with a proper target.
 
 ## Step 1: Pin the target
 
