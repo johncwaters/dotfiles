@@ -581,6 +581,28 @@ test("edits outside a git worktree or under ~/.claude skip the spec gate", () =>
   assert.equal(decisionFor(bashCall("echo fact > ~/.claude/projects/memory/fact.md", transcriptPath, { cwd: repository })).decision, "allow");
 });
 
+test("shell writes into temp and scratchpad roots through variables, mktemp, and an && chain skip the spec gate, while the same shapes aimed at the repo stay denied", () => {
+  const transcriptPath = writeTranscript([prompt("note this")]);
+  const scratchpad = fs.mkdtempSync(path.join(sandboxHome, "scratchpad-"));
+  const temporaryRoot = fs.realpathSync(os.tmpdir());
+  const decisionOf = (command) => decisionFor(bashCall(command, transcriptPath, { cwd: repository }), { ...ATTENDED, TMPDIR: temporaryRoot, CLAUDE_CODE_TMPDIR: scratchpad }).decision;
+  for (const command of [
+    "D=$(mktemp -d) && echo hi > $D/x",
+    "T=$(mktemp); echo hi > \"$T\"",
+    "echo hi > $TMPDIR/x",
+    "echo hi > \"$CLAUDE_CODE_TMPDIR/x\"",
+    `cd ${repository} && S=${scratchpad} && git diff > $S/d.patch`,
+  ]) assert.equal(decisionOf(command), "allow", command);
+  for (const command of [
+    "D=$(mktemp x.XXX) && echo hi > $D",
+    `false && S=${scratchpad}; echo hi > $S/x`,
+    `TMPDIR=${repository}; echo hi > $TMPDIR/x`,
+    `declare TMP''DIR=${repository}; echo hi > $TMPDIR/x`,
+    `export TMP\\DIR=${repository}; echo hi > "$TMPDIR/x"`,
+    `cd ${repository} && export TMPDIR=${repository} && D=$(mktemp -d) && echo hi > $D/../x`,
+  ]) assert.equal(decisionOf(command), "deny", command);
+});
+
 function questionRound(...questions) {
   return { tool_name: "AskUserQuestion", tool_input: { questions } };
 }

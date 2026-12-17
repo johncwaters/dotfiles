@@ -128,6 +128,9 @@ const CDPATH_SEARCHED_WORD = /^(?![./~])/;
 const COMMAND_SUBSTITUTION = /\$\(|`/;
 const MAX_CANDIDATE_FOLDERS = 32;
 const VARIABLE_REFERENCE = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g;
+const MKTEMP_ASSIGNMENT = /^(?:export\s+)?([A-Za-z_]\w*)="?\$\(mktemp((?:\s+(?:-[dqu]+|--directory|--quiet|--dry-run))*)\)"?$/;
+const SESSION_TEMPORARY_VARIABLES = ["TMPDIR", "CLAUDE_CODE_TMPDIR"];
+const SHELL_NAME_BINDING = /(?:^|[\s;&|(])(?:declare|typeset|export|local|readonly|read|mapfile|readarray|printf\s+-v|unset)(?=\s)/;
 const PLAIN_ASSIGNMENT = /^(?:export\s+)?([A-Za-z_]\w*)=((?:'[^']*'|"[^"\\`$]*(?:\$\{?[A-Za-z_]\w*\}?[^"\\`$]*)*"|[^\s'"\\`])*)$/;
 const CONDITIONAL_OR_SUBSHELL_CODE = /(?:^|[\s;&|])(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function|\{|\}|#\S*)(?=$|[\s;&|])|(?<!\$)\(|`|\bcoproc\b/;
 const RUNTIME_REBINDING = /(?:^|[\s;&|(])(?:source|\.|eval|(?:declare|typeset|local)\s+-\w*n\w*)(?=\s)|<\(/;
@@ -922,8 +925,31 @@ function assignedValueOf(rawValue, valueByName) {
   return expandAssignedVariables(unquotedValue, valueByName);
 }
 
-function isRunUnconditionallyInThisShell({ separatorBefore, separatorAfter }) {
-  return ["", ";", "\n"].includes(separatorBefore) && !["|", "&"].includes(separatorAfter);
+function isRunUnconditionallyInThisShell(statements, index) {
+  const { separatorBefore, separatorAfter } = statements[index];
+  if (["|", "&"].includes(separatorAfter)) return false;
+  if (["", ";", "\n"].includes(separatorBefore)) return true;
+  const isGuardingEveryLaterStatement = statements.slice(index).every((statement) => ["&&", "|", ""].includes(statement.separatorAfter));
+  return separatorBefore === "&&" && isGuardingEveryLaterStatement;
+}
+
+function mayRebindVariable(command, name) {
+  const commandWithoutQuoting = command.replace(/['"\\]/g, "");
+  return SHELL_NAME_BINDING.test(command) || new RegExp(String.raw`(?<![$\w{])${name}(?!\w)`).test(commandWithoutQuoting);
+}
+
+function mktempDirectory(command) {
+  return mayRebindVariable(command, "TMPDIR") ? null : process.env.TMPDIR || "/tmp";
+}
+
+function seededTemporaryValues(command) {
+  const valueByName = new Map();
+  for (const name of SESSION_TEMPORARY_VARIABLES) {
+    const isReassigned = mayRebindVariable(command, name);
+    const environmentValue = process.env[name];
+    if (!isReassigned && environmentValue && path.isAbsolute(environmentValue)) valueByName.set(name, environmentValue);
+  }
+  return valueByName;
 }
 
 function firstControlKeywordIndex(command) {
@@ -934,21 +960,24 @@ function firstControlKeywordIndex(command) {
 }
 
 function provenVariableValues(command) {
-  const valueByName = new Map();
   const bareWordCount = (name) => command.match(new RegExp(String.raw`(?<![$\w{])${name}(?!\w)`, "g")).length;
   const firstReferenceOffset = (name) => command.search(new RegExp(String.raw`\$\{?${name}(?!\w)`));
-  if (RUNTIME_REBINDING.test(command.replace(TEXT_TOOL_PATTERN_ARGUMENT, "''"))) return valueByName;
+  if (RUNTIME_REBINDING.test(command.replace(TEXT_TOOL_PATTERN_ARGUMENT, "''"))) return new Map();
+  const valueByName = seededTemporaryValues(command);
   const statements = topLevelStatements(command);
   const controlKeywordIndex = firstControlKeywordIndex(command);
   const isCompleteBeforeControl = (index) => (statements[index + 1]?.offset ?? command.length) <= controlKeywordIndex;
   for (const [index, statement] of statements.entries()) {
     if (!isCompleteBeforeControl(index)) break;
-    const assignment = statement.text.match(PLAIN_ASSIGNMENT);
-    if (!assignment || !isRunUnconditionallyInThisShell(statement)) continue;
+    const mktempAssignment = statement.text.match(MKTEMP_ASSIGNMENT);
+    const assignment = mktempAssignment ?? statement.text.match(PLAIN_ASSIGNMENT);
+    if (!assignment || !isRunUnconditionallyInThisShell(statements, index)) continue;
     const [, name, rawValue] = assignment;
     const referenceOffset = firstReferenceOffset(name);
     const isAssignedOnceBeforeUse = bareWordCount(name) === 1 && (referenceOffset === -1 || referenceOffset > statement.offset);
-    const value = isAssignedOnceBeforeUse ? assignedValueOf(rawValue, valueByName) : null;
+    const mktempRoot = mktempAssignment ? mktempDirectory(command) : null;
+    const assignedValue = mktempAssignment ? mktempRoot && path.join(mktempRoot, UNRESOLVED_TARGET_NAME) : assignedValueOf(rawValue, valueByName);
+    const value = isAssignedOnceBeforeUse ? assignedValue : null;
     if (value !== null && !value.includes("$")) valueByName.set(name, value);
   }
   return valueByName;
