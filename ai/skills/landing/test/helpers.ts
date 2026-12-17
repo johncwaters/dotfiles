@@ -171,6 +171,9 @@ export function runSkillScript(
   if (!("REVIEW_LEDGER" in env)) {
     childEnv.REVIEW_LEDGER = path.join(ledgerDirectory, "review-ledger.jsonl");
   }
+  if (script === "preflight.ts" && !("HOME" in env)) {
+    childEnv.HOME = ledgerDirectory;
+  }
   const messageFlag = script === "land.ts" ? "--message-file" : "--check-message";
   const messageFile = path.join(ledgerDirectory, "message.txt");
   fs.writeFileSync(messageFile, message, "utf8");

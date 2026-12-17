@@ -54,7 +54,7 @@ Facts come from two places: the request itself, relayed plainly as given, and wh
 
 Save the draft, without the footer, to a scratch file and run `node ~/.claude/skills/writing-in-voice/scripts/lint-draft.mjs <file>`, rewriting each flagged sentence until it exits 0. Slack runs it with no `--longform`, so its message checks and 50-word cap apply; GitHub adds `--longform`, since a reply naming code needs more than one code span.
 
-A calling skill that names its own send step, such as `shepherding-prs` or `reviewing-prs` posting unasked or `opening-prs-posthog`'s `post` command, sends that way. Otherwise show the draft to the carbon unit and send it only on their go-ahead, since a send they did not approve posts from their account: a Slack message through the Slack tools, resolving each @name to the person's Slack mention first, and a GitHub post with `gh`, footer appended.
+A calling skill that names its own send step, such as `shepherding-prs` or `reviewing-prs` posting unasked or a profile skill's own `post` command, sends that way. Otherwise show the draft to the carbon unit and send it only on their go-ahead, since a send they did not approve posts from their account: a Slack message through the Slack tools, resolving each @name to the person's Slack mention first, and a GitHub post with `gh`, footer appended.
 
 ## Check
 

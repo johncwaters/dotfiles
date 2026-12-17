@@ -1,11 +1,11 @@
-Rows verified live 2026-09-25 on Claude Code 2.1.282; `sonnet` and `fable` 2026-09-28 on 2.1.284; `haiku` 2026-10-07 on 2.1.293. Re-verify a row (run its Access command, update this stamp) when its id errors, a newer tier ships, a plan or price changes, or the stamp is over 90 days old.
+Rows verified live 2026-09-25 on Claude Code 2.1.282; `sonnet` 2026-09-28 on 2.1.284; `fable` 2026-12-16 on 2.1.351; `haiku` 2026-10-07 on 2.1.293. Re-verify a row (run its Access command, update this stamp) when its id errors, a newer tier ships, a plan or price changes, or the stamp is over 90 days old.
 
 Int and speed 1 (low) to 10 (high). Cost is list API price, USD per 1M tokens in / out.
 
 | Model | Int | Speed | $/1M in / out | Access | Use for |
 |---|---|---|---|---|---|
 | `opus` (claude-opus-5-5) | 9 | 6 | 4 / 20 | default session model; Agent `model=opus` | Main loop; default Claude tier (rule 2) |
-| `fable` (claude-fable-5-1) | 10 | 5 | 10 / 50 | Agent `model=fable` | Spawned slices where top judgment beats cost (security review pinned here) |
+| `fable` (claude-fable-5-2) | 10 | 5 | 10 / 50 | Agent `model=fable` | Spawned slices where top judgment beats cost (security review pinned here) |
 | `sonnet` (claude-sonnet-5-5) | 8 | 8 | 2 / 10 | Agent `model=sonnet`; `settings.base.json` pins the alias via `ANTHROPIC_DEFAULT_SONNET_MODEL`, since Claude Code 2.1.284 still resolves it to claude-sonnet-5 | Rule 2 downgrade only |
 | `haiku` (claude-haiku-5-5) | 5 | 10 | 0.10 / 0.50 (0.50 / 2.50 past 100K-token prompts) | Agent `model=haiku`; `settings.base.json` pins the alias via `ANTHROPIC_DEFAULT_HAIKU_MODEL`, so a Claude Code alias change cannot move it off the evaluated model | Rule 2 floor |
 
