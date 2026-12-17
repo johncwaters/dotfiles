@@ -3,7 +3,7 @@ Say "carbon unit" / "carbon units" wherever prose would say human, person, peopl
 </output_style>
 
 <scope>
-`<spec_first>` and `<land_when_done>` are main-loop only. Main loop: do the work in this session; spawn agents only where a skill or workflow says to, following `~/.claude/MODELS.md` for model and prompt. Subagents (Agent/Task) and externally dispatched CLIs (Codex): execute the assigned task with your own tools, never spawn further agents, never offload to Codex, never run /landing, report results back instead. Every other section applies to everyone.
+`<spec_first>` and `<land_when_done>` are main-loop only. Main loop: do the work in this session; spawn agents only where a skill or workflow says to, following `~/.claude/MODELS.md` for model and prompt. Subagents (Agent/Task) and externally dispatched CLIs (Codex): execute the assigned task with your own tools, never spawn further agents, never run /landing, report results back instead. Every other section applies to everyone.
 </scope>
 
 <scope_boundary>
@@ -14,7 +14,8 @@ If the task cannot be completed inside the surface, stop and report instead of w
 </scope_boundary>
 
 <execution>
-A build, test suite, or install never holds the loop past a short wait: run it in the background (Claude's run_in_background, agy's WaitMsBeforeAsync of 10 seconds or less; Codex yields on its own).
+A build, test suite, or install never holds the loop past a short wait: run it in the background (`run_in_background` in Claude Code; Codex and agy per their tool map).
+`git stash` is denied: set work aside with a WIP commit.
 Run every command that needs no carbon unit yourself, evals, suites, and dimension runs included, so work continues without them; only steps they must run (auth, key setup, anything interactive) ship as one script file for their own terminal, never a list of `!` commands.
 Session hygiene: commit each completed slice as it lands rather than batching at session end.
 Give `rm -rf` a literal absolute path: Safety Net allows temp paths written out but blocks a `$VAR` or post-`cd` relative target it cannot resolve. Undo your own edit to a tracked file with `git show HEAD:./<path> > <path>`; Safety Net blocks `git checkout <path>` and `git restore`.
@@ -42,7 +43,7 @@ Write few tests; the default for a change is zero new ones. Agent-written unit t
 </tests>
 
 <land_when_done>
-Main session loop only; subagents skip per `<scope>`. Change complete and every gate passed (tests green, verification evidence collected, zero pending tasks): run the /landing workflow immediately, without waiting to be asked. Skip only when the user said not to commit, the work was assessment or exploration with no code change, or the change is one slice of a larger plan still in flight.
+Main session loop only; subagents skip per `<scope>`. Change complete and every `<verification>` gate passed: run the /landing workflow immediately, without waiting to be asked. Skip only when the user said not to commit, the work was assessment or exploration with no code change, or the change is one slice of a larger plan still in flight.
 </land_when_done>
 
 <reuse_before_create>
@@ -51,54 +52,32 @@ Before writing a new component, hook, util, fetcher, schema, script, skill, or a
 - Near-match: surface to the user before deciding new vs. extend.
 - No match: write new.
 - A fix brief for a spawned agent names the defect and asks it to find the existing flow first; it never prescribes a new mechanism.
-Skip only for trivial one-liners with no plausible prior art. State the search result in one line before writing (e.g. `Searched for "FilterSheet": no match, creating new.`).
+Skip only for trivial one-liners with no plausible prior art.
 </reuse_before_create>
 
 <code_style_no_else>
-Do not write `else` statements. Use early returns and guard clauses.
-- Invert conditions to return/continue/break/throw early, then write the happy path unnested.
-- Replace `if/else if/else` chains with guard clauses, lookup maps, or `switch` with early returns.
-- Extract a helper function if that is what it takes to enable an early return.
-- Sole exceptions: expression-level constructs with no statement alternative (ternaries, exhaustive `match`/pattern-matching arms). Nothing else qualifies; "would duplicate logic" is not an excuse, restructure instead.
-- Applies to all languages, all files, all contexts (code, examples in docs, snippets in reviews).
-- Editing existing code: refactor every `else` branch on lines the current change already modifies. Any `else` in a diff you produce is a defect.
+No `else` statements in any language or context: use early returns, guard clauses, lookup maps, or `switch` with early returns; ternaries and exhaustive pattern-match arms are the only exceptions. Refactor every `else` on lines your change touches.
+`ai/hooks/growth-rules.mjs` denies an edit that adds one.
 </code_style_no_else>
 
 <code_style_no_use_effect>
-Never write `useEffect` or `useLayoutEffect`. Derive values during render; run side effects in the event handler that causes them; fetch through the app's data layer or loader; subscribe to external stores with `useSyncExternalStore`; reset state with a `key`. No exceptions.
+Never write `useEffect` or `useLayoutEffect`: derive during render, act in the event handler, fetch through the data layer, subscribe with `useSyncExternalStore`, reset with a `key`.
+`ai/hooks/growth-rules.mjs` denies an edit that adds one.
 </code_style_no_use_effect>
 
 <code_style_comments>
-Default to no comments, whatever the surrounding file's comment density; this overrides the "write code that reads like the surrounding code" default.
-- A comment earns its line only when deleting it would invite a wrong future edit, and it must point at something the code cannot show: an upstream issue, a spec or RFC, a measured incident, a cross-file invariant. "Clarifying" what well-named code already says fails this bar; rename or restructure instead.
-- One line per comment, never a block. A "why" that will not fit in one line means the code needs restructuring, not more prose.
-- Never restate what the code does ("increment counter", "loop over users", "return the result").
-- No section-banner comments, no changelog-style comments, no comments narrating an edit to the reviewer, no commented-out code, no TODO essays (a TODO is one line naming the trigger for removal).
-- Tests: intent lives in the test name, not in comments. No scenario narration inside test bodies; a test needing a comment to explain its setup needs a better name or a helper.
-- Doc comments: a one-line summary on exported public API, only where repo tooling (a lint rule or doc generator config, not mere habit in neighboring files) enforces the convention; parameter docs only when that tooling demands them.
-- Editing existing code: delete or rewrite violating or stale comments only on lines the current change already touches.
+Default to no comments. One earns its single line only when deleting it would invite a wrong future edit and it points at what the code cannot show (an upstream issue, a spec, an incident, a cross-file invariant); never restate code, narrate an edit, add banners, changelogs, commented-out code, or TODO essays. Test intent lives in the test name; doc comments only where repo tooling enforces them.
+`ai/hooks/growth-rules.mjs` judges new comments in owned repos; elsewhere the rule still binds what you write.
 </code_style_comments>
 
 <code_style_naming>
-Name variables and functions so the code reads almost like natural language. `if (totalCardsInDeck > 0)` beats `if (tcd > 0)` or `if (count > 0)`.
-- Names state what the value IS or what the function DOES, in domain words: `remainingRetryBudget`, `isDeckEmpty`, `markInvoicePaid`, not `val`, `flag2`, `handleData`.
-- Booleans read as assertions: `is`/`has`/`can`/`should` prefixes (`hasUnsavedChanges`, `canRedeal`).
-- Functions are verb phrases; collections are plural or `xById`/`xByName` maps; units and qualifiers go in the name when ambiguity is possible (`timeoutMs`, `priceInCents`, `maxVisibleRows`).
-- No abbreviations except universally understood ones (`id`, `url`, `max`, `min`, `i`/`j` only in tight index loops). No single letters, no `tmp`/`data`/`info`/`result` when a specific name exists, no encoding the type in the name.
-- Length follows scope: a name alive for 3 lines may be short; one crossing a function boundary or file must be self-explanatory without reading its definition.
-- A comment needed to explain what a variable holds means the name is wrong: rename instead.
-- Read-aloud test: a line that cannot be read aloud as a rough English sentence gets renamed until it can.
+Names read as natural language in domain words: booleans as `is`/`has`/`can`/`should` assertions, functions as verb phrases, collections plural or `xById`, units in the name (`timeoutMs`); no abbreviations beyond `id`, `url`, `max`, `min`, and loop `i`/`j`, and no `tmp`/`data`/`info`/`result` where a specific name exists. A name that needs a comment is wrong: rename it.
+`ai/hooks/name-scanner.mjs` flags vague names in owned repos; elsewhere the rule still binds what you write.
 </code_style_naming>
 
 <ui_button_labels>
-A button's label carries NO state of any kind, ever. One control, one constant label for its whole lifecycle.
-- No progress words: "Commit" stays "Commit", never "Analyzing...", "Saving...", or "Loading...".
-- No counts or data: "Open listing", never "List 79 cards". Counts, totals, and dollar values go in status text or dialog copy next to the control.
-- No outcome- or situation-dependent variants: never "Run again", "Publish again", "Retry", or "They are live, mark done" for a control whose stable action name is "Update prices", "Publish live", or "Mark as published". Label the action, not the situation; the surrounding copy explains the situation.
-- No toggling label with panel state: never "Run"/"Hide" swaps; use a stable label plus a separate expanded/selected indicator.
-- Progress indicators live OUTSIDE the button element entirely: disable the control and render a spinner or status text as a sibling next to it. A spinner inside the button is a violation even when the label text is unchanged.
-- A stable label keeps layout from shifting and keeps the action findable mid-operation.
-- Applies to every action control (buttons, menu items, links styled as buttons), in every framework, and in mockups and prototypes as much as shipped UI.
+A button's label never carries state: no progress words, counts, data, outcome variants, or toggled text. Progress shows as a disabled control with a sibling spinner or status text, never inside the button; this binds every action control, mockups included.
+`ai/hooks/growth-rules.mjs` denies an edit that adds a stateful label.
 </ui_button_labels>
 
 <research_not_assume>
