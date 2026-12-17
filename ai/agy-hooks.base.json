@@ -6,18 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"{{HOME}}/.claude/hooks/validate-file.mjs\" --agent=agy",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node \"{{HOME}}/.claude/hooks/validate-spec.mjs\" --agent=agy",
-            "timeout": 10
-          },
-          {
-            "type": "command",
             "command": "node \"{{HOME}}/.claude/hooks/edit-judge.mjs\" --agent=agy",
-            "timeout": 10
+            "timeout": 30
           },
           {
             "type": "command",

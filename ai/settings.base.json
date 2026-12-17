@@ -75,24 +75,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node {{HOME}}/.claude/hooks/validate-file.mjs"
-          }
-        ]
-      },
-      {
-        "matcher": "Write|Edit|MultiEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node {{HOME}}/.claude/hooks/validate-spec.mjs"
-          }
-        ]
-      },
-      {
-        "matcher": "Write|Edit|MultiEdit",
-        "hooks": [
-          {
-            "type": "command",
             "command": "node {{HOME}}/.claude/hooks/edit-judge.mjs"
           }
         ]

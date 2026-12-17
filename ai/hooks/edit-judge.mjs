@@ -5,6 +5,7 @@ import { commentLinesOnlyInAfter } from "./comment-scanner.mjs";
 import { fileChangesOf } from "./agent-payload.mjs";
 import { growthReasonLines, GROWTH_RULES, isRuleInScope } from "./growth-rules.mjs";
 import { allow, denyPreToolUse, readPayload } from "./hook-io.mjs";
+import { fileFormatDenials } from "./validate-file.mjs";
 
 function readBaseline(filePath) {
   try {
@@ -117,19 +118,38 @@ function ruleDenialOrNone(rule, changes) {
   }
 }
 
-function denyGrowth(rules, changes) {
-  const denials = rules.flatMap((rule) => ruleDenialOrNone(rule, changes));
+function denyAny(denials) {
   if (denials.length > 0) denyPreToolUse(denials.join("\n\n"));
+}
+
+async function specGraphJudgement(changes) {
+  try {
+    const { graphValidatorLoadFailed, specGraphDenials } = await import("./validate-spec.mjs");
+    const denials = await specGraphDenials(changes);
+    return { denials, hasLoadFailed: graphValidatorLoadFailed() };
+  } catch (loadError) {
+    process.stderr.write(`${loadError?.stack ?? loadError}\n`);
+    return { denials: [], hasLoadFailed: true };
+  }
+}
+
+function denialsOrNone(judge) {
+  try {
+    return judge();
+  } catch {
+    return [];
+  }
 }
 
 try {
   const payload = readPayload();
   if (!payload || typeof payload !== "object") allow();
   const changes = fileChangesOf(payload);
-  const spawnlessRules = GROWTH_RULES.filter((rule) => !rule.isOwnedOnly);
-  const ownedOnlyRules = GROWTH_RULES.filter((rule) => rule.isOwnedOnly);
-  denyGrowth(spawnlessRules, changes);
-  for (const ownedOnlyRule of ownedOnlyRules) denyGrowth([ownedOnlyRule], changes);
+  denyAny(GROWTH_RULES.filter((rule) => !rule.isOwnedOnly).flatMap((rule) => ruleDenialOrNone(rule, changes)));
+  for (const ownedOnlyRule of GROWTH_RULES.filter((rule) => rule.isOwnedOnly)) denyAny(ruleDenialOrNone(ownedOnlyRule, changes));
+  const specJudgement = await specGraphJudgement(changes);
+  denyAny([...denialsOrNone(() => fileFormatDenials(changes)), ...specJudgement.denials]);
+  if (specJudgement.hasLoadFailed) process.exit(1);
   allow();
 } catch {
   allow();

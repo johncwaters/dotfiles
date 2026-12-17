@@ -39,7 +39,7 @@ function raiseToMediumRisk(spec) {
 }
 
 function writeSpec(spec, filePath = specPath) {
-  return runHook("validate-spec.mjs", { tool_name: "Write", tool_input: { file_path: filePath, content: JSON.stringify(spec) } }, { HOME: temporaryHome });
+  return runHook("edit-judge.mjs", { tool_name: "Write", tool_input: { file_path: filePath, content: JSON.stringify(spec) } }, { HOME: temporaryHome });
 }
 
 function assertAllowed(hookProcess) {
@@ -164,7 +164,7 @@ test("an Edit whose old_string misses the file byte for byte is denied before th
   fs.writeFileSync(specPath, originalContent);
   spec.nodes.find((node) => node.id === "U1").checks = [];
   const toolInput = { file_path: specPath, old_string: originalContent.replace("\u2019", "'"), new_string: JSON.stringify(spec) };
-  const reason = denialReason(runHook("validate-spec.mjs", { tool_name: "Edit", tool_input: toolInput }, { HOME: temporaryHome }));
+  const reason = denialReason(runHook("edit-judge.mjs", { tool_name: "Edit", tool_input: toolInput }, { HOME: temporaryHome }));
   assert.match(reason, /old_string is absent.*Re-read the file and copy the exact text/);
 });
 
@@ -235,7 +235,7 @@ test("Edit and MultiEdit replay detect dependency cycles without changing disk",
   for (const toolName of ["Edit", "MultiEdit"]) {
     const edits = [{ old_string: originalEdges, new_string: cyclicEdges }];
     const toolInput = toolName === "Edit" ? { file_path: specPath, ...edits[0] } : { file_path: specPath, edits };
-    const reason = denialReason(runHook("validate-spec.mjs", { tool_name: toolName, tool_input: toolInput }, { HOME: temporaryHome }));
+    const reason = denialReason(runHook("edit-judge.mjs", { tool_name: toolName, tool_input: toolInput }, { HOME: temporaryHome }));
     assert.match(reason, /Rule 4: edge U[12] dependsOn U[12].*cycle/);
     assert.equal(fs.readFileSync(specPath, "utf8"), originalContent);
   }
@@ -420,13 +420,14 @@ test("a low-risk spec changing several files, or a read decision naming an ident
   assertAllowed(writeSpec(readSpec));
 });
 
-test("unrelated writes and malformed or unreadable inputs allow silently", () => {
+test("unrelated writes and malformed or unreadable inputs pass the spec guard, leaving malformed JSON to the file-format guard", () => {
+  assert.match(denialReason(runHook("edit-judge.mjs", { tool_name: "Write", tool_input: { file_path: specPath, content: "{invalid" } }, { HOME: temporaryHome })), /^File-format guard blocked this write/);
   assertAllowed(writeSpec({}, path.join(temporaryHome, "outside.json")));
   const unreadableSpecPath = path.join(temporaryHome, ".agents", "specs", "unreadable.json");
   fs.mkdirSync(unreadableSpecPath);
   assertAllowed(writeSpec({}, unreadableSpecPath));
-  for (const payload of [null, false, [], {}, { tool_name: "Write", tool_input: null }, { tool_name: "Write", tool_input: { file_path: specPath, content: "{invalid" } }, { tool_name: "Edit", tool_input: { file_path: unreadableSpecPath, old_string: "old", new_string: "new" } }]) {
-    assertAllowed(runHook("validate-spec.mjs", payload, { HOME: temporaryHome }));
+  for (const payload of [null, false, [], {}, { tool_name: "Write", tool_input: null }, { tool_name: "Edit", tool_input: { file_path: unreadableSpecPath, old_string: "old", new_string: "new" } }]) {
+    assertAllowed(runHook("edit-judge.mjs", payload, { HOME: temporaryHome }));
   }
 });
 
@@ -435,9 +436,9 @@ test("a Codex apply_patch and an agy write_file of an invalid spec are both deni
   spec.nodes.find((node) => node.id === "G1").risk = "urgent";
   const specText = JSON.stringify(spec);
   const codexPatch = ["*** Begin Patch", `*** Add File: ${specPath}`, `+${specText}`, "*** End Patch"].join("\n");
-  const codexProcess = runHook("validate-spec.mjs", { turn_id: "codex-turn", tool_name: "apply_patch", tool_input: { command: codexPatch } }, { HOME: temporaryHome });
+  const codexProcess = runHook("edit-judge.mjs", { turn_id: "codex-turn", tool_name: "apply_patch", tool_input: { command: codexPatch } }, { HOME: temporaryHome });
   assert.match(denialReason(codexProcess), /Rule 1: node G1\.risk/);
-  const agyProcess = runHook("validate-spec.mjs", {
+  const agyProcess = runHook("edit-judge.mjs", {
     hookEventName: "PreToolUse",
     conversationId: "agy-conversation",
     toolCall: { name: "write_file", args: { Path: specPath, Content: specText } },
@@ -453,14 +454,14 @@ test("a Codex apply_patch moving a spec to a new name is judged on the moved con
   fs.writeFileSync(specPath, `${JSON.stringify(spec, null, 2)}\n`);
   const riskLine = `      "risk": "${spec.nodes.find((node) => node.id === "G1").risk}",`;
   const movePatch = ["*** Begin Patch", `*** Update File: ${specPath}`, `*** Move to: ${path.join(path.dirname(specPath), "moved.json")}`, "@@", `-${riskLine}`, `+${riskLine.replace(/"risk": "[a-z]+"/, '"risk": "urgent"')}`, "*** End Patch"].join("\n");
-  const hookProcess = runHook("validate-spec.mjs", { tool_name: "apply_patch", tool_input: { command: movePatch } }, { HOME: temporaryHome }, process.cwd(), ["--agent=codex"]);
+  const hookProcess = runHook("edit-judge.mjs", { tool_name: "apply_patch", tool_input: { command: movePatch } }, { HOME: temporaryHome }, process.cwd(), ["--agent=codex"]);
   assert.match(denialReason(hookProcess), /Rule 1: node G1\.risk/);
 });
 
 test("a spec validator that cannot load reports the error instead of reading as an approval", () => {
   const homeDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "validate-spec-load-")));
   const payload = { tool_name: "Write", tool_input: { file_path: path.join(homeDirectory, ".agents/specs/repo/a.json"), content: "{}" } };
-  const hookProcess = runHook("validate-spec.mjs", payload, { HOME: homeDirectory, NODE_OPTIONS: "--no-experimental-strip-types" });
+  const hookProcess = runHook("edit-judge.mjs", payload, { HOME: homeDirectory, NODE_OPTIONS: "--no-experimental-strip-types" });
   fs.rmSync(homeDirectory, { recursive: true });
   assert.equal(hookProcess.status, 1);
   assert.notEqual(hookProcess.stderr, "");

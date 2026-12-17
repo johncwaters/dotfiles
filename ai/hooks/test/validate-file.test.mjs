@@ -11,7 +11,7 @@ const validatorEnvironment = { HOME: validatorHome, BIOME_BIN: validatorHome };
 after(() => removeAll(validatorHome));
 
 function validateWrite(toolInput, environment = validatorEnvironment) {
-  return runHook("validate-file.mjs", { tool_name: "Write", tool_input: toolInput }, environment);
+  return runHook("edit-judge.mjs", { tool_name: "Write", tool_input: toolInput }, environment);
 }
 
 function readDenialReason(hookProcess) {
@@ -24,7 +24,7 @@ function readDenialReason(hookProcess) {
 
 test("malformed payload shapes fail open silently", () => {
   for (const payload of [null, false, [], {}, { tool_input: null }]) {
-    const hookProcess = runHook("validate-file.mjs", payload, validatorEnvironment);
+    const hookProcess = runHook("edit-judge.mjs", payload, validatorEnvironment);
     assert.equal(hookProcess.status, 0, hookProcess.stderr);
     assert.equal(hookProcess.stdout, "");
     assert.equal(hookProcess.stderr, "");
@@ -54,7 +54,7 @@ test("ordinary text and allowed whitespace pass without a parser", () => {
 test("Edit validates the resulting document without writing it", () => {
   const filePath = path.join(validatorHome, "edit.json");
   fs.writeFileSync(filePath, '{"count":1}');
-  const hookProcess = runHook("validate-file.mjs", {
+  const hookProcess = runHook("edit-judge.mjs", {
     tool_name: "Edit",
     tool_input: { file_path: filePath, old_string: "1", new_string: "invalid" },
   }, validatorEnvironment);
@@ -65,7 +65,7 @@ test("Edit validates the resulting document without writing it", () => {
 test("MultiEdit validates only after all edits have been replayed", () => {
   const filePath = path.join(validatorHome, "multi-edit.json");
   fs.writeFileSync(filePath, '{"first":1,"second":1}');
-  const hookProcess = runHook("validate-file.mjs", {
+  const hookProcess = runHook("edit-judge.mjs", {
     tool_name: "MultiEdit",
     tool_input: {
       file_path: filePath,
@@ -82,7 +82,7 @@ test("MultiEdit validates only after all edits have been replayed", () => {
 test("explicit Edit content and the filePath alias remain supported", () => {
   const filePath = path.join(validatorHome, "alias.json");
   fs.writeFileSync(filePath, '{"valid":true}');
-  const hookProcess = runHook("validate-file.mjs", {
+  const hookProcess = runHook("edit-judge.mjs", {
     tool_name: "Edit",
     tool_input: { filePath, content: "{bad}", old_string: "absent" },
   }, validatorEnvironment);
@@ -90,7 +90,7 @@ test("explicit Edit content and the filePath alias remain supported", () => {
 });
 
 test("unreadable edit targets fail open", () => {
-  const hookProcess = runHook("validate-file.mjs", {
+  const hookProcess = runHook("edit-judge.mjs", {
     tool_name: "Edit",
     tool_input: { file_path: validatorHome, old_string: "old", new_string: "new" },
   }, validatorEnvironment);
@@ -225,7 +225,7 @@ test("review-ladder Edit checks explicit content and replayed replacements", () 
     { file_path: filePath, old_string: "rule", new_string: "rules", replace_all: true },
   ];
   for (const toolInput of toolInputs) {
-    const hookProcess = runHook("validate-file.mjs", { tool_name: "Edit", tool_input: toolInput }, validatorEnvironment);
+    const hookProcess = runHook("edit-judge.mjs", { tool_name: "Edit", tool_input: toolInput }, validatorEnvironment);
     assert.match(readDenialReason(hookProcess), /review-ladder file/);
   }
   assert.equal(fs.readFileSync(filePath, "utf8"), "rule rule");
@@ -236,7 +236,7 @@ test("review-ladder MultiEdit checks the final full content", () => {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, "rule rule");
   for (const replacement of ["rules", "rule", "rul"]) {
-    const hookProcess = runHook("validate-file.mjs", {
+    const hookProcess = runHook("edit-judge.mjs", {
       tool_name: "MultiEdit",
       tool_input: {
         file_path: filePath,
@@ -360,12 +360,12 @@ process.exit(checkStatus);
 
 test("a Codex apply_patch adding invalid JSON is denied", () => {
   const patch = ["*** Begin Patch", "*** Add File: broken.json", "+{bad}", "*** End Patch"].join("\n");
-  const hookProcess = runHook("validate-file.mjs", { turn_id: "codex-turn", tool_name: "apply_patch", cwd: validatorHome, tool_input: { command: patch } }, validatorEnvironment);
+  const hookProcess = runHook("edit-judge.mjs", { turn_id: "codex-turn", tool_name: "apply_patch", cwd: validatorHome, tool_input: { command: patch } }, validatorEnvironment);
   assert.match(readDenialReason(hookProcess), /invalid JSON/);
 });
 
 test("a Codex apply_patch is judged on the file Codex would write", () => {
-  const codexPatch = (target, ...hunkLines) => runHook("validate-file.mjs", {
+  const codexPatch = (target, ...hunkLines) => runHook("edit-judge.mjs", {
     tool_name: "apply_patch",
     cwd: validatorHome,
     tool_input: { command: ["*** Begin Patch", `*** Update File: ${target}`, ...hunkLines, "*** End Patch"].join("\n") },
@@ -375,5 +375,5 @@ test("a Codex apply_patch is judged on the file Codex would write", () => {
   fs.writeFileSync(path.join(validatorHome, "spaced.json"), '{\n  "a": 1,   \n  "b": 2\n}\n');
   assert.match(readDenialReason(codexPatch("spaced.json", "@@", '-  "a": 1,', '+  "a": 1,,', '   "b": 2')), /invalid JSON/);
   const heredocPatch = ["<<'EOF'", "*** Begin Patch", "*** Add File: heredoc.json", "+{bad}", "*** End Patch", "EOF"].join("\n");
-  assert.match(readDenialReason(runHook("validate-file.mjs", { tool_name: "apply_patch", cwd: validatorHome, tool_input: { command: heredocPatch } }, validatorEnvironment)), /invalid JSON/);
+  assert.match(readDenialReason(runHook("edit-judge.mjs", { tool_name: "apply_patch", cwd: validatorHome, tool_input: { command: heredocPatch } }, validatorEnvironment)), /invalid JSON/);
 });

@@ -3,8 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileChangesOf } from "./agent-payload.mjs";
-import { allow, denyPreToolUse, readPayload } from "./hook-io.mjs";
 import { reconstruct } from "./edit-replay.mjs";
 import { addedViolations, lintSkillFile, skillDirectoryOf } from "./skill-lint.mjs";
 
@@ -45,8 +43,8 @@ const REVIEW_LADDER_PATH_SUFFIXES = [
   "workflows/plan-challenge.js",
 ];
 
-function deny(filePath, diagnostic) {
-  const reason = [
+function denialReason(filePath, diagnostic) {
+  return [
     `File-format guard blocked this write to ${path.basename(filePath)}.`,
     diagnostic.where ? `Where: ${diagnostic.where}` : null,
     `Why: ${diagnostic.why}`,
@@ -55,7 +53,6 @@ function deny(filePath, diagnostic) {
   ]
     .filter(Boolean)
     .join("\n");
-  denyPreToolUse(reason);
 }
 
 function posOf(content, index) {
@@ -484,19 +481,16 @@ if (process.argv[2] === "--probe-engine") {
   process.exit(ENGINE_PROBE_EXIT_CODES[judgeWithBiome('{"probe":true}\n', "probe.json", biomeCmd())]);
 }
 
-try {
-  const payload = readPayload();
-  if (!payload || typeof payload !== "object") allow();
-  for (const change of fileChangesOf(payload)) {
+export function fileFormatDenials(changes) {
+  const denials = [];
+  for (const change of changes) {
     const toolInput = change.tool_input || {};
     const filePath = toolInput.file_path || toolInput.filePath;
     if (!filePath) continue;
     const content = reconstruct(toolInput, filePath);
     if (content === undefined) continue;
     const diagnostic = validate(filePath, content);
-    if (diagnostic) deny(filePath, diagnostic);
+    if (diagnostic) denials.push(denialReason(filePath, diagnostic));
   }
-  allow();
-} catch {
-  allow();
+  return denials;
 }

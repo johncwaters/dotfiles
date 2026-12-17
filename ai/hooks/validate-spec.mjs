@@ -1,9 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { replayEdits } from "./edit-replay.mjs";
-import { fileChangesOf } from "./agent-payload.mjs";
-import { allow, denyPreToolUse, readPayload } from "./hook-io.mjs";
-import { importOrReport } from "./lazy-import.mjs";
 import { specsDirectory } from "../skills/specifying/lib/spec-location.mjs";
 
 function resolveExistingPath(filePath) {
@@ -19,7 +16,7 @@ function hasValidEdit(edit) {
   return edit.replace_all === undefined || typeof edit.replace_all === "boolean";
 }
 
-async function judgeSpecChange(change) {
+async function specChangeDenial(change) {
   const toolInput = change.tool_input;
   if (!toolInput || typeof toolInput !== "object" || Array.isArray(toolInput)) return;
   const filePath = toolInput.file_path || toolInput.filePath;
@@ -39,22 +36,46 @@ async function judgeSpecChange(change) {
   const { content, hasUnmatchedOldString } = replayEdits(toolInput, absolutePath);
   if (typeof content !== "string") return;
   if (isExistingSpec && hasUnmatchedOldString) {
-    denyPreToolUse(`Design spec guard cannot validate this edit: old_string is absent from ${absolutePath} byte for byte. Re-read the file and copy the exact text into old_string.`);
+    return `Design spec guard cannot validate this edit: old_string is absent from ${absolutePath} byte for byte. Re-read the file and copy the exact text into old_string.`;
   }
   const parsedSpec = JSON.parse(content);
-  const { validateGraph } = await importOrReport(() => import("../skills/specifying/lib/graph.ts"));
+  const { validateGraph } = await loadGraphValidator();
   const errors = validateGraph(parsedSpec);
   if (errors.length === 0) return;
   const reasonLines = errors.slice(0, 20);
   if (errors.length > 20) reasonLines.push(`${errors.length - 20} more errors; they show on the next write once these are fixed.`);
-  denyPreToolUse(reasonLines.join("\n"));
+  return reasonLines.join("\n");
 }
 
-try {
-  const payload = readPayload();
-  if (!payload || typeof payload !== "object") allow();
-  for (const change of fileChangesOf(payload)) await judgeSpecChange(change);
-  allow();
-} catch {
-  allow();
+let hasGraphValidatorLoadFailed = false;
+
+export function graphValidatorLoadFailed() {
+  return hasGraphValidatorLoadFailed;
+}
+
+async function loadGraphValidator() {
+  try {
+    return await import("../skills/specifying/lib/graph.ts");
+  } catch (loadError) {
+    hasGraphValidatorLoadFailed = true;
+    process.stderr.write(`${loadError?.stack ?? loadError}\n`);
+    throw loadError;
+  }
+}
+
+async function specChangeDenialOrNone(change) {
+  try {
+    return await specChangeDenial(change);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function specGraphDenials(changes) {
+  const denials = [];
+  for (const change of changes) {
+    const denial = await specChangeDenialOrNone(change);
+    if (denial) denials.push(denial);
+  }
+  return denials;
 }
