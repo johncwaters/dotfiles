@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -91,6 +92,38 @@ test("raw git commit and push outside /landing are denied in every command posit
     const { decision, reason } = decisionFor(bashCall(command, transcriptPath));
     assert.equal(decision, "deny", command);
     assert.match(reason, /\/landing/);
+  }
+});
+
+test("outside /landing a plain git commit concluding an in-progress merge passes while other commits stay denied", () => {
+  const transcriptPath = writeTranscript([prompt("sync with main")]);
+  const mergingRepository = makeRepository();
+  after(() => removeAll(mergingRepository));
+  const gitOutput = (...gitArguments) => spawnSync("git", ["-C", mergingRepository, ...gitArguments], { encoding: "utf8" }).stdout.trim();
+  const mergeHeadPath = path.join(mergingRepository, ".git", "MERGE_HEAD");
+  const decisionIn = (command, directory = mergingRepository) => decisionFor(bashCall(command, transcriptPath, { cwd: directory })).decision;
+  assert.equal(decisionIn("git commit --no-edit"), "deny");
+  fs.writeFileSync(mergeHeadPath, `${gitOutput("rev-parse", "HEAD")}\n`);
+  assert.equal(decisionIn("git commit --no-edit"), "deny", "a MERGE_HEAD already in HEAD concludes no merge");
+  fs.writeFileSync(mergeHeadPath, `${gitOutput("commit-tree", "HEAD^{tree}", "-m", "side")}\n`);
+  for (const command of ["git commit --no-edit", "git commit -q -m 'merge main'"]) {
+    assert.equal(decisionIn(command), "allow", command);
+  }
+  assert.equal(decisionFor(bashCall("git commit --no-edit", transcriptPath, { tool_input: { command: "git commit --no-edit", cwd: mergingRepository } })).decision, "allow");
+  assert.equal(decisionFor(bashCall("git commit --no-edit", transcriptPath, { cwd: mergingRepository, tool_input: { command: "git commit --no-edit", cwd: repository } })).decision, "deny");
+  for (const command of [
+    "git commit --no-edit --no-verify",
+    "git commit -n --no-edit",
+    "git commit -en --no-edit",
+    "git commit -a --no-edit",
+    "git commit --no-edit -- a.txt",
+    "git commit --no-edit && git push",
+    "git commit --no-edit; git commit --no-edit",
+    "git --git-dir=.git commit --no-edit",
+    'git commit -m "$(git push)"',
+    "cd / && git commit -m x",
+  ]) {
+    assert.equal(decisionIn(command), "deny", command);
   }
 });
 

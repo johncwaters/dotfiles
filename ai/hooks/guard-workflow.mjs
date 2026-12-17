@@ -150,11 +150,13 @@ const INERT_WORD = /^(?:[\w.:/@+=-]+|'[^']*'|"[^"$`\\]*")$/;
 const ABSOLUTE_LITERAL_PATH = /^\/[\w.:/@+=-]*$/;
 const DRY_RUN_PUSH_OPTIONS = new Set(["--dry-run", "-n", "--verbose", "-v", "--quiet", "-q", "--porcelain", "--set-upstream", "-u", "--force", "-f", "--tags"]);
 
+const MERGE_CONCLUSION_FLAGS = new Set(["--no-edit", "-q", "--quiet"]);
+
 const RAW_COMMIT_REASON =
   `${RAW_COMMIT_DENIAL_OPENING}, so every landing commits a tree a review gate stamped. ` +
   "Run the review gate (the intent's gate, else /gating-reviews), then /landing, which also commits without pushing (land.ts --no-push) when asked; /gating-reviews stamps a pure rename or a reviewer's suggestion applied verbatim without a review pass. " +
   "Never commit a WIP set-aside to integrate mainline: uncommitted work proceeds behind mainline, land.ts --promote rebases the landed commit onto it, and a conflict there resolves through landing recovery; work that needs mainline's new code before it can be finished is set aside as a patch instead: `git diff --binary HEAD > <scratchpad>/set-aside.patch`, unstage with `git reset -q`, delete each file the patch adds (`git apply --summary` names them as create mode), restore each other changed file with `git show HEAD:./<path> > <path>`, integrate mainline, then `git apply --3way <scratchpad>/set-aside.patch`. " +
-  "Commits already made (a mainline sync's merge) push through /landing's land.ts with no message, which withholds any commit no review recorded. " +
+  "A `git commit` taking only --no-edit, -q, or -m <message> that concludes an in-progress merge (MERGE_HEAD not yet in HEAD) passes on its own, like `git merge --continue`. Commits already made (a mainline sync's merge) push through /landing's land.ts with no message, which withholds any commit no review recorded. " +
   "A commit into a throwaway repo under the hook's system temp folder (`os.tmpdir()`, usually /tmp) or the session scratchpad passes as its own call, `git -C <literal absolute path> commit`, once the repo exists, the path written out rather than held in a variable. " +
   "A carbon unit who wants a raw commit runs it themselves with `! git ...`.";
 
@@ -715,12 +717,38 @@ async function guardRawPullRequestCreate(command, transcriptPath) {
   denyPreToolUse(RAW_PR_CREATE_REASON);
 }
 
-async function guardRawCommit(command, transcriptPath) {
+function gitProbeSucceeds(repositoryDirectory, gitArguments) {
+  const gitProbe = spawnSync("git", ["-C", repositoryDirectory, ...gitArguments], { timeout: 2000, killSignal: "SIGKILL", stdio: "ignore" });
+  return gitProbe.status === 0;
+}
+
+function hasMergeInProgress(repositoryDirectory) {
+  const hasMergeHead = gitProbeSucceeds(repositoryDirectory, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD^{commit}"]);
+  return hasMergeHead && !gitProbeSucceeds(repositoryDirectory, ["merge-base", "--is-ancestor", "MERGE_HEAD", "HEAD"]);
+}
+
+function isPlainCommitConcludingMerge(words) {
+  if (words[0] !== "git" || words[1] !== "commit") return false;
+  for (let index = 2; index < words.length; index += 1) {
+    if (MERGE_CONCLUSION_FLAGS.has(words[index])) continue;
+    if (words[index] !== "-m" || !INERT_WORD.test(words[index + 1] ?? "")) return false;
+    index += 1;
+  }
+  return true;
+}
+
+function isMergeConclusion(command, repositoryDirectory) {
+  const statements = topLevelStatements(command);
+  if (statements.length !== 1) return false;
+  return isPlainCommitConcludingMerge(statements[0].text.match(QUOTE_AWARE_WORD) ?? []) && hasMergeInProgress(repositoryDirectory);
+}
+
+async function guardRawCommit(command, transcriptPath, cwd) {
   const executedText = maskSingleQuotedText(maskLiteralHeredocBodies(command), { shouldMaskInertDoubleQuotes: true });
   if (!GIT_COMMIT_OR_PUSH.test(executedText)) return;
   if (isEveryCommitOrPushThrowaway(command)) return;
   const hasLandingRun = fs.existsSync(transcriptPath) && (await hasSkillRunSinceLastPrompt(transcriptPath, LANDING_SKILLS));
-  if (!hasLandingRun) denyPreToolUse(RAW_COMMIT_REASON);
+  if (!hasLandingRun && !isMergeConclusion(command, cwd)) denyPreToolUse(RAW_COMMIT_REASON);
   const executedTextOutsideQuotes = maskQuotedTextForWriteScan(maskLiteralHeredocBodies(command))
     .replace(/(["'])([^"']*)\1/g, (quotedWord, quote, quotedText) => (/[;&|]/.test(quotedText) ? '""' : quotedWord));
   if (GIT_HOOK_BYPASS.test(executedTextOutsideQuotes) || HOOKS_DISABLED_SETTING.test(executedTextOutsideQuotes)) denyPreToolUse(HOOK_BYPASS_REASON);
@@ -1091,7 +1119,8 @@ async function main() {
   if (typeof payload.transcript_path !== "string") allow();
   const toolInput = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input : {};
   const sessionDirectory = typeof payload.cwd === "string" && path.isAbsolute(payload.cwd) ? payload.cwd : process.cwd();
-  if (payload.tool_name === "Bash") await guardRawCommit(String(toolInput.command || ""), payload.transcript_path);
+  const commandDirectory = typeof toolInput.cwd === "string" && path.isAbsolute(toolInput.cwd) ? toolInput.cwd : sessionDirectory;
+  if (payload.tool_name === "Bash") await guardRawCommit(String(toolInput.command || ""), payload.transcript_path, commandDirectory);
   if (payload.tool_name === "Bash") await guardProsePost(String(toolInput.command || ""), payload.transcript_path, sessionDirectory);
   if (payload.tool_name === "Bash") await guardRawPullRequestCreate(String(toolInput.command || ""), payload.transcript_path);
   if (payload.tool_name === "Bash") guardCommentFooter(String(toolInput.command || ""), sessionDirectory);
