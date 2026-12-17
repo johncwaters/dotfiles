@@ -329,6 +329,41 @@ clearRemovedTopicUpgradeRecords() {
 
 clearRemovedTopicUpgradeRecords
 
+clearRemovedTopicUnitRecords() {
+  readableDotfilesStateDirectory || return 0
+  local topicName
+  local recordPath
+  local recordName
+  local unitName
+  local unitFilePath
+  local unitOwnerTopic
+  local isOwnedByActiveTopic
+  declare -A activeTopics
+  for topicName in "${profileTopics[@]}"; do
+    activeTopics["$topicName"]=1
+  done
+  for recordPath in "$dotfilesStateDirectoryPath"/systemd-*-record "$dotfilesStateDirectoryPath"/systemd-*-pending; do
+    [[ -e "$recordPath" || -L "$recordPath" ]] || continue
+    recordName="${recordPath##*/}"
+    unitName="${recordName#systemd-}"
+    unitName="${unitName%-record}"
+    unitName="${unitName%-pending}"
+    isOwnedByActiveTopic=0
+    unitOwnerTopic=""
+    for unitFilePath in "$dotfilesRepo"/*/"$unitName" "$dotfilesRepo"/*/"$unitName".service "$dotfilesRepo"/*/"$unitName".timer; do
+      [[ -f "$unitFilePath" ]] || continue
+      unitOwnerTopic="${unitFilePath%/*}"
+      unitOwnerTopic="${unitOwnerTopic##*/}"
+      [[ -z "${activeTopics[$unitOwnerTopic]:-}" ]] || isOwnedByActiveTopic=1
+    done
+    [[ -n "$unitOwnerTopic" ]] || continue
+    ((isOwnedByActiveTopic == 0)) || continue
+    clearDotfilesState "$recordName"
+  done
+}
+
+clearRemovedTopicUnitRecords
+
 runTopic() {
   local topicName="$1"
   if ! nameIsSafe "$topicName"; then

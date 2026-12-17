@@ -86,6 +86,25 @@ check "upgrade bootstrap clears removed topic failures" test ! -e "$upgradeState
 check "upgrade bootstrap preserves current topic holds" test -s "$upgradeStateDirectory/upgrades-held-platform-probe"
 rm -f "$upgradeStateDirectory/upgrades-held-platform-probe" "$fakeHome/platform-topic-runs" "$markerPath"
 
+mkdir -p "$fakeRepo/retired-daemon"
+: > "$fakeRepo/retired-daemon/retired.service"
+: > "$fakeRepo/platform-probe/kept.service"
+printf '[Unit]\n' > "$upgradeStateDirectory/systemd-retired.service-record"
+printf '1\n' > "$upgradeStateDirectory/systemd-retired-pending"
+printf '[Unit]\n' > "$upgradeStateDirectory/systemd-kept.service-record"
+printf '[Unit]\n' > "$upgradeStateDirectory/systemd-unowned.service-record"
+runFakeBootstrap any-platform > /dev/null
+check "bootstrap forgets the unit record of a topic the profile dropped" \
+  test ! -e "$upgradeStateDirectory/systemd-retired.service-record"
+check "bootstrap forgets the pending unit of a topic the profile dropped" \
+  test ! -e "$upgradeStateDirectory/systemd-retired-pending"
+check "bootstrap keeps the unit record of a topic the profile runs" \
+  test -s "$upgradeStateDirectory/systemd-kept.service-record"
+check "bootstrap keeps a unit record no topic ships" \
+  test -s "$upgradeStateDirectory/systemd-unowned.service-record"
+rm -rf "$fakeRepo/retired-daemon" "$fakeRepo/platform-probe/kept.service" \
+  "$upgradeStateDirectory"/systemd-* "$fakeHome/platform-topic-runs" "$markerPath"
+
 printf '\nbootstrap\n'
 
 workOnLinuxStatus=0
