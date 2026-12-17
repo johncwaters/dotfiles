@@ -46,7 +46,6 @@
       "mcp__claude_ai_Gmail__mark_thread_spam",
       "mcp__claude_ai_Gmail__delete_label",
       "mcp__claude_ai_Google_Calendar__delete_event",
-      "mcp__claude_ai_Slack__slack_send_message",
       "Bash(git *push* --force)",
       "Bash(git *push* --force *)",
       "Bash(git *push* -f*)",
