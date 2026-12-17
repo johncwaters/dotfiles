@@ -56,6 +56,8 @@ const AGENT_FOOTER_TEXT = "Not written by a human";
 const AGENT_FOOTER_LINE = "<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>";
 const FOOTER_REASON =
   `A pull request comment, review, or review-thread reply an agent posts is drafted with /writing-in-voice on its agent path and ends with the Glimmervoid footer, so readers know an agent wrote it. Append this line to the body, then post: ${AGENT_FOOTER_LINE}`;
+const WRITTEN_FIRST_BODY_FILE_REASON =
+  "This gh comment or review posts a body file the same command writes, and the footer check runs before the command does, so it cannot read that file yet. Write the body file in its own earlier call, then post it.";
 const UNRESOLVED_BODY_FILE_REASON =
   "The footer check cannot tell which file this gh comment or review posts. Name its body file by a literal absolute path, or one assigned in this same command, so the check can read it for the Glimmervoid footer.";
 const UNPARSED_DIRECTORY_CHANGE = /\b(?:env|sudo)\b[^;&|\n]*\s(?:-C|-D|--chdir)\b|(?:^|[\s;&|(])\S*\\\S*(?=\s)/;
@@ -688,18 +690,20 @@ function bodyFileCandidates(bodyFileWord, writeScanCallIndex, writeScanCommand, 
 function commentCallFooterState(argumentText, callSegment, writeScanCallIndex, command, scannedCommand, cwd) {
   if (callSegment.includes(AGENT_FOOTER_TEXT)) return "footered";
   const bodyFiles = namedBodyFiles(argumentText);
-  if (bodyFiles.includes("-")) return command.includes(AGENT_FOOTER_TEXT) ? "footered" : "missing";
+  if (bodyFiles.includes("-")) return withoutShellComments(command).includes(AGENT_FOOTER_TEXT) ? "footered" : "missing";
   if (bodyFiles.length === 0) return "missing";
   const writeScanCommand = maskQuotedTextForWriteScan(scannedCommand);
   const valueByName = provenVariableValues(scannedCommand);
   const candidatePathsByFile = bodyFiles.map((bodyFileWord) => bodyFileCandidates(bodyFileWord, writeScanCallIndex, writeScanCommand, valueByName, cwd));
   if (candidatePathsByFile.includes(null)) return "unresolved";
+  const { targets: writtenPaths } = bashWriteTargets(command, cwd);
+  if (candidatePathsByFile.flat().some((filePath) => writtenPaths.includes(filePath))) return "written-first";
   const isEveryFileFootered = candidatePathsByFile.flat().every((filePath) => readFileText(filePath).includes(AGENT_FOOTER_TEXT));
   return isEveryFileFootered ? "footered" : "missing";
 }
 
 function guardCommentFooter(command, cwd) {
-  const scannedCommand = maskLiteralHeredocBodies(command.replace(/\\\r?\n/g, " "));
+  const scannedCommand = withoutShellComments(maskLiteralHeredocBodies(command.replace(/\\\r?\n/g, " ")));
   const ghCalls = [...scannedCommand.matchAll(GH_CALL)];
   const writeScanCalls = [...maskQuotedTextForWriteScan(scannedCommand).matchAll(GH_CALL)];
   const isCallOrderShared = writeScanCalls.length === ghCalls.length;
@@ -709,6 +713,7 @@ function guardCommentFooter(command, cwd) {
     const writeScanCallIndex = isCallOrderShared ? writeScanCalls[callIndex].index : null;
     return commentCallFooterState(match[1], callSegment, writeScanCallIndex, command, scannedCommand, cwd);
   });
+  if (footerStates.includes("written-first")) denyPreToolUse(WRITTEN_FIRST_BODY_FILE_REASON);
   if (footerStates.includes("missing")) denyPreToolUse(FOOTER_REASON);
   if (footerStates.includes("unresolved")) denyPreToolUse(UNRESOLVED_BODY_FILE_REASON);
 }
@@ -940,7 +945,49 @@ function maskedQuotedWord(quotedText, quotedWord, isRunByShell) {
   return isLiteralText ? quotedWord.replace(/[<>]/g, "_") : quotedWord;
 }
 
-function maskQuotedTextForWriteScan(command) {
+function ansiCQuoteClosingIndex(command, openingIndex) {
+  for (let index = openingIndex + 1; index < command.length; index += 1) {
+    if (command[index] === "\\") {
+      index += 1;
+      continue;
+    }
+    if (command[index] === "'") return index;
+  }
+  return -1;
+}
+
+function withoutShellComments(command) {
+  let uncommentedCommand = "";
+  let index = 0;
+  while (index < command.length) {
+    const character = command[index];
+    if (character === "\\") {
+      uncommentedCommand += command.slice(index, index + 2);
+      index += 2;
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      const isAnsiCQuote = character === "'" && command[index - 1] === "$";
+      const closingIndex = isAnsiCQuote ? ansiCQuoteClosingIndex(command, index) : closingQuoteIndex(command, index);
+      if (closingIndex === -1) return uncommentedCommand + command.slice(index);
+      uncommentedCommand += command.slice(index, closingIndex + 1);
+      index = closingIndex + 1;
+      continue;
+    }
+    const isWordStart = index === 0 || /[\s;&|(]/.test(command[index - 1]);
+    if (character === "#" && isWordStart) {
+      const lineEndIndex = command.indexOf("\n", index);
+      index = lineEndIndex === -1 ? command.length : lineEndIndex;
+      continue;
+    }
+    uncommentedCommand += character;
+    index += 1;
+  }
+  return uncommentedCommand;
+}
+
+function maskQuotedTextForWriteScan(rawCommand) {
+  const command = withoutShellComments(rawCommand);
   let maskedCommand = "";
   let index = 0;
   while (index < command.length) {
@@ -1100,7 +1147,7 @@ function candidateFoldersAt(writeIndex, scannedCommand, statements, valueByName,
 }
 
 function bashWriteTargets(command, sessionDirectory) {
-  const commandWithoutLiteralHeredocs = maskLiteralHeredocBodies(command);
+  const commandWithoutLiteralHeredocs = withoutShellComments(maskLiteralHeredocBodies(command));
   const scannedCommand = maskQuotedTextForWriteScan(commandWithoutLiteralHeredocs);
   const valueByName = provenVariableValues(commandWithoutLiteralHeredocs);
   const statements = topLevelStatements(scannedCommand);

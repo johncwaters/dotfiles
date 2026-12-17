@@ -294,15 +294,18 @@ test("git commit or push inside quoted search text or a literal heredoc body is 
   }
 });
 
-test("double-quoted text holding escaped quotes, a redirect, or git commit is neither a repo write nor a commit", () => {
+test("double-quoted text or a shell comment holding escaped quotes, a redirect, or git commit is neither a repo write nor a commit", () => {
   const transcriptPath = writeTranscript([prompt("look around")]);
   for (const command of [
+    "gh pr view 1 # ends with <sub>Automated review</sub>",
+    "ls\n# don't > notes.md",
     'echo "x \\"a>b\\" y"',
     'jq -r ".[] | select(.n > 1) | \\"\\(.a) \\(.b)\\"" a.txt',
     'pgrep -fa "git.*fetch|git-remote|git commit"',
   ]) {
     assert.equal(decisionFor(bashCall(command, transcriptPath, { cwd: repository })).decision, "allow", command);
   }
+  assert.equal(decisionFor(bashCall("echo $(true)#x > notes.md", transcriptPath, { cwd: repository })).decision, "deny");
 });
 
 test("a long build, suite, install, or converge in the foreground is denied for every agent and allowed in the background", () => {
@@ -809,6 +812,9 @@ test("posting prose with gh is denied until writing-in-voice has run in the sess
     assert.equal(decisionFor(bashCall(command, withVoice)).decision, "allow", command);
   }
   const footerOnlyCommands = [
+    "gh pr comment 1 -b x # Not written by a human",
+    "echo x | gh pr comment 1 --body-file - # Not written by a human",
+    "gh pr comment 1 -b $'x\\'' # Not written by a human",
     "gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"PRRT_1\", body: \"Fixed.\"}) { comment { id } } }'",
     "gh api graphql -f query='mutation{submitPullRequestReview(input:{pullRequestReviewId:\"X\",event:COMMENT,body:\"hi\"}){clientMutationId}}'",
     "gh api -X POST repos/o/r/pulls/7/reviews/55/events -f event=COMMENT -f body=hi",
@@ -851,6 +857,11 @@ test("posting prose with gh is denied until writing-in-voice has run in the sess
       assert.equal(decisionFor(bashCall(command, withVoice)).decision, isFootered ? "allow" : "deny", `resolved body file: ${command}`);
     }
   }
+  const writtenFirstDecision = decisionFor(bashCall(`jq -n '{body:"Not written by a human"}' > ${footerDirectory}/new.json && gh api -X POST repos/o/r/pulls/7/reviews --input ${footerDirectory}/new.json`, withVoice));
+  assert.equal(writtenFirstDecision.decision, "deny", "body file written in the same command");
+  assert.match(writtenFirstDecision.reason, /own earlier call/);
+  const commentedWriteDecision = decisionFor(bashCall(`# post the reply\nf=${footerDirectory}/new.md\ncat > "$f" <<'EOF'\nNot written by a human\nEOF\ngh pr comment 1 --body-file "$f"`, withVoice));
+  assert.match(commentedWriteDecision.reason ?? "", /own earlier call/, "commented body file written in the same command");
   const bareDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "footerless-"));
   fs.writeFileSync(path.join(bareDirectory, "reply.md"), "Fixed.\n");
   for (const command of [
