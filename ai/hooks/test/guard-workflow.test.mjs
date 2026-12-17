@@ -645,7 +645,7 @@ test("a /specifying question round stays gated through its own challenge, utilit
   assert.equal(roundAfter([prompt("spec this"), ...skillRun("specifying"), archiveCall("cat ~/.claude/skills/specifying/archive.ts"), toolResult("source", { toolUseId: "tool-Bash", isError: false })]), "deny");
 });
 
-test("posting prose with gh is denied until writing-in-voice has run in the session, or writing-as-agent for agent comments, attended or not", () => {
+test("posting prose with gh is denied until writing-in-voice has run in the session, agent comments pointed at its agent path, attended or not", () => {
   const withoutVoice = writeTranscript([prompt("open a PR")]);
   const publishingCommands = [
     'gh pr create --title "Fix" --body-file body.md',
@@ -723,20 +723,19 @@ test("posting prose with gh is denied until writing-in-voice has run in the sess
   }
   assert.equal(decisionFor(bashCall("gh pr comment 1 -b 'Fixed.\n\n<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>'", withVoice)).decision, "allow");
   const footeredReply = "gh pr comment 1 -b 'Fixed.\n\n<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>'";
-  assert.match(decisionFor(bashCall(commentCommands[0], withVoice)).reason, /writing-as-agent/);
-  assert.match(decisionFor(bashCall(footeredReply, withoutVoice)).reason, /writing-as-agent/);
-  const withAgentVoice = writeTranscript([prompt("answer the review threads"), ...skillRun("writing-as-agent")]);
-  assert.equal(decisionFor(bashCall(footeredReply, withAgentVoice)).decision, "allow");
-  assert.match(decisionFor(bashCall(publishingCommands[0], withAgentVoice)).reason, /writing-in-voice/);
-  assert.equal(decisionFor(bashCall(`gh pr edit 7 --body-file b.md && ${footeredReply}`, withAgentVoice)).decision, "deny");
+  const carbonUnitVoiceReason = /Posting prose to GitHub as the carbon unit/;
+  assert.match(decisionFor(bashCall(commentCommands[0], withVoice)).reason, /writing-in-voice on its agent path/);
+  assert.match(decisionFor(bashCall(footeredReply, withoutVoice)).reason, /run \/writing-in-voice, draft the body on its agent path/);
+  assert.match(decisionFor(bashCall(publishingCommands[0], withoutVoice)).reason, carbonUnitVoiceReason);
+  assert.match(decisionFor(bashCall(`gh pr edit 7 --body-file b.md && ${footeredReply}`, withoutVoice)).reason, carbonUnitVoiceReason);
   const footer = "<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>";
-  assert.equal(decisionFor(bashCall(`gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "PRRT_1", body: "Fixed. ${footer}"}) { comment { id } } }'`, withAgentVoice)).decision, "allow");
+  assert.equal(decisionFor(bashCall(`gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "PRRT_1", body: "Fixed. ${footer}"}) { comment { id } } }'`, withVoice)).decision, "allow");
   for (const disguisedBodyEdit of [
     `gh api -X PATCH repos/o/r/pulls/7 -f x=/comments -f body="New body ${footer}"`,
     `gh api -X PATCH "repos/o/r/pulls/7?x=/comments" -f body="New body ${footer}"`,
     `gh api graphql -f query="mutation { updatePullRequest(input:{pullRequestId: \\"PR_1\\", body: \\"x\\"}){clientMutationId} addComment(input:{subjectId: \\"PR_1\\", body: \\"${footer}\\"}){clientMutationId} }"`,
   ]) {
-    assert.match(decisionFor(bashCall(disguisedBodyEdit, withAgentVoice)).reason ?? "", /writing-in-voice/, disguisedBodyEdit);
+    assert.match(decisionFor(bashCall(disguisedBodyEdit, withoutVoice)).reason ?? "", carbonUnitVoiceReason, disguisedBodyEdit);
   }
   const footerDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "footer-"));
   fs.writeFileSync(path.join(footerDirectory, "reply.md"), "Fixed.\n\n<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>\n");

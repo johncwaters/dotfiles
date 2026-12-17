@@ -1,11 +1,11 @@
 ---
-name: writing-design-docs-posthog
-description: "Extends the writing-design-docs skill on a work machine with PostHog's RFC conventions, PostHog data sources for cost and volume, and Claude Docs and Google Docs editing lessons. Use when writing-design-docs loads work-machine extensions; invoke writing-design-docs instead of this skill."
+name: writing-in-voice-posthog
+description: "Extends the design-doc path of writing-in-voice on a work machine with PostHog's RFC conventions, PostHog data sources for cost and volume, and Claude Docs and Google Docs editing lessons. Use when writing-in-voice loads work-machine extensions; invoke writing-in-voice instead of this skill."
 ---
 
 # Design docs: PostHog
 
-Each section applies at the `writing-design-docs` step it names.
+Each section applies at the step of `writing-in-voice`'s design-doc path it names; the message, published, and agent paths take nothing from it.
 
 ## Sources
 

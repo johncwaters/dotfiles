@@ -1,0 +1,19 @@
+# Design docs
+
+A design doc is a request for comments, not a request for approval. It earns its readers' time when its first sentence is the answer, every number in it was measured, and nothing in it is there to look thorough. This path sets what goes in and how it is checked; the shared rules and lint of [SKILL.md](../SKILL.md) still apply.
+
+Read each file under `subskills/design-doc/` as you reach it:
+
+1. [sources](design-doc/sources.md): the doc's history, the code, and the numbers before any prose.
+2. [draft](design-doc/draft.md): answer first, the section order, the author's voice, and `lint-draft.mjs --longform` on every section.
+3. [evidence](design-doc/evidence.md): citations, measured rates, and cost math.
+4. [review](design-doc/review.md): independent reviewers from the brief in `templates/review-brief.md`.
+5. [ship](design-doc/ship.md): drafting beside the live doc, the author's edits, and the swap.
+
+Then the subskill for the kind being written, which adds to every step above:
+
+- [mvp-spec](design-doc/mvp-spec.md): a minimum viable product design doc that asks the team for feedback before rollout.
+
+## Extensions
+
+Apply each loaded extension's design-doc sections at the step it names.

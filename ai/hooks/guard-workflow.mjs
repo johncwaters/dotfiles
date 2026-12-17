@@ -51,11 +51,11 @@ const GH_API_METHOD_FLAG = /^(?:-X|--method)(?:=?(.*))$/;
 const VOICE_REASON =
   "Posting prose to GitHub as the carbon unit (a PR, issue, or release) needs the writing-in-voice skill loaded first: run /writing-in-voice, draft the body to its rules and lint, then post. ai/AGENTS.md <writing_as_me>.";
 const AGENT_VOICE_REASON =
-  "A pull request comment, review, or review-thread reply an agent posts is written as the agent: run /writing-as-agent, draft the body on its GitHub path and lint, append the Glimmervoid footer, then post.";
+  "A pull request comment, review, or review-thread reply an agent posts is written as the agent: run /writing-in-voice, draft the body on its agent path, GitHub side, and lint, append the Glimmervoid footer, then post.";
 const AGENT_FOOTER_TEXT = "Not written by a human";
 const AGENT_FOOTER_LINE = "<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>";
 const FOOTER_REASON =
-  `A pull request comment, review, or review-thread reply an agent posts is drafted with /writing-as-agent and ends with the Glimmervoid footer, so readers know an agent wrote it. Append this line to the body, then post: ${AGENT_FOOTER_LINE}`;
+  `A pull request comment, review, or review-thread reply an agent posts is drafted with /writing-in-voice on its agent path and ends with the Glimmervoid footer, so readers know an agent wrote it. Append this line to the body, then post: ${AGENT_FOOTER_LINE}`;
 const UNRESOLVED_BODY_FILE_REASON =
   "The footer check cannot tell which file this gh comment or review posts. Name its body file by a literal absolute path, or one assigned in this same command, so the check can read it for the Glimmervoid footer.";
 const UNPARSED_DIRECTORY_CHANGE = /\b(?:env|sudo)\b[^;&|\n]*\s(?:-C|-D|--chdir)\b|(?:^|[\s;&|(])\S*\\\S*(?=\s)/;
@@ -695,7 +695,6 @@ async function guardProsePost(command, transcriptPath, cwd) {
   const unmaskedProseCalls = unmaskedCalls.filter(ghCallMayPostProse);
   const isCommentOnly = unmaskedProseCalls.length > 0 && unmaskedProseCalls.every((argumentText) => ghCallPostsOnlyComments(argumentText, cwd));
   if (!isCommentOnly) denyPreToolUse(VOICE_REASON);
-  if (await hasSkillRunInSession(transcriptPath, "writing-as-agent")) return;
   denyPreToolUse(AGENT_VOICE_REASON);
 }
 

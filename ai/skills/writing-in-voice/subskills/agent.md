@@ -1,9 +1,4 @@
----
-name: writing-as-agent
-description: "Writes what the carbon unit's agent posts as itself: Slack messages opening with :robot-blue:, and GitHub PR comments, reviews, and review-thread replies ending in the Glimmervoid footer, leading with the point and sticking to sourced facts. Use when the agent drafts anything it posts as itself, such as a reviewing-prs comment or an opening-prs Slack announcement, or for \"agent voice\", \"write this as the bot\", or a :robot-blue: message."
----
-
-# Writing as the agent
+# Agent path
 
 A message from the agent is a message from a teammate who happens to be software: marked as such, short, and certain only about what it checked. It leads with the point, gives specifics, and makes a plain ask, with no pitch structure or slang, since slang from a bot reads as performance.
 
