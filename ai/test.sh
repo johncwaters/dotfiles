@@ -373,6 +373,13 @@ check "work profile installs its skill's locked dependencies inside its director
 check "work adds posthog with no consumer header and preserves unmanaged runtime state" \
   mcpRuntimeMatches https://mcp.posthog.com/mcp
 check "work adds every declared server once" test "$(countMcpCommands add-json)" -eq 2
+check "work gives Codex every declared server as a bare url, written through the app-server so no login prompt can block the converge" \
+  node -e 'const servers = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.exit(JSON.stringify(servers) === JSON.stringify({ posthog: { url: "https://mcp.posthog.com/mcp" }, gauge: { url: "https://app.withgauge.com/mcp" } }) ? 0 : 1)' \
+  "$sandbox/.codex/stub-mcp-servers.json"
+node -e 'const fs = require("node:fs"); const servers = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); servers.posthog.enabled = false; fs.writeFileSync(process.argv[1], JSON.stringify(servers))' "$sandbox/.codex/stub-mcp-servers.json"
+runTopicInstall "$stagedTopicDir" work > /dev/null
+check "a work converge keeps a Codex server the carbon unit disabled disabled" \
+  node -e 'process.exit(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).posthog?.enabled === false ? 0 : 1)' "$sandbox/.codex/stub-mcp-servers.json"
 check "MCP output contains no server config" outputLacks "$workMcpOutput" https://mcp.posthog.com/mcp
 quietWorkOutput="$(runTopicInstall "$stagedTopicDir" work)"
 check "a work rerun reports no changes" reportsNoChanges "$quietWorkOutput"
@@ -396,6 +403,8 @@ check "a failed removal retains ownership for retry" \
 rm -f "$sandbox/.fail-mcp-remove"
 runTopicInstall "$stagedTopicDir" personal > /dev/null
 check "switching to personal removes only the managed servers" mcpRuntimeMatches ""
+check "switching to personal removes the work servers from Codex" \
+  node -e 'process.exit(require("node:fs").readFileSync(process.argv[1], "utf8") === "{}" ? 0 : 1)' "$sandbox/.codex/stub-mcp-servers.json"
 check "work to personal removes the work-only artifacts" retiredManagedServerIsAbsent
 check "work to personal preserves foreign hooks, skills, MCP config, and trust" foreignCodexConfigIsPreserved
 quietPersonalOutput="$(runTopicInstall "$stagedTopicDir" personal)"

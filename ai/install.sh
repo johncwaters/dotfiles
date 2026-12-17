@@ -411,7 +411,17 @@ function agyServerConfig({ type, url, ...serverConfig }, currentConfig) {
   const hasDisabledToggle = Boolean(currentConfig) && typeof currentConfig === 'object' && Object.hasOwn(currentConfig, 'disabled');
   return hasDisabledToggle ? { ...transportConfig, disabled: currentConfig.disabled } : transportConfig;
 }
-const runtimeServerConfigByShape = { kimi: kimiServerConfig, agy: agyServerConfig };
+const CODEX_TRANSPORT_KEYS = new Set(['url', 'http_headers', 'env_http_headers', 'bearer_token_env_var', 'command', 'args', 'env', 'cwd']);
+function codexServerConfig({ type, headers, ...serverConfig }, currentConfig) {
+  if (type === 'sse') return undefined;
+  if (Object.values(headers ?? {}).some(headerValue => String(headerValue).includes('${'))) return undefined;
+  const transportConfig = headers === undefined ? serverConfig : { ...serverConfig, http_headers: headers };
+  const isCurrentConfigObject = Boolean(currentConfig) && typeof currentConfig === 'object' && !Array.isArray(currentConfig);
+  const carbonUnitSettings = isCurrentConfigObject
+    ? Object.fromEntries(Object.entries(currentConfig).filter(([key]) => !CODEX_TRANSPORT_KEYS.has(key))) : {};
+  return { ...transportConfig, ...carbonUnitSettings };
+}
+const runtimeServerConfigByShape = { kimi: kimiServerConfig, agy: agyServerConfig, codex: codexServerConfig };
 const plan = [];
 for (const serverName of serverNames) {
   if (!serverName || /[\t\r\n]/.test(serverName)) process.exit(1);
@@ -442,8 +452,28 @@ process.stdout.write(plan.map(entry => entry.join('\t')).join('\n'));
 NODE
 }
 
+addRuntimeMcpServer() {
+  local runtime="$1" serverName="$2" serverConfig="$3"
+  if [[ "$runtime" == codex ]]; then
+    node "$dotfilesRepo/ai/codex-mcp-servers.mjs" write "$codexHome" "$serverName" "$serverConfig" > /dev/null 2>&1
+    return
+  fi
+  claude mcp add-json --scope user "$serverName" "$serverConfig" > /dev/null 2>&1
+}
+
+removeRuntimeMcpServer() {
+  local runtime="$1" serverName="$2"
+  if [[ "$runtime" == codex ]]; then
+    node "$dotfilesRepo/ai/codex-mcp-servers.mjs" write "$codexHome" "$serverName" "" > /dev/null 2>&1
+    return
+  fi
+  claude mcp remove --scope user "$serverName" > /dev/null 2>&1
+}
+
 convergeMcpServers() {
+  local runtime="$1" label="$2" stateName="$3"
   local convergencePlan
+  local codexServers
   local managedNames
   local recordedNames=""
   local remainingNames=""
@@ -451,54 +481,66 @@ convergeMcpServers() {
   local serverAction
   local serverConfig
   if ! command -v node > /dev/null 2>&1; then
-    noteWarned "MCP servers" "node not found, convergence skipped"
+    noteWarned "$label" "node not found, convergence skipped"
     return 0
   fi
-  managedNames="$(readDotfilesState ai-managed-mcp-servers || true)"
-  if ! convergencePlan="$(planMcpConvergence "$HOME/.claude.json" "$managedNames" claude)"; then
-    noteWarned "MCP servers" "could not read profile declarations, convergence skipped"
+  managedNames="$(readDotfilesState "$stateName" || true)"
+  if [[ "$runtime" == codex ]] && ! codexServers="$(node "$dotfilesRepo/ai/codex-mcp-servers.mjs" read "$codexHome" 2> /dev/null)"; then
+    noteWarned "$label" "could not read the Codex config, convergence skipped"
     return 0
   fi
-  if ! command -v claude > /dev/null 2>&1; then
+  if [[ "$runtime" == codex ]] && ! convergencePlan="$(planMcpConvergence <(printf '%s' "$codexServers") "$managedNames" codex)"; then
+    noteWarned "$label" "could not read profile declarations, convergence skipped"
+    return 0
+  fi
+  if [[ "$runtime" == claude ]] && ! convergencePlan="$(planMcpConvergence "$HOME/.claude.json" "$managedNames" claude)"; then
+    noteWarned "$label" "could not read profile declarations, convergence skipped"
+    return 0
+  fi
+  if ! command -v "$runtime" > /dev/null 2>&1; then
     mcpPlanNeedsClaude "$convergencePlan" || return 0
-    noteWarned "MCP servers" "claude not found, convergence skipped"
+    noteWarned "$label" "$runtime not found, convergence skipped"
     return 0
   fi
   while IFS=$'\t' read -r serverName serverAction serverConfig; do
     [[ -n "$serverName" ]] || continue
-    [[ "$serverAction" != blocked ]] || continue
+    [[ "$serverAction" != blocked && "$serverAction" != unsupported ]] || continue
     recordedNames+="${recordedNames:+$'\n'}$serverName"
   done <<< "$convergencePlan"
-  writeDotfilesState ai-managed-mcp-servers "$recordedNames"
-  if [[ "$(readDotfilesState ai-managed-mcp-servers || true)" != "$recordedNames" ]]; then
-    noteWarned "MCP servers" "could not record managed names, convergence skipped"
+  writeDotfilesState "$stateName" "$recordedNames"
+  if [[ "$(readDotfilesState "$stateName" || true)" != "$recordedNames" ]]; then
+    noteWarned "$label" "could not record managed names, convergence skipped"
     return 0
   fi
   while IFS=$'\t' read -r serverName serverAction serverConfig; do
     [[ -n "$serverName" ]] || continue
     [[ "$serverAction" != forget ]] || continue
     if [[ "$serverAction" == blocked ]]; then
-      noteWarned "MCP $serverName" "an unmanaged server with this name blocks convergence"
+      noteWarned "${label% servers} $serverName" "an unmanaged server with this name blocks convergence"
+      continue
+    fi
+    if [[ "$serverAction" == unsupported ]]; then
+      noteWarned "${label% servers} $serverName" "its declared transport is not supported here, convergence skipped"
       continue
     fi
     if [[ "$serverAction" == remove || "$serverAction" == replace ]]; then
-      if ! claude mcp remove --scope user "$serverName" > /dev/null 2>&1; then
-        noteWarned "MCP $serverName" "remove failed"
+      if ! removeRuntimeMcpServer "$runtime" "$serverName"; then
+        noteWarned "${label% servers} $serverName" "remove failed"
         remainingNames+="${remainingNames:+$'\n'}$serverName"
         continue
       fi
-      noteApplied "MCP $serverName" "removed"
+      noteApplied "${label% servers} $serverName" "removed"
       [[ "$serverAction" != remove ]] || continue
     fi
     remainingNames+="${remainingNames:+$'\n'}$serverName"
     [[ "$serverAction" != keep ]] || continue
-    if claude mcp add-json --scope user "$serverName" "$serverConfig" > /dev/null 2>&1; then
-      noteApplied "MCP $serverName" "added"
+    if addRuntimeMcpServer "$runtime" "$serverName" "$serverConfig"; then
+      noteApplied "${label% servers} $serverName" "added"
       continue
     fi
-    noteWarned "MCP $serverName" "add failed"
+    noteWarned "${label% servers} $serverName" "add failed"
   done <<< "$convergencePlan"
-  writeDotfilesState ai-managed-mcp-servers "$remainingNames"
+  writeDotfilesState "$stateName" "$remainingNames"
 }
 
 convergeFileMcpServers() {
@@ -736,7 +778,10 @@ renderCodexHooks
 renderAgyHooks
 convergeBubblewrapUserNamespaces
 repairSyntaxEngine
-convergeMcpServers
+convergeMcpServers claude "MCP servers" ai-managed-mcp-servers
+if command -v codex > /dev/null 2>&1; then
+  convergeMcpServers codex "Codex MCP servers" ai-managed-codex-mcp-servers
+fi
 if command -v kimi > /dev/null 2>&1; then
   convergeFileMcpServers "Kimi MCP servers" "$kimiHome/mcp.json" ai-managed-kimi-mcp-servers kimi
 fi
