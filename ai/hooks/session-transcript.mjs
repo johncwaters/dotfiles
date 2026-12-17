@@ -61,6 +61,7 @@ async function* claudeTranscriptEvents(transcriptPath) {
 }
 
 const SKILL_FILE_PATH = /[\\/]skills[\\/]([\w.-]+)[\\/]SKILL\.md\b/;
+const SCRIPT_TOKEN_SEPARATORS = /[\s"'`]+/;
 const CODEX_SKILL_MESSAGE = /^<skill>\s*<name>([^<]+)<\/name>/;
 const CODEX_SYNTHETIC_PROMPT = /^(?:# AGENTS\.md instructions|<environment_context>|<skill>|<user_instructions>|<turn_aborted>)/;
 const CODEX_INNER_TOOL_CALL = /\btools\.(exec_command|apply_patch)\(/g;
@@ -121,6 +122,13 @@ function skillNameAt(skillFilePath) {
   return frontmatterName ?? folderName;
 }
 
+function* codexScriptSkillRuns(script) {
+  for (const scriptToken of script.split(SCRIPT_TOKEN_SEPARATORS)) {
+    const skillName = skillNameAt(scriptToken);
+    if (skillName) yield { kind: "skillRun", name: skillName };
+  }
+}
+
 function parsedArguments(argumentText) {
   try {
     return asObject(JSON.parse(argumentText)) ?? {};
@@ -177,6 +185,7 @@ async function* codexRolloutEvents(transcriptPath) {
     if (item.type === "message" && item.role === "user") yield* codexUserMessageEvents(item);
     if (item.type === "function_call") yield* codexToolEvents(callId, asText(item.name), parsedArguments(asText(item.arguments)), workingDirectory);
     if (item.type === "custom_tool_call" && item.name === "exec") {
+      yield* codexScriptSkillRuns(asText(item.input));
       for (const innerCall of codexInnerToolCalls(asText(item.input))) yield* codexToolEvents(callId, innerCall.name, innerCall.input, workingDirectory);
     }
     if (item.type === "custom_tool_call" && item.name !== "exec") yield* codexToolEvents(callId, asText(item.name), { input: asText(item.input) }, workingDirectory);

@@ -503,6 +503,8 @@ test("Codex and agy edits hit the spec gate once, and a codex exec turn is unatt
   const reason = JSON.parse(runHook("guard-workflow.mjs", codexEdit(interactiveTurn), { HOME: sandboxHome }, process.cwd(), ["--agent=codex"]).stdout).hookSpecificOutput.permissionDecisionReason;
   const denialOutput = { type: "response_item", payload: { type: "custom_tool_call_output", call_id: "c1", output: reason } };
   assert.equal(codexDecision(writeTranscript([...codexRolloutLines("codex-tui", "add an export button"), codexPatchCall("c1", patch), denialOutput])), "allow");
+  const helperSkillRead = { type: "response_item", payload: { type: "custom_tool_call", name: "exec", call_id: "c3", input: "await eval(load(\"\"))(`head -55 ~/.claude/skills/specifying/SKILL.md`)" } };
+  assert.equal(codexDecision(writeTranscript([...codexRolloutLines("codex-tui", "add an export button"), helperSkillRead])), "allow");
   const echoedDenial = { type: "response_item", payload: { type: "custom_tool_call", name: "exec", call_id: "c2", input: `text(await tools.exec_command({cmd:"echo denied"}))` } };
   assert.equal(codexDecision(writeTranscript([...codexRolloutLines("codex-tui", "add an export button"), echoedDenial, { ...denialOutput, payload: { ...denialOutput.payload, call_id: "c2" } }])), "deny");
   const outsideFirstPatch = `*** Begin Patch\n*** Add File: ${path.join(sandboxHome, "scratch.txt")}\n+x\n*** Update File: a.txt\n@@\n-two\n+three\n*** End Patch`;
