@@ -13,7 +13,6 @@ import { isCoherenceOnly, startJournalFollower, tracksCoherence } from "./lib/jo
 import { resolveChangelogConflicts } from "./lib/changelog-merge.ts";
 import { isTreeContained } from "./lib/merge-proof.ts";
 import { normalizeMessage, validateMessage, withGeneratedScopeRisk } from "./lib/message.ts";
-import { skillRetirementErrors } from "./lib/skill-retirement.ts";
 import {
   branchForbidden,
   committed,
@@ -268,10 +267,6 @@ class Landing {
         ...(verification.tree ? { tree: verification.tree } : {}),
         ...(stamp ? { stampTree: stamp.tree } : {}),
       });
-    }
-    const retirementErrors = skillRetirementErrors(this.git, this.stampedPaths, message);
-    if (retirementErrors.length > 0) {
-      return messageInvalid({ errors: retirementErrors });
     }
     this.landedStamp = verification.stamp;
     this.scopePaths = withNewJournalFiles(this.git, this.stampedPaths);

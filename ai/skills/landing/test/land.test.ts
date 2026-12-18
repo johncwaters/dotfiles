@@ -76,23 +76,6 @@ test("a real commit is created from the message in --message-file", () => {
   }
 });
 
-test("deleting a skill's SKILL.md without a cited zero-run line is refused and nothing is committed", () => {
-  const repo = makeRepo("feature");
-  try {
-    commitFile(repo, "ai/skills/shepherding-prs/SKILL.md", "---\nname: shepherding-prs\n---\n");
-    const headBefore = gitOutput(repo, ["rev-parse", "HEAD"]);
-    fs.rmSync(path.join(repo, "ai/skills/shepherding-prs/SKILL.md"));
-
-    const { result } = land(repo, ["--no-push"], VALID_MESSAGE);
-
-    assert.equal(result.outcome, "MESSAGE_INVALID");
-    assert.match(String(result.errors), /shepherding-prs.*skill-runs\.ts/);
-    assert.equal(gitOutput(repo, ["rev-parse", "HEAD"]), headBefore);
-  } finally {
-    cleanup(repo);
-  }
-});
-
 test("a repo requiring DCO lands a commit signed off with the configured identity", () => {
   const repo = makeRepo("feature");
   try {
