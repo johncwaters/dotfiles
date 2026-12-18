@@ -10,6 +10,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "^call_mcp_tool$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"{{HOME}}/.claude/profile-hooks/gate-posthog-exec-write.mjs\" --agent=agy",
+            "timeout": 10
+          }
+        ]
       }
     ]
   }

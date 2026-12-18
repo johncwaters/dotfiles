@@ -17,7 +17,7 @@
         ]
       },
       {
-        "matcher": "^invoke_subagent$",
+        "matcher": "^(invoke_subagent|call_mcp_tool)$",
         "hooks": [
           {
             "type": "command",
@@ -27,7 +27,7 @@
         ]
       },
       {
-        "matcher": "^(run_command|read_file|ask_question)$",
+        "matcher": "^(run_command|read_file|ask_question|call_mcp_tool)$",
         "hooks": [
           {
             "type": "command",

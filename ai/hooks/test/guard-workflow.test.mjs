@@ -125,6 +125,13 @@ test("a Slack send without the :robot-blue: opener, and a thread reply even with
   assert.equal(decisionFor(slackCall("mcp__claude_ai_Slack__slack_send_message", draft, dictated)).decision, "allow");
   const shownTwoTurnsAgo = writeTranscript([prompt("announce it"), assistantText(draft), prompt("wait"), assistantText("ok"), prompt("go")]);
   assert.equal(decisionFor(slackCall("mcp__claude_ai_Slack__slack_send_message", draft, shownTwoTurnsAgo)).decision, "deny");
+  const agySlack = runHook("guard-workflow.mjs", {
+    hookEventName: "PreToolUse",
+    conversationId: "agy-slack",
+    transcriptPath: writeTranscript([agyStep(0, "USER_INPUT", "<USER_REQUEST>\nsend a message\n</USER_REQUEST>")]),
+    toolCall: { name: "call_mcp_tool", args: { ServerName: "slack", ToolName: "slack_send_message", Arguments: { message: draft } } },
+  }, {}, process.cwd(), ["--agent=agy"]);
+  assert.equal(JSON.parse(agySlack.stdout).decision, "deny");
 
   const messageDirectory = fs.mkdtempSync(path.join(sandboxHome, "slack-message-"));
   fs.writeFileSync(path.join(messageDirectory, "unmarked.txt"), `${draft}\n`);

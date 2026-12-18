@@ -134,5 +134,15 @@ test("a Glimmervoid child prompt, through the session tool or the CLI, naming a 
     tool_input: { command: `glimmervoid spawn "$(cat ${promptFile})"` },
   });
   assert.equal(JSON.parse(fileSpawn.stdout).hookSpecificOutput.permissionDecision, "deny");
+  const agySessionSpawn = runHook("enforce-spawn-model.mjs", {
+    hookEventName: "PreToolUse",
+    conversationId: "agy-conv",
+    transcriptPath: writeTranscript("agy-skipped.jsonl", [{ step_index: 0, type: "USER_INPUT", content: "<USER_REQUEST>\nshepherd these\n</USER_REQUEST>" }]),
+    toolCall: {
+      name: "call_mcp_tool",
+      args: { ServerName: "glimmervoid_glimmervoid", ToolName: "session", Arguments: { action: "spawn", prompt: "Run /shepherding-prs as the child for PostHog/posthog#1." } },
+    },
+  }, {}, process.cwd(), ["--agent=agy"]);
+  assert.equal(JSON.parse(agySessionSpawn.stdout).decision, "deny");
   fs.rmSync(transcriptDirectory, { recursive: true, force: true });
 });

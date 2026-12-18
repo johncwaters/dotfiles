@@ -202,6 +202,13 @@ function agyRunsInBackground(args) {
   return waitMs <= AGY_FOREGROUND_WAIT_LIMIT_MS;
 }
 
+function agyMcpTool(args) {
+  const serverName = textArgument(args.ServerName);
+  const toolName = textArgument(args.ToolName);
+  const toolInput = args.Arguments && typeof args.Arguments === "object" && !Array.isArray(args.Arguments) ? args.Arguments : {};
+  return { tool_name: serverName && toolName ? `mcp__${serverName}__${toolName}` : "call_mcp_tool", tool_input: toolInput };
+}
+
 const AGY_TOOL_MAPPERS = {
   run_command: (args) => ({
     tool_name: "Bash",
@@ -214,7 +221,8 @@ const AGY_TOOL_MAPPERS = {
   replace_file_content: (args) => ({ tool_name: "MultiEdit", tool_input: { file_path: textArgument(args.TargetFile), edits: agyReplacementEdits(args) } }),
   multi_replace_file_content: (args) => ({ tool_name: "MultiEdit", tool_input: { file_path: textArgument(args.TargetFile), edits: agyReplacementEdits(args) } }),
   ask_question: (args) => ({ tool_name: "AskUserQuestion", tool_input: { questions: agyQuestions(args) } }),
-  invoke_subagent: (args) => ({ tool_name: "Agent", tool_input: { prompt: textArgument(args.Prompt), description: textArgument(args.Role), subagent_type: textArgument(args.TypeName) } }),
+  invoke_subagent: (args) => ({ tool_name: "Agent", tool_input: { prompt: textArgument(args.Prompt), description: textArgument(args.Role), subagent_type: textArgument(args.TypeName), model: textArgument(args.Model) } }),
+  call_mcp_tool: agyMcpTool,
 };
 
 function normalizeAgy(rawPayload) {

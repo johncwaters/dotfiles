@@ -56,6 +56,15 @@ test("sensitive writes through any MCP exec tool ask before running", () => {
   for (const toolName of ["mcp__posthog-local__exec", "mcp__plugin_posthog_posthog__exec", "mcp__claude_ai_PostHog__exec"]) {
     assert.equal(decisionFor({ tool_name: toolName, tool_input: { command: "call delete-feature-flag {}" } }), "ask", toolName);
   }
+  const agyResult = runHook(
+    path.join(import.meta.dirname, "..", "gate-posthog-exec-write.mjs"),
+    { toolCall: { name: "call_mcp_tool", args: { ServerName: "posthog", ToolName: "exec", Arguments: { command: "call delete-feature-flag {}" } } } },
+    {},
+    process.cwd(),
+    ["--agent=agy"],
+  );
+  assert.equal(agyResult.status, 0);
+  assert.equal(JSON.parse(agyResult.stdout).decision, "force_ask");
 });
 
 test("other tools pass untouched", () => {

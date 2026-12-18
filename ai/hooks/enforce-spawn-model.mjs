@@ -2,7 +2,7 @@
 import { allow, denyPreToolUse, readPayload, SPAWN_TOOLS } from "./hook-io.mjs";
 import { childTemplateHandOffDenial } from "./skill-run.mjs";
 
-const GLIMMERVOID_SESSION_TOOL = "mcp__glimmervoid__session";
+const GLIMMERVOID_SESSION_TOOL = /^mcp__glimmervoid(?:_glimmervoid)?__session$/;
 
 const REQUIRED_PROMPT_MARKERS = [
   { label: "Scope:", pattern: /^\s*(?:#{1,6}\s*)?scope:/im },
@@ -46,7 +46,7 @@ async function guardSkillHandOff(payload) {
 async function main() {
   const payload = readPayload();
   if (!payload || typeof payload !== "object") allow();
-  if (payload.tool_name === GLIMMERVOID_SESSION_TOOL) await guardSkillHandOff(payload);
+  if (GLIMMERVOID_SESSION_TOOL.test(String(payload.tool_name || ""))) await guardSkillHandOff(payload);
   if (!SPAWN_TOOLS.has(payload.tool_name)) allow();
 
   const input = payload.tool_input;

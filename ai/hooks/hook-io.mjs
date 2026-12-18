@@ -85,7 +85,8 @@ export function readPayload() {
 function decidePreToolUse(permissionDecision, reason) {
   hookDecision = permissionDecision;
   if (payloadAgent === "agy") {
-    process.stdout.write(JSON.stringify({ decision: "deny", reason }));
+    const decision = permissionDecision === "ask" ? "force_ask" : permissionDecision;
+    process.stdout.write(JSON.stringify({ decision, reason }));
     process.exit(0);
   }
   process.stdout.write(
