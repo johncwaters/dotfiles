@@ -3,14 +3,14 @@ import fs from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { sessionEvents } from "../../hooks/session-transcript.mjs";
-import { isSkillRun } from "../../hooks/skill-run.mjs";
+import { sessionEvents } from "../../../hooks/session-transcript.mjs";
+import { isSkillRun } from "../../../hooks/skill-run.mjs";
 
 const WINDOW_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEVBOX_TIMEOUT_MS = 10 * 60 * 1000;
 const LIVE_DOTFILES = path.join(homedir(), ".dotfiles");
-const SKILL_NAME = /^[\w.-]+$/;
+const SKILL_NAME = /^[A-Za-z0-9_][\w.-]*$/;
 const NO_DEVBOX_EXIT_CODE = 4;
 
 export type SkillRunCount = { skill: string; local: number; devbox: number; sinceDate: string };
@@ -67,7 +67,7 @@ export async function countLocalSkillRuns(skills: string[]): Promise<Record<stri
 export function countDevboxSkillRuns(skills: string[]): DevboxCounts {
   const remoteCount = `source "$1/devbox/lib.sh" || exit ${NO_DEVBOX_EXIT_CODE}
 resolveDevboxWorkspace || { echo "this machine reaches no devbox: $devboxSkipReason" >&2; exit ${NO_DEVBOX_EXIT_CODE}; }
-runDevboxSsh node .dotfiles/ai/skills/landing/skill-runs.ts --local --json "\${@:2}"`;
+runDevboxSsh node .dotfiles/ai/skills/landing/lib/skill-runs.ts --local --json "\${@:2}"`;
   const ssh = spawnSync("bash", ["-c", remoteCount, "bash", LIVE_DOTFILES, ...skills], { encoding: "utf8", timeout: DEVBOX_TIMEOUT_MS });
   if (ssh.status !== 0) {
     const reason = ssh.stderr?.trim() || ssh.error?.message || `exit ${ssh.status}`;
