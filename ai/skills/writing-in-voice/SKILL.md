@@ -1,6 +1,6 @@
 ---
 name: writing-in-voice
-description: "Writes anything someone else reads: as the carbon unit (Slack, email, GitHub issues and PRs, docs, posts), as the agent (:robot-blue: Slack, footered GitHub comments), or a team design doc. Use for writing, replying, rewriting, or tightening one, \"in my voice\", and before posting any draft."
+description: "Writes as the carbon unit, in their voice, anything someone else reads: Slack, email, GitHub issues and PRs, docs, RFCs, posts, pitches, changelogs. Use for writing, replying, rewriting, or critiquing one, \"say this in my voice\" or \"make this punchier\", and before any draft posted as them."
 ---
 
 # Writing in voice
@@ -15,10 +15,9 @@ The carbon unit writes like a senior engineer in casual-professional mode: warm 
 
 - **Message**: a turn in a conversation, read now by the carbon units in it (Slack, email, texts, chats, a customer reply). Follow [subskills/message.md](subskills/message.md).
 - **Published**: posted where others read it later. Follow [subskills/published.md](subskills/published.md), which picks its template: `subskills/blog-or-post.md`, `subskills/docs-or-tutorial.md`, or `subskills/launch-or-pitch.md`.
-- **Agent**: anything the agent posts as itself, a GitHub comment, review, or thread reply carrying the Glimmervoid footer, or a Slack message opening with `:robot-blue:`, the PR announcement from `/opening-prs` included. Follow [subskills/agent.md](subskills/agent.md).
-- **Design doc**: a team design doc, MVP spec, RFC, proposal, or project status doc, planned through drafting, review, and shipping. Follow [subskills/design-doc.md](subskills/design-doc.md), which walks `subskills/design-doc/sources.md`, `subskills/design-doc/draft.md`, `subskills/design-doc/evidence.md`, `subskills/design-doc/review.md` with `templates/review-brief.md`, `subskills/design-doc/ship.md`, and `subskills/design-doc/mvp-spec.md`; its sentences follow the published path.
+- **Agent path**: anything the agent posts as itself goes through `/writing-as-agent` instead: a GitHub comment, review, or thread reply carrying the Glimmervoid footer, and a Slack message the agent posts as itself (`:robot-blue:`), the PR announcement from `/opening-prs` included.
 - A calling skill that names a path wins over this list, even when its text lands on GitHub or a ticket.
-- Load every `writing-in-voice-` extension before drafting, on any path; each names the paths and steps it applies to. Terms: extension. Defined in `~/.dotfiles/GLOSSARY.md`.
+- A profile may name a skill that adds its own conventions on top of either path; load it before drafting.
 
 ## Shared rules
 
@@ -28,7 +27,7 @@ The carbon unit writes like a senior engineer in casual-professional mode: warm 
 
 ## Tells that mark prose as machine-written
 
-Readers can tell, and these are not how the carbon unit writes. Strip every one on sight, on every path. `scripts/lint-draft.mjs` flags filler words, machine vocabulary, corporate openers and sign-offs, em dashes, kicker clauses, teasers, engagement bait ("like if you agree", "follow for more"), a message over 50 words or with 2 or more code spans, and, with `--longform`, emoji bullets; these it does not:
+Readers can tell, and these are not how the carbon unit writes. Strip every one on sight, on both paths. `scripts/lint-draft.mjs` flags filler words, machine vocabulary, corporate openers and sign-offs, em dashes, kicker clauses, teasers, engagement bait ("like if you agree", "follow for more"), a message over 50 words or with 2 or more code spans, and, with `--longform`, emoji bullets; these it does not:
 
 - **Reflexive triplets**, "It's not X, it's Y" more than once per piece, stacked rhetorical questions, uniform sentence length, and emoji bullets in a message.
 - **Endings that recap**, or a name signed under the message.

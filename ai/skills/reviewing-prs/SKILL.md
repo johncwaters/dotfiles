@@ -56,7 +56,7 @@ Invoke `/reviewing-code` with the base and head SHAs, the repo path, and context
 
 Post every completed review, with no question first, zero findings and draft PRs included: the carbon unit chose a posted record over being asked each run, and a clean pass leaves a visible "no findings" note on the PR.
 
-The review and its comments post as the agent under the Glimmervoid footer, so write each one with `writing-in-voice` on its agent path, GitHub side, before posting.
+The review and its comments post as the agent under the Glimmervoid footer, so write each one with `writing-as-agent` on its GitHub path before posting.
 
 ## Step 4: Post the review
 
@@ -81,7 +81,7 @@ gh api repos/{owner}/{repo}/pulls/{number}/reviews --method POST --input <body.j
 
 `side` is copied only from the finding's own `side` field: by the time a finding reaches this step the diff is no longer in hand, and guessing puts a comment about deleted code onto whatever unrelated line now occupies that number. A finding with no `side` is `RIGHT`. A finding whose `line` is `general` has no anchor at all and goes in the review `body`.
 
-Build that JSON only with a script (`jq`, or `json.dumps`) that reads the findings from the `REVIEW_FILE` `/reviewing-code` returned, keeping finding text out of hand-spliced templates and out of the Bash command, where Safety Net blocks a finding that names a secret path. Bodies contain quotes, backticks, and newlines, and a hand-built body produces invalid JSON or a mangled comment. Write `<body.json>` in its own call and post it in a later one, as the agent path saves its draft before posting: `guard-workflow` reads the body file for the footer before the command runs, so a file the posting command writes itself is denied.
+Build that JSON only with a script (`jq`, or `json.dumps`) that reads the findings from the `REVIEW_FILE` `/reviewing-code` returned, keeping finding text out of hand-spliced templates and out of the Bash command, where Safety Net blocks a finding that names a secret path. Bodies contain quotes, backticks, and newlines, and a hand-built body produces invalid JSON or a mangled comment. Write `<body.json>` in its own call and post it in a later one, as `writing-as-agent` saves its draft before posting: `guard-workflow` reads the body file for the footer before the command runs, so a file the posting command writes itself is denied.
 
 `event` is `APPROVE` for a verdict of `APPROVE` or `APPROVE WITH NITS` with no truncated lane, since the carbon unit wants a passing review to approve, else `COMMENT`; on their own PR it is `COMMENT`, as GitHub refuses an author's approval.
 

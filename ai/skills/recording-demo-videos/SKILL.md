@@ -1,6 +1,11 @@
-# Demo videos
+---
+name: recording-demo-videos
+description: "Records a product demo video of a whole running app, the kind a website hero or launch post plays: storyboard, seeded state, replayed activity, 60 fps capture, and web encodes. Use for \"hero video\", \"demo video\", \"re-record the site video\", or a recording of the real app, not one component."
+---
 
-A demo video sells one story on the real app: a realtime recording of the whole app, where live processes, sockets and timers rule out the frozen page clock a clip uses. Worked example: `harness/site-capture` in the glimmervoid repo (record, replay, capture, encode).
+# Recording demo videos
+
+A demo video sells one story on the real app. `capturing-ui` owns stills and the frame-exact clip of one component; this skill owns a realtime recording of the whole app, where live processes, sockets and timers rule out a frozen page clock. Worked example: `harness/site-capture` in the glimmervoid repo (record, replay, capture, encode).
 
 ## Story
 

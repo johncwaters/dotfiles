@@ -1,6 +1,6 @@
 ---
 name: composing-social-images
-description: Composes social media images from real repo assets and HTML/CSS, with no AI image generation. Use for Instagram posts, stories or carousels, OG images or link cards, X/LinkedIn/Bluesky/Pinterest graphics, launch graphics, GitHub previews, and YouTube thumbnails.
+description: "Composes social media images and short UI clips from real repo assets and HTML/CSS, with no AI generation. Use for Instagram posts, stories or carousels, OG images, link cards, X/LinkedIn/Bluesky/Pinterest graphics, launch graphics, GitHub previews, YouTube thumbnails, or a clip of UI behavior."
 ---
 
 # Social images
@@ -56,6 +56,10 @@ Run `node <skill-dir>/scripts/render.mjs --manifest marketing/social/manifest.js
 ## Handoff
 
 Hand over the final PNGs somewhere the carbon unit can open them from a phone, which cannot open a path on this machine. When the host offers an Artifact publishing tool, publish a private page that shows each PNG with its alt text and saves it through `capabilities: {"downloads": true}`, since the viewer blocks plain download links, and give the link. Without that tool, give the `out/final/` paths.
+
+## Clips
+
+A clip shows what a still cannot: an animation, a transition, a state change. Load `capturing-ui` to record it; its motion craft (timing, easing, staging) follows the `animating` skill (`~/.claude/skills/animating`). A demo video of the whole running app goes to `recording-demo-videos`.
 
 ## Scripts
 

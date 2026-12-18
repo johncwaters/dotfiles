@@ -52,11 +52,11 @@ const GH_API_METHOD_FLAG = /^(?:-X|--method)(?:=?(.*))$/;
 const VOICE_REASON =
   "Posting prose to GitHub as the carbon unit (a PR, issue, or release) needs the writing-in-voice skill loaded first: run /writing-in-voice, draft the body to its rules and lint, then post. ai/AGENTS.md <writing_as_me>.";
 const AGENT_VOICE_REASON =
-  "A pull request comment, review, or review-thread reply an agent posts is written as the agent: run /writing-in-voice, draft the body on its agent path, GitHub side, and lint, append the Glimmervoid footer, then post.";
+  "A pull request comment, review, or review-thread reply an agent posts is written as the agent: run /writing-as-agent, draft the body on its GitHub path and lint, append the Glimmervoid footer, then post.";
 const AGENT_FOOTER_TEXT = "Not written by a human";
 const AGENT_FOOTER_LINE = "<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>";
 const FOOTER_REASON =
-  `A pull request comment, review, or review-thread reply an agent posts is drafted with /writing-in-voice on its agent path and ends with the Glimmervoid footer, so readers know an agent wrote it. Append this line to the body, then post: ${AGENT_FOOTER_LINE}`;
+  `A pull request comment, review, or review-thread reply an agent posts is drafted with /writing-as-agent and ends with the Glimmervoid footer, so readers know an agent wrote it. Append this line to the body, then post: ${AGENT_FOOTER_LINE}`;
 const WRITTEN_FIRST_BODY_FILE_REASON =
   "This gh comment or review posts a body file the same command writes, and the footer check runs before the command does, so it cannot read that file yet. Write the body file in its own earlier call, then post it.";
 const UNRESOLVED_BODY_FILE_REASON =
@@ -158,7 +158,7 @@ const TEAM_REVIEW_POST_CALL = /(?:^|[\s;&|(])(?:\S*\/)?cli\.ts\s+post(?=\s|$)/;
 const AGENT_SLACK_MARKER = ":robot-blue:";
 const SLACK_MARKER_REASON =
   `A Slack message an agent sends opens with \`${AGENT_SLACK_MARKER}\`, since a post from the carbon unit's token otherwise reads as theirs. ` +
-  "Add the opener and send again, drafted on the writing-in-voice agent path. Text the carbon unit dictated in their latest prompt, or approved this turn after it was shown in the reply before that prompt, passes verbatim without it.";
+  "Add the opener and send again, drafted with /writing-as-agent on its Slack path. Text the carbon unit dictated in their latest prompt, or approved this turn after it was shown in the reply before that prompt, passes verbatim without it.";
 const TEAM_REVIEW_POST_SHAPE_REASON =
   `The ${AGENT_SLACK_MARKER} check reads a team-review post's message file before the post runs, so the post runs alone in its Bash call, with no cd, redirect, or variable, after the message file was written in an earlier call: \`node <checkout>/team-review/cli.ts post [<channel-id>] <message file>\`.`;
 const INTERRUPTED_PROMPT = /^\[Request interrupted by user/;
@@ -724,6 +724,11 @@ function executedGhArgumentTexts(command) {
   return [...scannedCommand.matchAll(GH_CALL)].map((match) => match[1]);
 }
 
+function substitutedGhArgumentTexts(argumentText) {
+  const substitutedTexts = argumentText.replace(/\\./g, "_").split(/\$\(|`/).slice(1);
+  return substitutedTexts.flatMap((substitutedText) => [...substitutedText.matchAll(GH_CALL)].map((match) => match[1]));
+}
+
 function ghApiEndpointOf(words) {
   const apiIndex = words.indexOf("api");
   for (let index = apiIndex + 1; index < words.length; index += 1) {
@@ -757,9 +762,11 @@ async function guardProsePost(command, transcriptPath, cwd) {
   if (!fs.existsSync(transcriptPath)) return;
   if (await hasSkillRunInSession(transcriptPath, "writing-in-voice")) return;
   const unmaskedCalls = [...maskLiteralHeredocBodies(command.replace(/\\\r?\n/g, " ")).matchAll(GH_CALL)].map((match) => match[1]);
-  const unmaskedProseCalls = unmaskedCalls.filter(ghCallMayPostProse);
+  const substitutedCalls = executedGhArgumentTexts(command).flatMap(substitutedGhArgumentTexts);
+  const unmaskedProseCalls = [...unmaskedCalls, ...substitutedCalls].filter(ghCallMayPostProse);
   const isCommentOnly = unmaskedProseCalls.length > 0 && unmaskedProseCalls.every((argumentText) => ghCallPostsOnlyComments(argumentText, cwd));
   if (!isCommentOnly) denyPreToolUse(VOICE_REASON);
+  if (await hasSkillRunInSession(transcriptPath, "writing-as-agent")) return;
   denyPreToolUse(AGENT_VOICE_REASON);
 }
 
