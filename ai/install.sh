@@ -692,6 +692,53 @@ renderAgyHooks() {
   renderAgentHooks "agy hooks" "$basePath" "$declarationPath" "$agyHome/config/hooks.json" ai-agy-owned-hook-commands dotfiles
 }
 
+renderAgySettings() {
+  local label="agy settings.json"
+  local agySettingsPath="$agyHome/antigravity-cli/settings.json"
+  local basePath="$dotfilesRepo/ai/agy-settings.base.json"
+  local stagedPath
+  if ! command -v node > /dev/null 2>&1; then
+    noteWarned "$label" "node not on PATH"
+    return 0
+  fi
+  dotfilesStatePath ai-agy-owned-deny-rules || return 0
+  mkdir -p -- "$(dirname -- "$agySettingsPath")"
+  if ! clearDestinationIfNotPlainFile "$label" "$agySettingsPath"; then
+    return 0
+  fi
+  stagedPath="$(mktemp "$(dirname -- "$agySettingsPath")/.dotfiles-agy-settings.XXXXXX")"
+  if ! node - "$basePath" "$agySettingsPath" "$stagedPath" "$dotfilesStatePathValue" 2>/dev/null <<'NODE'
+const fs = require('node:fs');
+const [basePath, runtimePath, stagedPath, statePath] = process.argv.slice(2);
+const base = JSON.parse(fs.readFileSync(basePath, 'utf8'));
+const declaredDeny = Array.isArray(base?.permissions?.deny) ? base.permissions.deny : [];
+const runtimeText = fs.existsSync(runtimePath) ? fs.readFileSync(runtimePath, 'utf8') : '';
+const runtime = runtimeText.trim() ? JSON.parse(runtimeText) : {};
+if (!runtime || typeof runtime !== 'object' || Array.isArray(runtime)) process.exit(1);
+let ownedRules = new Set();
+if (fs.existsSync(statePath)) {
+  if (!fs.lstatSync(statePath).isFile()) process.exit(1);
+  ownedRules = new Set(JSON.parse(fs.readFileSync(statePath, 'utf8')));
+}
+const permissions = runtime.permissions && typeof runtime.permissions === 'object' && !Array.isArray(runtime.permissions)
+  ? { ...runtime.permissions } : {};
+const existingDeny = Array.isArray(permissions.deny) ? permissions.deny : [];
+const preservedDeny = existingDeny.filter((rule) => !ownedRules.has(rule) && !declaredDeny.includes(rule));
+permissions.deny = [...declaredDeny, ...preservedDeny];
+const merged = { ...runtime, permissions };
+const stagedStatePath = `${statePath}.${process.pid}`;
+fs.writeFileSync(stagedStatePath, `${JSON.stringify(declaredDeny)}\n`, { mode: 0o600 });
+fs.renameSync(stagedStatePath, statePath);
+fs.writeFileSync(stagedPath, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
+NODE
+  then
+    rm -f -- "$stagedPath"
+    noteWarned "$label" "could not converge agy settings, skipped"
+    return 0
+  fi
+  commitStagedFile "$label" "$stagedPath" "$agySettingsPath" "rendered"
+}
+
 bubblewrapCanCreateUserNamespace() {
   /usr/bin/bwrap --ro-bind / / true > /dev/null 2>&1
 }
@@ -784,6 +831,7 @@ renderJsonTemplate "settings.json" \
   "$claudeHome/settings.json"
 renderCodexHooks
 renderAgyHooks
+renderAgySettings
 convergeBubblewrapUserNamespaces
 repairSyntaxEngine
 convergeMcpServers claude "MCP servers" ai-managed-mcp-servers

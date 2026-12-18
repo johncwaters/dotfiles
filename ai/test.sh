@@ -382,6 +382,37 @@ check "all work hooks resolve imports through the installed symlink" \
   bash -c 'for hookName in gate-posthog-exec-write require-worktree; do env HOME="$1" node "$1/.claude/profile-hooks/$hookName.mjs" <<< "{\"tool_name\":\"unrelated\",\"tool_input\":{}}" || exit 1; done' _ "$sandbox"
 check "work renders its worktree guard into agy's hooks beside the shared ones" \
   bash -c 'grep -qF "profile-hooks/require-worktree.mjs\\\" --agent=agy" "$1" && grep -qF "hooks/edit-judge.mjs" "$1"' _ "$sandbox/.gemini/config/hooks.json"
+mkdir -p "$sandbox/.gemini/antigravity-cli"
+printf '{"model":"Gemini 4 Neon (Medium)","trustedWorkspaces":["/tmp/keep"],"permissions":{"allow":["command(grep {{HOME}} foo)"],"deny":["command(rm -rf /tmp/custom)"]}}\n' \
+  > "$sandbox/.gemini/antigravity-cli/settings.json"
+runTopicInstall "$stagedTopicDir" work > /dev/null
+check "agy settings converge merges dotfiles deny rules while preserving runtime keys, {{HOME}} literals, and unmanaged deny rules" \
+  node -e '
+const settings = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+const base = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
+const isOk = settings.model === "Gemini 4 Neon (Medium)"
+  && JSON.stringify(settings.trustedWorkspaces) === JSON.stringify(["/tmp/keep"])
+  && JSON.stringify(settings.permissions.allow) === JSON.stringify(["command(grep {{HOME}} foo)"])
+  && JSON.stringify(settings.permissions.deny) === JSON.stringify([...base.permissions.deny, "command(rm -rf /tmp/custom)"]);
+process.exit(isOk ? 0 : 1);
+' "$sandbox/.gemini/antigravity-cli/settings.json" "$stagedRepo/ai/agy-settings.base.json"
+check "agy deny regexes block force-push, destructive git, npm publish, and gh token variants while allowing --force-with-lease" \
+  node -e '
+const rules = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).permissions.deny
+  .map((rule) => new RegExp(rule.replace(/^command\(regex:(.*)\)$/, "$1")));
+const matchesAny = (command) => rules.some((pattern) => pattern.test(command));
+const mustBlock = [
+  "git push --force", "git push -uf origin main", "git push -fu origin main", "git push origin '\''+HEAD:main'\''",
+  "git -C . stash", "git -C . restore .", "git -C . clean -fd", "git checkout HEAD -- tracked.txt",
+  "git switch main -f", "npm --prefix . publish", "npm -w pkg pub", "gh auth status -at", "gh auth status -ta",
+];
+const mustAllow = [
+  "git push --force-with-lease", "git push --force-with-lease=refs/heads/main:abc123 origin main",
+  "git push --force-if-includes origin main", "git status", "gh auth status",
+];
+const bad = [...mustBlock.filter((cmd) => !matchesAny(cmd)), ...mustAllow.filter((cmd) => matchesAny(cmd))];
+if (bad.length > 0) { console.error(bad); process.exit(1); }
+' "$stagedRepo/ai/agy-settings.base.json"
 check "work profile links every work skill through the alias" \
   everySkillLinksInto "$sandbox/.claude/skills" "$sandbox/.dotfiles/profiles/work/skills" "${workSkillNames[@]}"
 check "work profile installs its skill's locked dependencies inside its directory" \

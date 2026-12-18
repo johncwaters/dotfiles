@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "deny": [
+      "command(regex:^git\\b.*\\bpush\\b.*(?:\\s--force(?:\\s|$)|\\s-[a-zA-Z]*f[a-zA-Z]*(?:\\s|$)|\\s--mirror(?:\\s|$)|\\s['\"]?\\+))",
+      "command(regex:^git\\b.*\\bstash(?:\\s|$))",
+      "command(regex:^git\\b.*\\s--hard(?:\\s|$))",
+      "command(regex:^git\\b.*\\bcheckout\\b.*(?:\\s--(?:\\s|$)|\\s\\.(?:\\s|$)|\\s-[a-zA-Z]*f[a-zA-Z]*(?:\\s|$)|\\s--force(?:\\s|$)))",
+      "command(regex:^git\\b.*\\bswitch\\b.*(?:\\s-[a-zA-Z]*f[a-zA-Z]*(?:\\s|$)|\\s--force(?:\\s|$)|\\s--discard-changes(?:\\s|$)))",
+      "command(regex:^git\\b.*\\brestore(?:\\s|$))",
+      "command(regex:^git\\b.*\\bclean(?:\\s|$))",
+      "command(regex:^npm\\b.*\\bpub(?:lish)?(?:\\s|$))",
+      "command(regex:^gh\\b.*\\brepo\\s+delete(?:\\s|$))",
+      "command(regex:^gh\\b.*\\bauth\\s+token(?:\\s|$))",
+      "command(regex:^gh\\b.*\\bauth\\s+status\\b.*(?:\\s--show-token(?:\\s|$)|\\s-[a-zA-Z]*t[a-zA-Z]*(?:\\s|$)))",
+      "command(regex:^gh\\b.*\\bconfig\\s+get\\b.*\\boauth_token(?:\\s|$))"
+    ]
+  }
+}
