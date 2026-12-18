@@ -95,15 +95,28 @@ test("raw git commit and push outside /landing are denied in every command posit
   }
 });
 
-test("a Slack send without the :robot-blue: opener is denied unless the carbon unit dictated or approved that exact text this turn", () => {
+test("a Slack send without the :robot-blue: opener, and a thread reply even with it, is denied unless the carbon unit dictated or approved that exact text this turn", () => {
   const draft = "https://github.com/example/repo/pull/7 adds the export button";
+  const markedDraft = `:robot-blue: ${draft}`;
+  const slackSendToolNames = ["mcp__claude_ai_Slack__slack_send_message", "mcp__claude_ai_Slack__slack_schedule_message", "mcp__claude_ai_Slack__slack_send_message_draft"];
   const slackCall = (toolName, message, transcriptPath, extra = {}) => ({ tool_name: toolName, tool_input: { channel_id: "C123", message }, transcript_path: transcriptPath, ...extra });
+  const threadReply = (toolName, message, transcriptPath) => decisionFor({ tool_name: toolName, tool_input: { channel_id: "C123", thread_ts: "1700000000.000100", message }, transcript_path: transcriptPath });
   const freshTurn = writeTranscript([prompt("open the PR and announce it"), assistantText(`Draft:\n${draft}`)]);
-  for (const toolName of ["mcp__claude_ai_Slack__slack_send_message", "mcp__claude_ai_Slack__slack_schedule_message", "mcp__claude_ai_Slack__slack_send_message_draft"]) {
+  for (const toolName of slackSendToolNames) {
     const { decision, reason } = decisionFor(slackCall(toolName, draft, freshTurn));
     assert.equal(decision, "deny", toolName);
     assert.match(reason, /:robot-blue:/);
+    const threadDenial = threadReply(toolName, markedDraft, freshTurn);
+    assert.equal(threadDenial.decision, "deny", `${toolName} thread reply`);
+    assert.match(threadDenial.reason, /inside a thread/);
   }
+  const markedDraftApprovedAfterShown = writeTranscript([prompt("answer them in the thread"), assistantText(`Draft:\n${markedDraft}`), prompt("looks good, send it")]);
+  assert.equal(threadReply("mcp__claude_ai_Slack__slack_send_message", markedDraft, markedDraftApprovedAfterShown).decision, "allow");
+  assert.equal(threadReply("mcp__claude_ai_Slack__slack_send_message", draft, writeTranscript([prompt(`reply in the thread with exactly this: ${draft}`)])).decision, "allow");
+  const declinedAfterShown = writeTranscript([prompt("draft a reply for the thread"), assistantText(`Draft:\n${markedDraft}`), prompt("no, do not send that, I will answer them myself")]);
+  assert.equal(threadReply("mcp__claude_ai_Slack__slack_send_message", markedDraft, declinedAfterShown).decision, "deny");
+  const wordInsidePrompt = writeTranscript([prompt("is the export button shipping Monday? yes or no, just tell me")]);
+  assert.equal(threadReply("mcp__claude_ai_Slack__slack_send_message", "yes", wordInsidePrompt).decision, "deny");
   assert.equal(decisionFor(slackCall("mcp__claude_ai_Slack__slack_send_message", draft, freshTurn, { agent_id: "subagent-1" })).decision, "deny");
   assert.equal(decisionFor(slackCall("mcp__claude_ai_Slack__slack_send_message", `:robot-blue: ${draft}`, freshTurn)).decision, "allow");
   const approvedAfterShown = writeTranscript([prompt("announce it"), assistantText(`Draft:\n${draft}`), prompt("looks good, send it")]);
@@ -122,6 +135,7 @@ test("a Slack send without the :robot-blue: opener is denied unless the carbon u
   assert.equal(post("marked.txt"), "allow");
   assert.equal(post("missing.txt"), "deny");
   assert.equal(post("."), "deny");
+  assert.equal(decisionFor(bashCall("node /checkout/team-review/cli.ts note question marked.txt --thread 1700000000.000100", freshTurn, { cwd: messageDirectory })).decision, "allow");
   const interruptedApproval = writeTranscript([prompt("announce it"), assistantText(`Draft:\n${draft}`), prompt("[Request interrupted by user]"), prompt("go ahead, send it")]);
   assert.equal(decisionFor(slackCall("mcp__claude_ai_Slack__slack_send_message", draft, interruptedApproval)).decision, "allow");
   const runIn = (command, directory = messageDirectory) => decisionFor(bashCall(command, freshTurn, { cwd: directory })).decision;

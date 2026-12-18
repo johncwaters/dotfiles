@@ -159,6 +159,14 @@ const AGENT_SLACK_MARKER = ":robot-blue:";
 const SLACK_MARKER_REASON =
   `A Slack message an agent sends opens with \`${AGENT_SLACK_MARKER}\`, since a post from the carbon unit's token otherwise reads as theirs. ` +
   "Add the opener and send again, drafted with /writing-as-agent on its Slack path. Text the carbon unit dictated in their latest prompt, or approved this turn after it was shown in the reply before that prompt, passes verbatim without it.";
+const SLACK_THREAD_REPLY_REASON =
+  "A Slack reply inside a thread posts only with the carbon unit's approval of its exact text, since a reply from their token answers a teammate in their name. " +
+  "Show the draft on its own lines in your reply and send it once their next prompt says to (send, post, reply, respond, go ahead, yes, approved, lgtm) and holds no word that holds it back (no, not, wait, but, instead); " +
+  `text they dictated in their latest prompt as a whole line or quoted span passes verbatim. The \`${AGENT_SLACK_MARKER}\` opener does not stand in for that approval.`;
+const SLACK_GO_AHEAD = /\b(?:send|post|reply|respond|go ahead|yes|approved?|lgtm|looks good|ship it)\b/i;
+const SLACK_HOLD_BACK = /\b(?:no|not|never|wait|hold|stop|but|instead)\b|n['’]t\b/i;
+const SPAN_OPENING_DELIMITER = /[\n:>"'`“‘*_]/;
+const SPAN_CLOSING_DELIMITER = /[\n"'`”’*_]/;
 const TEAM_REVIEW_POST_SHAPE_REASON =
   `The ${AGENT_SLACK_MARKER} check reads a team-review post's message file before the post runs, so the post runs alone in its Bash call, with no cd, redirect, or variable, after the message file was written in an earlier call: \`node <checkout>/team-review/cli.ts post [<channel-id>] <message file>\`.`;
 const INTERRUPTED_PROMPT = /^\[Request interrupted by user/;
@@ -554,12 +562,36 @@ async function approvedSlackTexts(transcriptPath) {
   return [latestPromptText, ...repliesBeforeLatestPrompt];
 }
 
+function holdsWholeSpan(approvedText, messageText) {
+  for (let spanStart = approvedText.indexOf(messageText); spanStart !== -1; spanStart = approvedText.indexOf(messageText, spanStart + 1)) {
+    let indexBefore = spanStart - 1;
+    while (indexBefore >= 0 && (approvedText[indexBefore] === " " || approvedText[indexBefore] === "\t")) indexBefore -= 1;
+    let indexAfter = spanStart + messageText.length;
+    while (indexAfter < approvedText.length && (approvedText[indexAfter] === " " || approvedText[indexAfter] === "\t")) indexAfter += 1;
+    const opensSpan = indexBefore < 0 || SPAN_OPENING_DELIMITER.test(approvedText[indexBefore]);
+    const closesSpan = indexAfter >= approvedText.length || SPAN_CLOSING_DELIMITER.test(approvedText[indexAfter]);
+    if (opensSpan && closesSpan) return true;
+  }
+  return false;
+}
+
+function isThreadReplyApproved(messageText, [latestPromptText = "", ...shownReplies]) {
+  if (SLACK_HOLD_BACK.test(latestPromptText.split(messageText).join(" "))) return false;
+  if (holdsWholeSpan(latestPromptText, messageText)) return true;
+  return SLACK_GO_AHEAD.test(latestPromptText) && shownReplies.some((replyText) => holdsWholeSpan(replyText, messageText));
+}
+
 async function guardSlackAgentMarker(payload, toolInput, cwd) {
-  const unmarkedTexts = slackMessageTexts(payload, toolInput, cwd).map((text) => text.trim()).filter((text) => text !== "" && !text.startsWith(AGENT_SLACK_MARKER));
-  if (unmarkedTexts.length === 0) return;
+  const messageTexts = slackMessageTexts(payload, toolInput, cwd).map((text) => text.trim()).filter((text) => text !== "");
+  const isThreadReply = SLACK_SEND_TOOL.test(String(payload.tool_name)) && String(toolInput.thread_ts ?? "").trim() !== "";
+  const textsNeedingApproval = isThreadReply ? messageTexts : messageTexts.filter((text) => !text.startsWith(AGENT_SLACK_MARKER));
+  if (textsNeedingApproval.length === 0) return;
   const approvedTexts = await approvedSlackTexts(payload.transcript_path);
-  if (unmarkedTexts.every((text) => approvedTexts.some((approvedText) => approvedText.includes(text)))) return;
-  denyPreToolUse(SLACK_MARKER_REASON);
+  const isApproved = isThreadReply
+    ? (text) => isThreadReplyApproved(text, approvedTexts)
+    : (text) => approvedTexts.some((approvedText) => approvedText.includes(text));
+  if (textsNeedingApproval.every(isApproved)) return;
+  denyPreToolUse(isThreadReply ? SLACK_THREAD_REPLY_REASON : SLACK_MARKER_REASON);
 }
 
 function isPushDryRun(argumentWords) {

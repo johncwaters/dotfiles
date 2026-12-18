@@ -42,17 +42,18 @@ Facts come from two places: the request itself, relayed plainly as given, and wh
 - End on the ask when the request carries one, stated plainly with the person, and the timing when the request gives it: "@sam can you approve #412 today?". A request with no ask ends at the facts; the agent adds none of its own.
 - Flat conviction over hype: "tests pass on 3 of 4 platforms; Windows fails on path length" instead of "great progress".
 - Understatement for wins and misses alike: "seems to work", "not ideal".
-- Keep it under 50 words; a longer message becomes a thread reply with the detail, or a link.
+- Keep it under 50 words, in one message: the point, with its link and its ask when the request carries them. Context a reader needs goes on the PR or doc the message links, and the rest is cut, so the request stays a single post and pings the channel once.
 
 ## Step 4: Lint and show
 
 Save the draft, without the footer, to a scratch file and run `node ~/.claude/skills/writing-in-voice/scripts/lint-draft.mjs <file>`, rewriting each flagged sentence until it exits 0. Slack runs it with no `--longform`, so its message checks and 50-word cap apply; GitHub adds `--longform`, since a reply naming code needs more than one code span.
 
-A calling skill that names its own send step, such as `shepherding-prs` or `reviewing-prs` posting unasked or a profile skill's own `post` command, sends that way. Otherwise show the draft to the carbon unit and send it only on their go-ahead, since a send they did not approve posts from their account: a Slack message through the Slack tools, resolving each @name to the person's Slack mention first, and a GitHub post with `gh`, footer appended.
+A calling skill that names its own send step, such as `shepherding-prs` or `reviewing-prs` posting unasked or a profile skill's own `post` command, sends that way. Otherwise show the draft to the carbon unit and send it only on their go-ahead, since a send they did not approve posts from their account: a Slack message through the team Slack app command the profile instructions name, when they name one, and otherwise through the Slack tools, resolving each @name to the person's Slack mention first, and a GitHub post with `gh`, footer appended.
 
 ## Check
 
 - The message opens with `:robot-blue:` on Slack, or ends with the Glimmervoid footer on GitHub, and speaks as the agent.
 - Each fact traces to the input or a source the agent read; each unknown is named.
 - The ask, when there is one, names who, and when the request gives a time.
+- A Slack request gets one message: its context is on the linked PR or doc, not in a follow-up post.
 - lint-draft exits 0.
