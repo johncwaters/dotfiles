@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { allow, readPayload } from "./hook-io.mjs";
+import { allow, emitSessionStartText, readPayload } from "./hook-io.mjs";
 import { describeSessionOwnership } from "./repo-ownership.mjs";
 
 const MAX_HOOK_OUTPUT_BYTES_BELOW_PREVIEW_CUTOFF = 9000;
@@ -344,6 +344,11 @@ function framingFor(payload, repositoryRoot) {
 }
 
 function handleSessionStart(payload) {
+  const startDirectory = realPathOrGiven(path.resolve(payload.cwd || process.cwd()));
+  if (payload.agent === "agy") {
+    emitSessionStartText(ownershipLineFor(startDirectory), "agy");
+    process.exit(0);
+  }
   const claimDirectory = claimDirectoryFor(payload);
   if (!claimDirectory) {
     allow();
@@ -351,7 +356,6 @@ function handleSessionStart(payload) {
   if (SESSION_RESET_SOURCES.has(payload.source)) {
     fs.rmSync(claimDirectory, { recursive: true, force: true });
   }
-  const startDirectory = realPathOrGiven(path.resolve(payload.cwd || process.cwd()));
   const { repositoryRoot, agentsPaths } = payload.agent === "codex"
     ? { repositoryRoot: findRepositoryRoot(startDirectory), agentsPaths: [] }
     : agentsFilesShadowedByClaudeMemory(startDirectory);

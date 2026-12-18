@@ -124,7 +124,9 @@ function uncommittedReason(payload, stopState) {
   if (stopState.editedPaths.size === 0) return "";
   const dirtyPaths = uncommittedPaths(groupPathsByWorktree(stopState.editedPaths));
   if (dirtyPaths.length === 0) return "";
-  if (payload.agent === "claude" && stopState.hasPendingBackground) return "";
+  const hasPendingBackground = (payload.agent === "claude" && stopState.hasPendingBackground)
+    || (payload.agent === "agy" && payload.fullyIdle === false);
+  if (hasPendingBackground) return "";
   const listedPaths = dirtyPaths.slice(0, MAX_LISTED_PATHS).join(", ");
   const unlistedCount = dirtyPaths.length - MAX_LISTED_PATHS;
   const moreSuffix = unlistedCount > 0 ? ` and ${unlistedCount} more` : "";

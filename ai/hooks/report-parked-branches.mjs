@@ -262,15 +262,6 @@ function groupByCommonDir(entries) {
   return entriesByCommonDir;
 }
 
-function sessionDirectoryOf() {
-  try {
-    const payload = JSON.parse(readFileSync(0, "utf8"));
-    return typeof payload?.cwd === "string" && isAbsolute(payload.cwd) ? payload.cwd : null;
-  } catch {
-    return null;
-  }
-}
-
 function realPathOrSelf(filePath) {
   try {
     return realpathSync(filePath);
@@ -306,7 +297,7 @@ function conflictsLine(conflicts) {
   return shown;
 }
 
-function printReports(reports) {
+function printReports(reports, emitSessionStartText, agent) {
   if (reports.length === 0) {
     return;
   }
@@ -326,7 +317,7 @@ function printReports(reports) {
       lines.push(`  conflicts: ${conflictsLine(entry.conflicts)}`);
     }
   }
-  process.stdout.write(`${lines.join("\n")}\n`);
+  emitSessionStartText(lines.join("\n"), agent);
 }
 
 try {
@@ -339,14 +330,15 @@ try {
     parseLedger,
     supersededKeys,
   } = await import("../skills/landing/lib/ledger.ts");
-  const { gitEnvironmentWithoutOverrides } = await import("./hook-io.mjs");
+  const { emitSessionStartText, gitEnvironmentWithoutOverrides, readPayload } = await import("./hook-io.mjs");
   environmentWithoutGitOverrides = gitEnvironmentWithoutOverrides();
   const atPath = ledgerPath();
   const { entries } = parseLedger(readFileSync(atPath, "utf8"));
   const addressableEntries = entries.filter(entryPathsAreAbsolute);
   const newestEntries = newestEntryPerBranch(addressableEntries);
   const droppedKeys = supersededKeys(addressableEntries, newestEntries);
-  const sessionDirectory = sessionDirectoryOf();
+  const payload = readPayload();
+  const sessionDirectory = typeof payload?.cwd === "string" && isAbsolute(payload.cwd) ? payload.cwd : null;
   const sessionCommonDir = sessionDirectory === null ? null : sessionGitCommonDir(sessionDirectory);
   const sessionEntries = [...newestEntries].filter((entry) => isReportedForSession(entry, sessionCommonDir));
   for (const staleEntry of [...newestEntries].filter(isStale)) droppedKeys.add(entryKey(staleEntry));
@@ -361,7 +353,7 @@ try {
       liveReports.push(report);
     }
   }
-  printReports(liveReports);
+  printReports(liveReports, emitSessionStartText, payload?.agent);
   if (droppedKeys.size > 0) {
     compactLedger(atPath, (entry) => droppedKeys.has(entryKey(entry)));
   }

@@ -32,7 +32,7 @@ export function allow() {
   process.exit(0);
 }
 
-let payloadAgent = "claude";
+let payloadAgent = declaredAgent();
 let payloadEventName = "";
 let payloadToolName = "";
 let hookDecision = "allow";
@@ -73,7 +73,7 @@ if (isHookEntryPoint()) {
 export function readPayload() {
   try {
     const payload = normalizePayload(JSON.parse(fs.readFileSync(0, "utf8")), declaredAgent());
-    payloadAgent = payload?.agent ?? "claude";
+    payloadAgent = payload?.agent ?? declaredAgent();
     payloadEventName = typeof payload?.hook_event_name === "string" ? payload.hook_event_name : "";
     payloadToolName = typeof payload?.tool_name === "string" ? payload.tool_name : "";
     return payload;
@@ -113,4 +113,13 @@ export function denyPreToolUse(reason) {
 
 export function askPreToolUse(reason) {
   decidePreToolUse("ask", reason);
+}
+
+export function emitSessionStartText(text, agent = payloadAgent) {
+  if (!text) return;
+  if (agent === "agy") {
+    process.stdout.write(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }));
+    return;
+  }
+  process.stdout.write(`${text}\n`);
 }

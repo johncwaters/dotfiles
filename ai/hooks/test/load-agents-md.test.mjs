@@ -339,6 +339,17 @@ test("Codex session start carries the ownership line but no AGENTS.md, which Cod
   const codexContext = sessionStartInCloneOf("git@github.com:me/project.git", ["--agent=codex"]);
   assert.match(codexContext, /^Repo ownership:/);
   assert.doesNotMatch(codexContext, /ROOT-RULE/);
+  const ownedListPath = path.join(stateHomeDirectory, "owned-repos.txt");
+  const agyResult = runHook(
+    "load-agents-md.mjs",
+    { hookEventName: "SessionStart", conversationId: "agy-start", cwd: workspace },
+    { XDG_STATE_HOME: stateHomeDirectory, DOTFILES_OWNED_REPOS_FILE: ownedListPath },
+    process.cwd(),
+    ["--agent=agy"],
+  );
+  assert.equal(agyResult.status, 0);
+  const agyOutput = JSON.parse(agyResult.stdout);
+  assert.match(agyOutput.injectSteps[0].systemMessage.systemMessage, /^Repo ownership: owned by the carbon unit\./);
 });
 
 test("session start names an owned repo, a foreign repo, and the owned paths inside a foreign monorepo", () => {

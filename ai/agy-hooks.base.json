@@ -37,6 +37,23 @@
         ]
       }
     ],
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node \"{{HOME}}/.claude/hooks/load-agents-md.mjs\" --agent=agy",
+        "timeout": 10
+      },
+      {
+        "type": "command",
+        "command": "node \"{{HOME}}/.claude/hooks/report-parked-branches.mjs\" --agent=agy",
+        "timeout": 15
+      },
+      {
+        "type": "command",
+        "command": "node \"{{HOME}}/.claude/hooks/retro-reminder.mjs\" --agent=agy",
+        "timeout": 10
+      }
+    ],
     "Stop": [
       {
         "type": "command",

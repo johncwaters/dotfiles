@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { dirname, isAbsolute } from "node:path";
-import { readPayload } from "./hook-io.mjs";
+import { emitSessionStartText, readPayload } from "./hook-io.mjs";
 
 const MINIMUM_INCIDENTS_FOR_NUDGE = 3;
 const MAXIMUM_SESSION_AGE_MS = 14 * 24 * 60 * 60 * 1000;
@@ -57,7 +57,7 @@ async function remind(payload) {
     for (const entry of sessions) {
       lines.push(`\`${inert(entry.sessionId)}\`  ${inert(entry.incidentCount)} incidents  ${inert(ageSince(entry.at, nowMs))}`);
     }
-    process.stdout.write(`${lines.join("\n")}\n`);
+    emitSessionStartText(lines.join("\n"), payload.agent);
     return;
   }
 

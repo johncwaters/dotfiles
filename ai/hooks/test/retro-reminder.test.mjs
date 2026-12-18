@@ -39,6 +39,15 @@ test("rough sessions are recorded, reported on the next start, and omitted after
     assert.equal(startedSession.stderr, "");
     assert.match(startedSession.stdout, /Unreviewed rough sessions in this repo/);
     assert.match(startedSession.stdout, /`rough-session`  3 incidents  0h/);
+    const agyStarted = runHook(
+      "retro-reminder.mjs",
+      { hookEventName: "SessionStart", conversationId: "agy-next-session", cwd: directory },
+      environment,
+      process.cwd(),
+      ["--agent=agy"],
+    );
+    assert.equal(agyStarted.status, 0);
+    assert.match(JSON.parse(agyStarted.stdout).injectSteps[0].systemMessage.systemMessage, /`rough-session`  3 incidents  0h/);
     appendFileSync(ledgerPath, JSON.stringify({ ...sessionEntry, at: new Date().toISOString(), reviewed: true }) + "\n");
     const reviewedStart = runHook("retro-reminder.mjs", startPayload, environment);
     assert.equal(reviewedStart.status, 0);

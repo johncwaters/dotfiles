@@ -736,3 +736,22 @@ test("stalled repositories still report inside one whole-hook deadline", async (
     );
   }
 });
+
+test("agy SessionStart wraps parked branches in protojson injectSteps", () => {
+  const { directory, ledgerPath } = makeLedgerFile();
+  const { origin, repository, gitCommonDir } = makeRepositoryWithOrigin("agy-parked");
+  try {
+    writeLedgerLines(ledgerPath, [entryLine({ repo: repository, gitCommonDir, branch: "agy-parked" })]);
+    const agyProcess = runHook(
+      "report-parked-branches.mjs",
+      { hookEventName: "SessionStart", conversationId: "agy-1", cwd: repository },
+      { CLAUDE_COMMIT_LEDGER: ledgerPath },
+      process.cwd(),
+      ["--agent=agy"],
+    );
+    assert.equal(agyProcess.status, 0);
+    assert.match(JSON.parse(agyProcess.stdout).injectSteps[0].systemMessage.systemMessage, /`agy-parked`/);
+  } finally {
+    removeAll(origin, repository, directory);
+  }
+});

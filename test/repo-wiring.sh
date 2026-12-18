@@ -182,7 +182,7 @@ check "Glimmervoid wires no shared hook a second time, and every shared Claude h
       .filter((relativePath) => fs.existsSync(path.join(root, relativePath)));
     const HOOKS_SKIPPED_BY_AGENT = {
       codex: new Set(["check-finding-scope.mjs", "retro-reminder.mjs SessionEnd"]),
-      agy: new Set(["check-finding-scope.mjs", "load-agents-md.mjs", "report-parked-branches.mjs", "retro-reminder.mjs"]),
+      agy: new Set(["check-finding-scope.mjs", "load-agents-md.mjs PostToolUse", "retro-reminder.mjs SessionEnd"]),
     };
     const CLAUDE_TOOL_NAMES = ["Bash", "Write", "Edit", "MultiEdit", "AskUserQuestion", "Agent", "Task", "Read", "Skill"];
     const TOOL_CLASS_BY_CLAUDE_NAME = { Write: "file-edit", Edit: "file-edit", MultiEdit: "file-edit", Agent: "spawn", Task: "spawn" };

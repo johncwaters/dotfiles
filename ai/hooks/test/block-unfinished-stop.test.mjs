@@ -94,6 +94,7 @@ test("Codex and agy turns ending with uncommitted session edits are blocked in t
   assert.equal(agentStop("codex", [...codexRolloutLines("codex_exec", "fix it"), turnContext, codexPatchCall("c1", patch)]), "");
   const agyEdit = [agyStep(0, "USER_INPUT", "<USER_REQUEST>\nfix it\n</USER_REQUEST>"), agyStep(1, "PLANNER_RESPONSE", "", [{ name: "edit_file", args: { Path: path.join(dirtyRepository, "a.txt"), Target: "one", Replacement: "two" } }])];
   assert.equal(JSON.parse(agentStop("agy", agyEdit)).decision, "continue");
+  assert.equal(agentStop("agy", agyEdit, { fullyIdle: false }), "");
   const agyCommand = [agyStep(2, "PLANNER_RESPONSE", "", [{ name: "run_command", args: { CommandLine: "git status" } }]), agyStep(3, "RUN_COMMAND", "clean")];
   assert.equal(JSON.parse(agentStop("agy", [...agyEdit, ...agyCommand])).decision, "continue");
   const variablePatchCall = { type: "response_item", payload: { type: "custom_tool_call", name: "exec", call_id: "c2", input: `const patch = ${JSON.stringify(patch)};\ntext(await tools.apply_patch(patch))` } };
