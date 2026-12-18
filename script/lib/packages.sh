@@ -819,11 +819,48 @@ listGlobalNpmPackages() {
     '
 }
 
+namePackagesNpmFailedToDownload() {
+  local logsDirectory="$1"
+  awk '
+    / info run / { exit }
+    / tarball .* for / {
+      sub(/^.* for /, "")
+      unpackedPackages[substr($0, 1, index(substr($0, 2), "@"))] = 1
+    }
+    sub(/^.*failed optional dependency .*node_modules\//, "") && ($0 in unpackedPackages) {
+      printf "%s%s", separator, $0
+      separator = " "
+    }
+  ' "$logsDirectory"/*.log 2>/dev/null || true
+}
+
+installCompleteGlobalNpmPackage() {
+  local packageSource="$1"
+  local logsDirectory
+  local attemptNumber
+  local attemptStatus
+  local failedPackages=""
+  for attemptNumber in 1 2; do
+    logsDirectory="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-npm-logs.XXXXXX")" || return 1
+    attemptStatus=0
+    runBatchNetworkCommand npm install -g "$packageSource" --loglevel=error --logs-max=10 --logs-dir="$logsDirectory" || attemptStatus=$?
+    if ((attemptStatus == 0)); then
+      failedPackages="$(namePackagesNpmFailedToDownload "$logsDirectory")"
+    fi
+    rm -rf -- "$logsDirectory"
+    if [[ -z "$failedPackages" ]]; then
+      return "$attemptStatus"
+    fi
+  done
+  printf 'failed optional dependency %s\n' "$failedPackages" >&2
+  return 1
+}
+
 # A git spec runs its postinstall in a directory npm already moved (ENOENT uv_cwd), so pack first.
 installGlobalNpmPackage() {
   local packageSource="$1"
   if [[ "$packageSource" != github:* && "$packageSource" != git+* && "$packageSource" != git:* ]]; then
-    runBatchNetworkCommand npm install -g "$packageSource" --loglevel=error
+    installCompleteGlobalNpmPackage "$packageSource"
     return $?
   fi
   local packDirectory
@@ -840,7 +877,7 @@ installGlobalNpmPackage() {
     return 1
   fi
   installStatus=0
-  runBatchNetworkCommand npm install -g "$tarballPath" --loglevel=error || installStatus=$?
+  installCompleteGlobalNpmPackage "$tarballPath" || installStatus=$?
   rm -rf -- "$packDirectory"
   return $installStatus
 }

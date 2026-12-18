@@ -257,6 +257,25 @@ if [[ "$1" == "install" ]]; then
     packageVersion=0.159.0
   fi
   printf '%s\n%s\n' "$packageName" "$packageVersion" > "$installedDir/$(encodeName "$packageName")"
+  remainingCutsFile="$DOTFILES_TEST_STATE/npm-cut-downloads"
+  remainingCuts="$(cat "$remainingCutsFile" 2>/dev/null || printf 0)"
+  for argument in "$@"; do
+    [[ "$argument" == --logs-dir=* ]] || continue
+    optionalPath="$(currentPrefix)/lib/node_modules/$packageName/node_modules/@platform"
+    {
+      printf '100 verbose reify failed optional dependency %s/other-system\n' "$optionalPath"
+      printf '102 silly tarball no local data for @platform/addon@https://registry.npmjs.org/@platform/addon.tgz. Extracting by manifest.\n'
+      printf '103 silly tarball no local data for @platform/binary@https://registry.npmjs.org/@platform/binary.tgz. Extracting by manifest.\n'
+      if ((remainingCuts > 0)); then
+        printf '105 verbose reify failed optional dependency %s/binary\n' "$optionalPath"
+      fi
+      printf '107 info run @platform/addon@1.0.0 install node_modules/@platform/addon node-gyp rebuild\n'
+      printf '109 verbose reify failed optional dependency %s/addon\n' "$optionalPath"
+    } > "${argument#--logs-dir=}/debug-0.log"
+  done
+  if ((remainingCuts > 0)); then
+    printf '%s\n' "$((remainingCuts - 1))" > "$remainingCutsFile"
+  fi
   exit 0
 fi
 if [[ "$1" == "uninstall" ]]; then
@@ -613,6 +632,17 @@ check "failed npm update fails the topic" test "$failedNpmStatus" -eq 1
 check "failed npm update warns once" test "$(grep -cE '\[warn\].*typescript' <<< "$failedNpmOutput")" -eq 1
 check "failed npm update is pending" grep -qx 'npm typescript 1.2.0 1.3.0' "$upgradeFailedPath"
 rm -f "$stubState/npm-upgrade-fails"
+printf '1\n' > "$stubState/npm-cut-downloads"
+: > "$commandLog"
+DOTFILES_UPGRADE=all runUpgradeInstall > /dev/null
+check "an npm platform package cut once is installed again" \
+  test "$(countLogLines '^npm install -g typescript@1\.3\.0 ')" -eq 2
+printf 'typescript\n1.2.0\n' > "$stubState/npm-installed/typescript"
+printf '2\n' > "$stubState/npm-cut-downloads"
+cutDownloadOutput="$(DOTFILES_UPGRADE=all runUpgradeInstall)" || true
+check "an npm platform package that stays cut is warned about by name" \
+  outputMatches "$cutDownloadOutput" '\[warn\].*typescript.*failed optional dependency @platform/binary'
+printf 'typescript\n1.2.0\n' > "$stubState/npm-installed/typescript"
 printf '{"typescript":{"current":"1.2.0","latest":"1.3.0"}}\n' > "$stubState/npm-outdated.json"
 printf '1.2.0\n' > "$stubState/npm-dist-tag-latest"
 : > "$commandLog"
