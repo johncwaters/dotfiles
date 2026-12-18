@@ -83,7 +83,7 @@ gh api repos/{owner}/{repo}/pulls/{number}/reviews --method POST --input <body.j
 
 Build that JSON only with a script (`jq`, or `json.dumps`) that reads the findings from the `REVIEW_FILE` `/reviewing-code` returned, keeping finding text out of hand-spliced templates and out of the Bash command, where Safety Net blocks a finding that names a secret path. Bodies contain quotes, backticks, and newlines, and a hand-built body produces invalid JSON or a mangled comment. Write `<body.json>` in its own call and post it in a later one, as `writing-as-agent` saves its draft before posting: `guard-workflow` reads the body file for the footer before the command runs, so a file the posting command writes itself is denied.
 
-`event` is `APPROVE` for a verdict of `APPROVE` or `APPROVE WITH NITS` with no truncated lane, since the carbon unit wants a passing review to approve, else `COMMENT`; on their own PR it is `COMMENT`, as GitHub refuses an author's approval.
+`event` is `APPROVE` for a verdict of `APPROVE` or `APPROVE WITH NITS` with no degraded or truncated lane, since the carbon unit wants a passing review to approve, else `COMMENT`; on their own PR it is `COMMENT`, as GitHub refuses an author's approval.
 
 Failure of the batched call falls back to `gh api repos/{owner}/{repo}/pulls/{number}/comments` per anchored finding, plus one `reviews` call with the review body and no `comments` when there are `line: general` findings (the `comments` endpoint needs a path and line, so they would otherwise be lost), and the report says the fallback was used.
 
@@ -106,7 +106,7 @@ Terminal report regardless of whether anything was posted:
 ```
 ## PR #<n> <title>
 Verdict: <VERDICT>   Actionable: <n>   Range: <BASE_SHA>..<HEAD_SHA>   Files: N   Lines: N
-Lanes: <tag>, <tag>
+Lanes: <tag>, <tag>   Degraded: <tag> (<reason>)
 Findings: <n> CRITICAL, <n> HIGH, <n> MEDIUM, <n> LOW, <n> NIT
 Posted: <yes, N inline + M in review body | no, review failed> (fallback used, when it was)
 

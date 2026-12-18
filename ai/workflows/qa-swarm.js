@@ -1,30 +1,51 @@
-export const meta = { name: 'qa-swarm', description: 'Routes a pinned review through the required lanes and converges their findings.', phases: [{ title: 'Review', detail: 'Run the rule-selected lanes at once.' }, { title: 'Converge', detail: 'Normalize and converge the lane findings.' }] }
+export const meta = { name: 'qa-swarm', description: 'Routes a pinned review through the required lanes and converges their findings.', phases: [{ title: 'Review', detail: 'Run the rule-selected lanes at once and any lane the router adds.' }, { title: 'Route', detail: 'Add a lane the rules missed.' }, { title: 'Converge', detail: 'Normalize and converge the lane findings.' }] }
 
 const laneDefinitions = [
   {
     name: 'code',
+    trigger: '',
     spawn: (lanePrompt) => agent(lanePrompt, { model: 'opus', label: 'Code review', phase: 'Review', agentType: 'qa-code-reviewer' })
   },
   {
     name: 'security',
+    trigger: 'the diff touches auth, input handling, crypto, payments, PII, secrets, infrastructure, or destructive operations, or commits anything unsafe to publish, such as token or session tooling, internal hostnames, or account IDs, since every repo is judged as public',
     spawn: (lanePrompt) => agent(lanePrompt, { model: 'fable', label: 'Security review', phase: 'Review', agentType: 'security-reviewer' })
   },
   {
     name: 'redteam',
+    trigger: 'the diff adds or changes a guarantee something must not bypass: a gate, policy, limit, quota, charge, revocation, or a side effect that must always run',
     spawn: (lanePrompt) => agent(lanePrompt, { model: 'opus', label: 'Red-team review', phase: 'Review', agentType: 'redteam-reviewer' })
   },
   {
     name: 'boundary',
+    trigger: 'a changed code file reads from or writes to a peer, worker, cache, shared file, tool, or the environment',
     spawn: (lanePrompt) => agent(lanePrompt, { model: 'opus', label: 'Boundary review', phase: 'Review', agentType: 'boundary-reviewer' })
   },
   {
     name: 'architecture',
+    trigger: 'a changed file makes or reads what another repo or release reads (an id, name pattern, schema, menu, manifest, generator, version check, compat test, shared folder), or writes a status, mode, or phase field',
     spawn: (lanePrompt) => agent(lanePrompt, { model: 'opus', label: 'Architecture review', phase: 'Review', agentType: 'architecture-reviewer' })
   }
 ]
 
 const laneDefinitionsByName = new Map(laneDefinitions.map((laneDefinition) => [laneDefinition.name, laneDefinition]))
 const selectableLaneNames = laneDefinitions.map((laneDefinition) => laneDefinition.name)
+
+const routerSchema = {
+  type: 'object',
+  properties: {
+    lanes: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { lane: { type: 'string' }, file: { type: 'string' } },
+        required: ['lane', 'file']
+      }
+    },
+    reason: { type: 'string' }
+  },
+  required: ['lanes', 'reason']
+}
 
 const severityRankByName = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 }
 const reviewerTagPattern = /^[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)?$/i
@@ -287,6 +308,48 @@ function carriesProof(parsedFinding) {
   return /(?<![a-z0-9])proof[*_]{0,3}\s*:/i.test(parsedFinding.fields.body)
 }
 
+function buildRouterPrompt(unpickedLaneNames, filesToClassify) {
+  const laneTriggerTable = ['| Lane | Triggers when |', '|---|---|', ...unpickedLaneNames.map((laneName) => `| ${laneName} | ${laneDefinitionsByName.get(laneName).trigger} |`)].join('\n')
+  return `Scope: decide whether ${formatLines(filesToClassify)} under ${args.reviewCmd} needs a lane the path rules did not pick
+Out of scope: reviewing, rating, or reporting defects; spawning or dispatching anything
+Definition of done: return the validated router object described below
+
+Run REVIEW_CMD; write only under mktemp -d. ${proofRunClauseFor(args.reviewCmd)}
+Repo path: ${args.repoPath}
+Exact REVIEW_CMD: ${args.reviewCmd}
+Caller context, verbatim:
+${args.context}
+
+Add a lane only when a specific changed file's hunk clearly meets its trigger, naming that file; return an empty lanes array otherwise, plus a one-line reason. Lanes:
+
+${laneTriggerTable}
+
+Return JSON matching this schema:
+${JSON.stringify(routerSchema)}`
+}
+
+async function routeExtraLanes(unpickedLaneNames, reviewedFileNameSet) {
+  if (unpickedLaneNames.length === 0) {
+    return { addedFilesByLane: new Map(), reason: 'every lane picked' }
+  }
+  const routerPrompt = buildRouterPrompt(unpickedLaneNames, [...reviewedFileNameSet])
+  const routerAnswer = await agent(routerPrompt, { model: 'sonnet', label: 'Route review', phase: 'Route', schema: routerSchema })
+  if (!routerAnswer) {
+    return null
+  }
+  const addedFilesByLane = new Map()
+  for (const addedLane of routerAnswer.lanes || []) {
+    const laneName = String(addedLane.lane).toLowerCase().trim()
+    const namedFile = normalizeFilePath(addedLane.file)
+    const addedFile = reviewedFileNameSet.has(namedFile) ? namedFile : namedFile.replace(/^[ab]\//, '')
+    if (!unpickedLaneNames.includes(laneName) || !reviewedFileNameSet.has(addedFile)) {
+      continue
+    }
+    addedFilesByLane.set(laneName, [...(addedFilesByLane.get(laneName) || []), addedFile])
+  }
+  return { addedFilesByLane, reason: routerAnswer.reason }
+}
+
 function ruleLaneFilesFrom(ruleLanes) {
   if (!ruleLanes || !Array.isArray(ruleLanes.lanes) || !ruleLanes.lanes.includes('code')) {
     return null
@@ -311,7 +374,8 @@ function checklistClauseFor(laneName) {
   if (!checklistByLane) {
     return `Review checklist: if ~/.claude/review-checklist.md exists, apply its items under ## ${laneName} as ${checklistScope}.\n`
   }
-  return checklistByLane[laneName] ? `Review checklist, ${checklistScope}:\n${checklistByLane[laneName]}\n` : ''
+  const laneChecklist = [checklistByLane[laneName], args.ruleLanes.sharedChecklist].filter(Boolean).join('\n\n')
+  return laneChecklist ? `Review checklist, ${checklistScope}:\n${laneChecklist}\n` : ''
 }
 
 function buildLanePrompt(laneName, matchedFiles, reviewedFileNames, reviewCmd) {
@@ -361,10 +425,11 @@ function formatTagList(tagValues) {
   return tagValues.join(', ')
 }
 
-function buildConvergenceFacts(laneNames, skippedLaneNames, droppedFindingCount, droppedBelowMediumCount, droppedUnprovenCount, droppedOutOfLaneCount, droppedOutOfLaneTags, cappedLaneNames) {
+function buildConvergenceFacts(laneNames, skippedLaneNames, degradationNotes, droppedFindingCount, droppedBelowMediumCount, droppedUnprovenCount, droppedOutOfLaneCount, droppedOutOfLaneTags, cappedLaneNames) {
   return {
     lanesRun: laneNames.join(', '),
     lanesSkipped: formatTagList(skippedLaneNames),
+    degraded: degradationNotes.length > 0 ? degradationNotes.join('; ') : 'none',
     droppedFindingCount,
     droppedBelowMediumCount,
     droppedUnprovenCount,
@@ -375,7 +440,7 @@ function buildConvergenceFacts(laneNames, skippedLaneNames, droppedFindingCount,
 }
 
 function formatConvergenceSummary(survivingFindingCount, convergenceFacts) {
-  return `${survivingFindingCount} finding(s) survived. Lanes run: ${convergenceFacts.lanesRun}. Lanes skipped: ${convergenceFacts.lanesSkipped}. Dropped ${convergenceFacts.droppedFindingCount} finding(s) outside the reviewed-file set. Dropped below MEDIUM: ${convergenceFacts.droppedBelowMediumCount}. Dropped unproven: ${convergenceFacts.droppedUnprovenCount}. Dropped out of lane: ${convergenceFacts.droppedOutOfLaneCount}, tags: ${convergenceFacts.droppedOutOfLaneTags}. truncated lanes: ${convergenceFacts.truncatedLanes}`
+  return `${survivingFindingCount} finding(s) survived. Lanes run: ${convergenceFacts.lanesRun}. Lanes skipped: ${convergenceFacts.lanesSkipped}. Degraded: ${convergenceFacts.degraded}. Dropped ${convergenceFacts.droppedFindingCount} finding(s) outside the reviewed-file set. Dropped below MEDIUM: ${convergenceFacts.droppedBelowMediumCount}. Dropped unproven: ${convergenceFacts.droppedUnprovenCount}. Dropped out of lane: ${convergenceFacts.droppedOutOfLaneCount}, tags: ${convergenceFacts.droppedOutOfLaneTags}. truncated lanes: ${convergenceFacts.truncatedLanes}`
 }
 
 function isFindingOwnedByLane(parsedFinding, laneName) {
@@ -415,6 +480,8 @@ if (!ruleLaneFiles) {
 const reviewedFileNameSet = new Set(args.changedFiles.map(normalizeFilePath))
 const reviewedFileNames = [...reviewedFileNameSet]
 const resumeSafeRetryId = args.retryAttemptId ?? args.reviewCmd
+const degradationNotes = []
+const routerAddedLaneNames = new Set()
 
 async function reviewLane(laneName, matchedFiles) {
   const lanePrompt = buildLanePrompt(laneName, matchedFiles, reviewedFileNames, args.reviewCmd)
@@ -426,11 +493,29 @@ async function reviewLane(laneName, matchedFiles) {
   return [laneName, await spawnLane(laneName, `Retry attempt id: ${resumeSafeRetryId}\n\nValidation failure reason: ${describeLaneDeath(firstLaneText)}\n\n${lanePrompt}`)]
 }
 
+async function reviewRouterAddedLanes() {
+  const unpickedLaneNames = selectableLaneNames.filter((laneName) => !ruleLaneFiles.has(laneName))
+  const routing = await routeExtraLanes(unpickedLaneNames, reviewedFileNameSet).catch(() => null)
+  if (!routing) {
+    degradationNotes.push('router unavailable; rule lanes only')
+    return []
+  }
+  const { addedFilesByLane, reason } = routing
+  for (const laneName of addedFilesByLane.keys()) {
+    routerAddedLaneNames.add(laneName)
+  }
+  log(`Router added lanes: ${addedFilesByLane.size ? formatTagList([...addedFilesByLane.keys()]) : `none (${reason})`}.`)
+  return parallel([...addedFilesByLane].map(([laneName, addedFiles]) => () => reviewLane(laneName, addedFiles)))
+}
+
 log(`Rule lanes: ${[...ruleLaneFiles.keys()].join(', ')}.`)
 phase('Review')
-const ruleLaneTexts = await parallel([...ruleLaneFiles].map(([laneName, matchedFiles]) => () => reviewLane(laneName, matchedFiles)))
-const laneTextsByName = new Map((ruleLaneTexts || []).filter(Boolean))
-const laneNames = selectableLaneNames.filter((laneName) => ruleLaneFiles.has(laneName))
+const [ruleLaneTexts, routerAddedLaneTexts] = await parallel([
+  () => parallel([...ruleLaneFiles].map(([laneName, matchedFiles]) => () => reviewLane(laneName, matchedFiles))),
+  reviewRouterAddedLanes
+])
+const laneTextsByName = new Map([...(ruleLaneTexts || []), ...(routerAddedLaneTexts || [])].filter(Boolean))
+const laneNames = selectableLaneNames.filter((laneName) => ruleLaneFiles.has(laneName) || routerAddedLaneNames.has(laneName))
 const parsedResponses = new Map()
 
 for (const laneName of laneNames) {
@@ -479,5 +564,5 @@ const laneSummaries = [...parsedResponses].map(([laneName, parsedResponse]) => (
 const skippedLaneNames = selectableLaneNames.filter((laneName) => !laneNames.includes(laneName))
 
 phase('Converge')
-const convergenceFacts = buildConvergenceFacts(laneNames, skippedLaneNames, droppedFindingCount, droppedBelowMediumCount, droppedUnprovenCount, droppedOutOfLaneCount, [...droppedOutOfLaneTags], cappedLaneNames)
+const convergenceFacts = buildConvergenceFacts(laneNames, skippedLaneNames, degradationNotes, droppedFindingCount, droppedBelowMediumCount, droppedUnprovenCount, droppedOutOfLaneCount, [...droppedOutOfLaneTags], cappedLaneNames)
 return buildMechanicalConvergence(survivingFindings, convergenceFacts, laneSummaries)

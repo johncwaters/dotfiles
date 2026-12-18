@@ -7,15 +7,11 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const sensitivePathPattern = /(auth|secret|token|credential|crypto|cookie|session|oauth|permission|sandbox|protected|\.env|docker|deploy|infra|stripe|payment|confine|settings\.base|deny|prompt|instruction|template|\.mdx$|\.github\/|release|publish)/i
-const sensitiveChangedLinePattern = /(admin|forbid|unauthori|permission|\bexec\(|execSync|execFile|spawn\(|spawnSync\(|\bfork\(|\beval\(|innerHTML|dangerouslySet|rm\s+-r|api[_-]?key|bearer|authorization|password|secret|credential|cookie|hmac|encrypt|decrypt|\.ssh|auth\.json|(?:access|auth|bearer|refresh|api|id|oauth|csrf|github|gh)[_-]?token|token[_-]?(?:file|path|env|store)|system_?prompt|systemPrompt|--latest|@latest)/i
-const sqlStatementPattern = /\b(select\s.+\sfrom|insert\s+into)\b/i
-const envTokenPattern = /\b[A-Z0-9]+_TOKEN\b/
-const proseFilePattern = /\.(md|txt)"?$/
-const agentReadOrBuildFilePattern = /(SKILL\.md|AGENTS\.md|CLAUDE\.md|\/agents\/|\/commands\/|\/skills\/|requirements[^/]*\.txt|CMakeLists\.txt)"?$/
-const contractPathPattern = /(manifest|schema|version|migrat|\.proto$|openapi|compat|contract|registry|status|package\.json$|\.d\.m?ts$)/i
+const sensitiveChangedLinePattern = /(admin|forbid|unauthori|permission|child_process|execSync|execFile|spawn\(|\beval\(|innerHTML|dangerouslySet|rm\s+-r|api[_-]?key|bearer|authorization|password|secret|credential|cookie|hmac|encrypt|decrypt|SELECT |INSERT |\.ssh|auth\.json|token|system_?prompt|systemPrompt|--latest|@latest)/i
 const promptFenceLinePattern = /(UNTRUSTED|<<<[A-Z_]+|[A-Z_]+>>>)/
 const guaranteePathPattern = /(guard|gate|policy|lease|sandbox|hook|lint|retention|escalat|permission|limit|quota|validate|land|promote|lock|auth|billing|charge)/i
 const guaranteeStemPattern = /(deny|denie|refus|reject|block|limit|quota|ceiling|revok|expir|lease|lock|mutex|retry|budget|throttle|cleanup|finally|guard|gate|forbid|allowlist|denylist|timeout|abort|retention|escalat|eligib|must|bypass|enforce|prevent|cancel)/gi
+const reviewLaneNames = ['code', 'security', 'redteam', 'boundary', 'architecture']
 const minGuaranteeStemsForRedteam = 6
 const nonCodeExtensions = ['.md', '.json', '.txt', '.yaml', '.yml']
 
@@ -23,8 +19,8 @@ function isCodeFile(filePath) {
   return !nonCodeExtensions.some((extension) => filePath.endsWith(extension))
 }
 
-function securityFilesFor(changedFiles, { changedLines, changedNonProseLines }) {
-  if (sensitiveChangedLinePattern.test(changedNonProseLines) || sqlStatementPattern.test(changedNonProseLines) || envTokenPattern.test(changedNonProseLines) || promptFenceLinePattern.test(changedLines)) {
+function securityFilesFor(changedFiles, changedLines) {
+  if (sensitiveChangedLinePattern.test(changedLines) || promptFenceLinePattern.test(changedLines)) {
     return changedFiles
   }
   return changedFiles.filter((filePath) => sensitivePathPattern.test(filePath))
@@ -42,10 +38,10 @@ function redteamFilesFor(codeFiles, changedLines) {
   return codeFiles
 }
 
-export function selectRuleLanes({ changedFiles, changedLines, changedNonProseLines, allLanes = false }) {
+export function selectRuleLanes({ changedFiles, changedLines, allLanes = false }) {
   const filesByLane = { code: changedFiles }
   const codeFiles = changedFiles.filter(isCodeFile)
-  const securityFiles = allLanes ? changedFiles : securityFilesFor(changedFiles, { changedLines, changedNonProseLines })
+  const securityFiles = allLanes ? changedFiles : securityFilesFor(changedFiles, changedLines)
   if (securityFiles.length > 0) {
     filesByLane.security = securityFiles
   }
@@ -56,9 +52,8 @@ export function selectRuleLanes({ changedFiles, changedLines, changedNonProseLin
   if (codeFiles.length > 0) {
     filesByLane.boundary = codeFiles
   }
-  const architectureFiles = allLanes ? changedFiles : changedFiles.filter((filePath) => contractPathPattern.test(filePath))
-  if (architectureFiles.length > 0) {
-    filesByLane.architecture = architectureFiles
+  if (allLanes) {
+    filesByLane.architecture = changedFiles
   }
   return { lanes: Object.keys(filesByLane), filesByLane }
 }
@@ -95,28 +90,21 @@ export function readChangedLines(reviewCmd, repoPath) {
   const diffArguments = diffArgumentsOf(reviewCmd)
   const diffText = execFileSync('git', ['-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-C', repoPath, 'diff', '--no-ext-diff', '--no-textconv', '-U0', '--no-color', ...diffArguments], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
   let isInsideHunk = false
-  let isProseFile = false
   const changedDiffLines = []
-  const changedNonProseDiffLines = []
   for (const diffLine of diffText.split('\n')) {
     if (diffLine.startsWith('diff --git ')) {
       isInsideHunk = false
-      isProseFile = proseFilePattern.test(diffLine) && !agentReadOrBuildFilePattern.test(diffLine)
       continue
     }
     if (diffLine.startsWith('@@')) {
       isInsideHunk = true
       continue
     }
-    if (!isInsideHunk || !/^[+-]/.test(diffLine)) {
-      continue
-    }
-    changedDiffLines.push(diffLine)
-    if (!isProseFile) {
-      changedNonProseDiffLines.push(diffLine)
+    if (isInsideHunk && /^[+-]/.test(diffLine)) {
+      changedDiffLines.push(diffLine)
     }
   }
-  return { changedLines: changedDiffLines.join('\n'), changedNonProseLines: changedNonProseDiffLines.join('\n') }
+  return changedDiffLines.join('\n')
 }
 
 const MAX_REPO_REVIEW_CHARS = 8192
@@ -162,7 +150,7 @@ function wrapUntrustedRepoReview(text) {
 export function mergeRepoReviewIntoChecklist(checklistByLane, repoReviewText, laneNames) {
   const trimmedReview = repoReviewText.trim()
   if (!trimmedReview) {
-    return checklistByLane
+    return { checklistByLane }
   }
   const sections = trimmedReview.split(/^## +/m)
   const sharedParts = []
@@ -189,19 +177,21 @@ export function mergeRepoReviewIntoChecklist(checklistByLane, repoReviewText, la
   const sharedText = sharedParts.join('\n\n')
   const mergedChecklist = { ...checklistByLane }
   for (const laneName of laneNames) {
-    const combinedRepoReview = [sharedText, laneSpecificParts[laneName]].filter(Boolean).join('\n\n')
-    if (!combinedRepoReview) {
+    if (!laneSpecificParts[laneName]) {
       continue
     }
-    const fencedAddition = wrapUntrustedRepoReview(combinedRepoReview)
+    const fencedAddition = wrapUntrustedRepoReview(laneSpecificParts[laneName])
     mergedChecklist[laneName] = mergedChecklist[laneName]
       ? `${mergedChecklist[laneName]}\n\n${fencedAddition}`
       : fencedAddition
   }
-  return mergedChecklist
+  if (!sharedText) {
+    return { checklistByLane: mergedChecklist }
+  }
+  return { checklistByLane: mergedChecklist, sharedChecklist: wrapUntrustedRepoReview(sharedText) }
 }
 
-function readChecklistByLane(laneNames, reviewCmd, repoPath) {
+function readChecklists(laneNames, reviewCmd, repoPath) {
   let checklistByLane = {}
   try {
     checklistByLane = checklistByLaneFrom(readFileSync(path.join(homedir(), '.claude', 'review-checklist.md'), 'utf8'), laneNames)
@@ -218,8 +208,9 @@ function main() {
     process.exit(2)
   }
   try {
-    const ruleLanes = selectRuleLanes({ changedFiles, ...readChangedLines(values['review-cmd'], values.repo), allLanes: Boolean(values['all-lanes']) })
-    process.stdout.write(`${JSON.stringify({ ...ruleLanes, checklistByLane: readChecklistByLane(ruleLanes.lanes, values['review-cmd'], values.repo) })}\n`)
+    const changedLines = readChangedLines(values['review-cmd'], values.repo)
+    const ruleLanes = selectRuleLanes({ changedFiles, changedLines, allLanes: Boolean(values['all-lanes']) })
+    process.stdout.write(`${JSON.stringify({ ...ruleLanes, ...readChecklists(reviewLaneNames, values['review-cmd'], values.repo) })}\n`)
   } catch (error) {
     process.stderr.write(`${error.message}\n`)
     process.exit(2)
