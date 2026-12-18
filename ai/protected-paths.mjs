@@ -17,6 +17,8 @@ export const protectedPaths = [
   { path: "~/.config/google-chrome", kind: "directory" },
   { path: "~/.config/chromium", kind: "directory" },
   { path: "~/.pki", kind: "directory" },
+  { path: ".env", kind: "file" },
+  { path: ".env.local", kind: "file" },
 ];
 
 export function buildClaudeProtectedReadRules() {

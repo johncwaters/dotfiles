@@ -69,8 +69,6 @@
       "Bash(git switch --discard-changes*)",
       "Bash(git restore *)",
       "Bash(git clean *)",
-      "Read(.env)",
-      "Read(.env.local)",
       "Bash(npm pub*)",
       "Bash(npm -* pub*)",
       "Bash(gh repo delete*)",
