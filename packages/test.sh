@@ -332,7 +332,7 @@ if [[ "${1:-}" == "-m" && "${2:-}" == "pip" && "${3:-}" == "install" ]]; then
   if [[ "$*" == *" --upgrade "* && -f "$DOTFILES_TEST_STATE/pip-upgrade-fails" ]]; then
     exit 1
   fi
-  if [[ "$*" == *" uv" && "$*" != *" --user "* \
+  if [[ "$*" == *" pyyaml" && "$*" != *" --user "* \
     && "$0" != "$HOME/.local/share/dotfiles/python-tools/"* ]]; then
     exit 1
   fi
@@ -469,11 +469,12 @@ mapPackageToCommands python3 "python3"
 
 mkdir -p "$stubState/pip-modules"
 printf 'ruff\n' > "$stubState/pip-modules/ruff"
+printf 'yaml\n' > "$stubState/pip-modules/pyyaml"
 printf 'uv\n' > "$stubState/pip-modules/uv"
 
 printf 'glissa\n' > "$stubState/npm-installed/glissa"
-printf 'postiz\n2.0.29\n' > "$stubState/npm-installed/postiz"
-printf '%s/.local/lib/python3/site-packages\n' "$sandbox" > "$stubState/pip-installed/pyyaml"
+printf '@qwen-code/qwen-code\n0.9.0\n' > "$stubState/npm-installed/@qwen-code%qwen-code"
+printf '%s/.local/lib/python3/site-packages\n' "$sandbox" > "$stubState/pip-installed/retired-module"
 : > "$stubState/pip-predates-break-system-packages"
 mkdir -p "$sandbox/.npm-global/lib/node_modules/@xai-official"
 
@@ -704,19 +705,17 @@ check "the npm prefix moves to the per account one" logHas "npm config set prefi
 check "~/.bashrc keeps ~/.local/bin on PATH" grep -q '\.local/bin' "$sandbox/.bashrc"
 check "~/.bashrc keeps the npm prefix on PATH" grep -q '\.npm-global/bin' "$sandbox/.bashrc"
 
-for wantedNpmPackage in @biomejs/biome @openai/codex mcp-remote typescript typescript-language-server; do
+for wantedNpmPackage in @ast-grep/napi @biomejs/biome @openai/codex mcp-remote postiz typescript typescript-language-server; do
   check "$wantedNpmPackage is installed globally" logHas "npm install -g $wantedNpmPackage"
 done
 check "the installed glissa runtime is never uninstalled" logLacks "uninstall -g glissa"
-check "a retired npm global is uninstalled" logHas "npm uninstall -g postiz"
-check "a retired pip package in the user site is uninstalled" test ! -e "$stubState/pip-installed/pyyaml"
+check "a retired npm global is uninstalled" logHas "npm uninstall -g @qwen-code/qwen-code"
 check "the retired @xai-official scope directory is removed" test ! -e "$sandbox/.npm-global/lib/node_modules/@xai-official"
-printf '/usr/lib/python3/dist-packages\n' > "$stubState/pip-installed/pyyaml"
 
 check "ruff is installed with noninteractive pip" logHas "pip install --quiet --no-input ruff"
-check "uv first uses noninteractive pip" logHas "pip install --quiet --no-input uv"
-check "uv retry uses noninteractive pip" \
-  logHas "pip install --quiet --no-input --user --break-system-packages uv"
+check "pyyaml first uses noninteractive pip" logHas "pip install --quiet --no-input pyyaml"
+check "pyyaml retry uses noninteractive pip" \
+  logHas "pip install --quiet --no-input --user --break-system-packages pyyaml"
 
 check "no command was refused for reaching outside the stubs" logLacks "sudo refused"
 check "systemd is never touched" logLacks "systemctl "
@@ -809,7 +808,6 @@ check "a profile that varies the groups exits clean" test "$workRunStatus" -eq 0
 check "the work profile installs biome through npm-globals" logHas "npm install -g @biomejs/biome"
 check "the work profile installs no system package" logLacks "install -y"
 check "the work profile installs no flatpak" logLacks "flatpak install"
-check "a retired pip package the system owns is left alone" test -e "$stubState/pip-installed/pyyaml"
 check "switching to work removes the personal MCP proxy" logHas "npm uninstall -g mcp-remote"
 check "the work profile skips casks without warning on linux" \
   outputMatches "$workRunOutput" '\[ -- \].*casks.*skipped, requires macOS'
@@ -952,6 +950,20 @@ check "a stale environment leading PATH reinstalls no Python" logLacks 'brew ins
 check "a stale environment leading PATH never blames the session PATH" \
   outputLacks "$leadingVenvRunOutput" 'open a new shell for PATH'
 check "a converge behind a stale environment on PATH exits clean" test "$leadingVenvRunStatus" -eq 0
+
+pipRetireRepo="$sandbox/pip-retire-repo"
+mkdir -p "$pipRetireRepo"
+ln -s "$repoRoot"/* "$pipRetireRepo/"
+rm -- "$pipRetireRepo/packages"
+cp -R "$topicDir" "$pipRetireRepo/packages"
+printf 'retired-module\n' > "$pipRetireRepo/packages/python-tools-remove.txt"
+ln -sfn "$pipRetireRepo" "$sandbox/.dotfiles"
+topicDir="$pipRetireRepo/packages" runInstall work > /dev/null || true
+check "a retired pip package in the user site is uninstalled" test ! -e "$stubState/pip-installed/retired-module"
+printf '/usr/lib/python3/dist-packages\n' > "$stubState/pip-installed/retired-module"
+topicDir="$pipRetireRepo/packages" runInstall work > /dev/null || true
+check "a retired pip package the system owns is left alone" test -e "$stubState/pip-installed/retired-module"
+ln -sfn "$repoRoot" "$sandbox/.dotfiles"
 
 touch "$stubState/gh-unauthed"
 unauthedRunStatus=0

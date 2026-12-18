@@ -19,6 +19,7 @@ question with nothing to fence; `test/enforce-spawn-model.test.mjs` pins the exc
 | `block-unfinished-stop.mjs` | Stop hook, one transcript pass: blocks a turn ending with uncommitted session edits and no /landing unless a Claude background launch is pending, and once per turn (tracked by its own feedback, since `stop_hook_active` is shared) a reply handing the carbon unit a command it could run | `test/block-unfinished-stop*.test.mjs` |
 | `engine-gate.mjs` | Stop hook that reviewing-prs registers from its frontmatter: blocks once a run that stops before launching qa-swarm or a lane agent | `test/engine-gate.test.mjs` |
 | `session-transcript.mjs`, `skill-run.mjs` | Shared event stream over Claude, Codex rollout, and agy transcripts for the workflow and Stop gates; guard-workflow loads it only on a call that reads the transcript, since importing TypeScript costs every Bash call | `test/guard-workflow.test.mjs` |
+| `check-finding-scope.mjs` | PostToolUse finding anchors | `test/check-finding-scope.test.mjs` |
 | `load-agents-md.mjs` | SessionStart and PostToolUse(Read) injection of AGENTS.md files a CLAUDE.md shadows (Claude Code 2.1.287 loads AGENTS.md only when no CLAUDE.md sits between it and the repo root) | `test/load-agents-md.test.mjs` |
 | `report-parked-branches.mjs` | SessionStart commit-ledger report | `test/report-parked-branches.test.mjs` |
 | `retro-reminder.mjs` | SessionEnd incident count and nudge; SessionStart unreviewed-retro report | `test/retro-reminder.test.mjs` |

@@ -26,14 +26,15 @@ capturingUiTestFiles=("$topicDir"/skills/capturing-ui/test/*.test.mjs)
 socialImagesTestFiles=("$topicDir"/skills/composing-social-images/test/*.test.mjs)
 animatingTestFiles=("$topicDir"/skills/animating/test/*.test.mjs)
 hudTestFiles=("$topicDir"/hud/test/*.test.mjs)
+whiteboardTestFiles=("$topicDir"/skills/drawing-whiteboards/test/*.test.ts)
 shepherdingTestFiles=("$topicDir"/skills/shepherding-prs/test/*.test.ts)
 workSkillTestFiles=("$repoRoot"/profiles/work/skills/*/test/*.test.ts)
 shopt -u nullglob
 maxConcurrentTestFiles="$(node -p 'String(Math.max(1, Math.min(4, os.availableParallelism() - 1)))')"
 check "all behavior test groups are present" \
-  test "$((${#hookTestFiles[@]} > 0 && ${#workflowTestFiles[@]} > 0 && ${#commitTestFiles[@]} > 0 && ${#retroTestFiles[@]} > 0 && ${#releaseTestFiles[@]} > 0 && ${#specTestFiles[@]} > 0 && ${#capturingUiTestFiles[@]} > 0 && ${#socialImagesTestFiles[@]} > 0 && ${#animatingTestFiles[@]} > 0 && ${#hudTestFiles[@]} > 0 && ${#shepherdingTestFiles[@]} > 0 && ${#workSkillTestFiles[@]} > 0))" -eq 1
-if ((${#hookTestFiles[@]} > 0 && ${#workflowTestFiles[@]} > 0 && ${#commitTestFiles[@]} > 0 && ${#retroTestFiles[@]} > 0 && ${#releaseTestFiles[@]} > 0 && ${#capturingUiTestFiles[@]} > 0 && ${#socialImagesTestFiles[@]} > 0 && ${#animatingTestFiles[@]} > 0 && ${#hudTestFiles[@]} > 0 && ${#shepherdingTestFiles[@]} > 0)); then
-  check "hook, workflow, landing, running-retros, releasing, capturing-ui, composing-social-images, animating, hud, and shepherding-prs behavior tests pass" node --test --test-concurrency="$maxConcurrentTestFiles" "${hookTestFiles[@]}" "${workflowTestFiles[@]}" "${commitTestFiles[@]}" "${retroTestFiles[@]}" "${releaseTestFiles[@]}" "${capturingUiTestFiles[@]}" "${socialImagesTestFiles[@]}" "${animatingTestFiles[@]}" "${hudTestFiles[@]}" "${shepherdingTestFiles[@]}"
+  test "$((${#hookTestFiles[@]} > 0 && ${#workflowTestFiles[@]} > 0 && ${#commitTestFiles[@]} > 0 && ${#retroTestFiles[@]} > 0 && ${#releaseTestFiles[@]} > 0 && ${#specTestFiles[@]} > 0 && ${#capturingUiTestFiles[@]} > 0 && ${#socialImagesTestFiles[@]} > 0 && ${#animatingTestFiles[@]} > 0 && ${#hudTestFiles[@]} > 0 && ${#whiteboardTestFiles[@]} > 0 && ${#shepherdingTestFiles[@]} > 0 && ${#workSkillTestFiles[@]} > 0))" -eq 1
+if ((${#hookTestFiles[@]} > 0 && ${#workflowTestFiles[@]} > 0 && ${#commitTestFiles[@]} > 0 && ${#retroTestFiles[@]} > 0 && ${#releaseTestFiles[@]} > 0 && ${#capturingUiTestFiles[@]} > 0 && ${#socialImagesTestFiles[@]} > 0 && ${#animatingTestFiles[@]} > 0 && ${#hudTestFiles[@]} > 0 && ${#whiteboardTestFiles[@]} > 0 && ${#shepherdingTestFiles[@]} > 0)); then
+  check "hook, workflow, landing, running-retros, releasing, capturing-ui, composing-social-images, animating, hud, drawing-whiteboards, and shepherding-prs behavior tests pass" node --test --test-concurrency="$maxConcurrentTestFiles" "${hookTestFiles[@]}" "${workflowTestFiles[@]}" "${commitTestFiles[@]}" "${retroTestFiles[@]}" "${releaseTestFiles[@]}" "${capturingUiTestFiles[@]}" "${socialImagesTestFiles[@]}" "${animatingTestFiles[@]}" "${hudTestFiles[@]}" "${whiteboardTestFiles[@]}" "${shepherdingTestFiles[@]}"
 fi
 check "auditing-brand census tests pass" node --test "$topicDir/skills/auditing-brand/test/census.test.ts"
 check "securing-browser-code check tests pass" node --test "$topicDir/skills/securing-browser-code/test/check.test.ts"
