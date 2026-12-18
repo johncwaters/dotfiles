@@ -9,6 +9,16 @@ Int and speed 1 (low) to 10 (high). Cost is list API price, USD per 1M tokens in
 | `sonnet` (claude-sonnet-5-5) | 8 | 8 | 2 / 10 | Agent `model=sonnet`; `settings.base.json` pins the alias via `ANTHROPIC_DEFAULT_SONNET_MODEL`, since Claude Code 2.1.284 still resolves it to claude-sonnet-5 | Rule 2 downgrade only |
 | `haiku` (claude-haiku-5-5) | 5 | 10 | 0.10 / 0.50 (0.50 / 2.50 past 100K-token prompts) | Agent `model=haiku`; `settings.base.json` pins the alias via `ANTHROPIC_DEFAULT_HAIKU_MODEL`, so a Claude Code alias change cannot move it off the evaluated model | Rule 2 floor |
 
+agy / Gemini rows verified live 2026-12-18 via `agy models`:
+
+| Model | Access | Use for |
+|---|---|---|
+| `Gemini Neon (Medium)` (`gemini-4-neon-medium`) | Default agy session model; `invoke_subagent` `Model` | Main loop; default agy coding tier |
+| `Gemini Neon (High)` / `(XHigh)` (`gemini-4-neon-high`, `gemini-4-neon-xhigh`) | `invoke_subagent` `Model` | High-stakes judgment, security review, or complex debugging |
+| `Gemini Carbon (Medium)` (`gemini-4-carbon-medium`) | `invoke_subagent` `Model` | Frontier alternative when Neon is rate-limited |
+| `Gemini Hydrogen (Medium)` (`gemini-4-hydrogen-medium`) | `invoke_subagent` `Model` | Simple, checkable one-shot slices |
+| `pro` / `flash` / `flash_lite` / `inherit` | `run_workflow` `agent(model=...)` | `claude-workflow.py` maps `opus`/`fable` -> `pro`, `sonnet` -> `flash`, `haiku` -> `flash_lite`, default `inherit` |
+
 The table is a map, not a gate: an unlisted model is routable under rule 1b when you name why and its id verifiably works.
 
 First ask whether a model is needed at all: grep, sed, scripts, SQL, formatters, linters, type checkers, and `git log` are free and cannot hallucinate. Spend a model on judgment only.

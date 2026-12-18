@@ -4,6 +4,26 @@ import os
 
 HOST_PATH = os.path.expanduser("~/.claude/workflows/agy/host.mjs")
 HOST_LINE_LIMIT_BYTES = 64 * 1024 * 1024
+AGY_MODEL_BY_CLAUDE_TIER = {
+    "haiku": "flash_lite",
+    "sonnet": "flash",
+    "opus": "pro",
+    "fable": "pro",
+    "flash_lite": "flash_lite",
+    "flash": "flash",
+    "pro": "pro",
+    "inherit": "inherit",
+}
+
+
+def resolve_lane_model(requested_model):
+    if not isinstance(requested_model, str) or not requested_model:
+        return "inherit"
+    mapped_model = AGY_MODEL_BY_CLAUDE_TIER.get(requested_model)
+    if mapped_model is not None:
+        return mapped_model
+    log(f"unmapped workflow model {requested_model!r}; falling back to inherit")
+    return "inherit"
 
 
 async def send_to_host(host, message):
@@ -13,8 +33,14 @@ async def send_to_host(host, message):
 
 async def answer_agent_request(host, request):
     lane_type = request.get("agentType") or "self"
+    lane_model = resolve_lane_model(request.get("model"))
     try:
-        lane_result = await agent(request["prompt"], schema=request.get("schema") or {"type": "string"}, type_name=lane_type)
+        lane_result = await agent(
+            request["prompt"],
+            schema=request.get("schema") or {"type": "string"},
+            type_name=lane_type,
+            model=lane_model,
+        )
     except Exception as lane_failure:
         log(f"{lane_type} agent failed: {lane_failure}")
         await send_to_host(host, {"id": request["id"], "ok": False})

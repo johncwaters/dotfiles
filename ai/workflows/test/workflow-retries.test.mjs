@@ -54,6 +54,10 @@ for (const workflowFileName of workflowFileNames) {
   })
 }
 
+const claudeWorkflowSource = fs.readFileSync(path.join(workflowDirectory, 'agy', 'claude-workflow.py'), 'utf8')
+const agyModelMapMatch = claudeWorkflowSource.match(/AGY_MODEL_BY_CLAUDE_TIER\s*=\s*\{([\s\S]*?)\}/)
+const mappedAgyModels = new Set([...(agyModelMapMatch?.[1] ?? '').matchAll(/"([^"]+)"\s*:/g)].map((match) => match[1]))
+
 for (const workflowFileName of workflowFileNames) {
   test(`${workflowFileName} sends agy the same agent calls through the host channel and still returns`, async () => {
     const workflowArgs = workflowArgsByFileName[workflowFileName]
@@ -61,9 +65,14 @@ for (const workflowFileName of workflowFileNames) {
     const { agentRequests, doneMessage, exitCode } = await runWorkflowThroughAgyHost(workflowFileName, workflowArgs)
     assert.equal(exitCode, 0)
     assert.ok(doneMessage, 'the host exited without sending done, so agy would report the workflow as failed')
-    const hostCallKeys = agentRequests.map((request) => JSON.stringify([request.prompt, request.agentType, request.schema])).sort()
-    const inProcessCallKeys = inProcessCalls.map((agentCall) => JSON.stringify([agentCall.prompt, agentCall.options?.agentType ?? null, agentCall.options?.schema ?? null])).sort()
+    const hostCallKeys = agentRequests.map((request) => JSON.stringify([request.prompt, request.agentType, request.schema, request.model])).sort()
+    const inProcessCallKeys = inProcessCalls.map((agentCall) => JSON.stringify([agentCall.prompt, agentCall.options?.agentType ?? null, agentCall.options?.schema ?? null, agentCall.options?.model ?? null])).sort()
     assert.deepEqual(hostCallKeys, inProcessCallKeys)
+    for (const request of agentRequests) {
+      if (request.model !== null) {
+        assert.ok(mappedAgyModels.has(request.model), `${workflowFileName} pinned unmapped agy model ${request.model}`)
+      }
+    }
   })
 }
 

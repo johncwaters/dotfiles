@@ -27,7 +27,7 @@ function channelBindings(send) {
     agent: (prompt, options = {}) => new Promise((resolve) => {
       const requestId = nextRequestId++
       resolveByRequestId.set(requestId, resolve)
-      send({ op: 'agent', id: requestId, prompt, agentType: options.agentType ?? null, schema: options.schema ?? null })
+      send({ op: 'agent', id: requestId, prompt, agentType: options.agentType ?? null, schema: options.schema ?? null, model: options.model ?? null })
     }),
     parallel: (tasks) => Promise.all(tasks.map((task) => Promise.resolve().then(task).catch(() => null))),
     phase: (phaseName) => send({ op: 'phase', name: phaseName }),
