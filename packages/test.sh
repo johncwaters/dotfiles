@@ -642,6 +642,29 @@ printf '2\n' > "$stubState/npm-cut-downloads"
 cutDownloadOutput="$(DOTFILES_UPGRADE=all runUpgradeInstall)" || true
 check "an npm platform package that stays cut is warned about by name" \
   outputMatches "$cutDownloadOutput" '\[warn\].*typescript.*failed optional dependency @platform/binary'
+: > "$commandLog"
+runUpgradeInstall > /dev/null
+check "the next plain converge reinstalls the cut npm package at the same version" \
+  test "$(countLogLines '^npm install -g typescript@1\.3\.0 ')" -eq 1
+: > "$commandLog"
+runUpgradeInstall > /dev/null
+check "a repaired npm package is not installed again" logLacks 'npm install -g typescript'
+incompleteTypescriptPath="$upgradeHome/.local/state/dotfiles/npm-typescript-incomplete-pending"
+printf '1.3.0\n' > "$incompleteTypescriptPath"
+printf '2\n' > "$stubState/npm-cut-downloads"
+DOTFILES_UPGRADE=all runUpgradeInstall > /dev/null || true
+check "a repair cut again during an upgrade stays a failed upgrade" grep -q '^npm typescript 1\.3\.0 ' "$upgradeFailedPath"
+check "a repair cut again stays owed" grep -qx '1.3.0' "$incompleteTypescriptPath"
+printf '{"typescript":{"current":"1.3.0","latest":"1.4.0"}}\n' > "$stubState/npm-outdated.json"
+: > "$commandLog"
+DOTFILES_UPGRADE=all runUpgradeInstall > /dev/null
+check "a newer release replaces a cut npm package" logHas 'npm install -g typescript@1.4.0'
+check "a replaced npm package is owed nothing" test ! -e "$incompleteTypescriptPath"
+printf '1.3.0\n' > "$incompleteTypescriptPath"
+: > "$commandLog"
+runUpgradeInstall > /dev/null
+check "a package moved past its cut version is not downgraded" logLacks 'npm install -g typescript'
+check "a package moved past its cut version is owed nothing" test ! -e "$incompleteTypescriptPath"
 printf 'typescript\n1.2.0\n' > "$stubState/npm-installed/typescript"
 printf '{"typescript":{"current":"1.2.0","latest":"1.3.0"}}\n' > "$stubState/npm-outdated.json"
 printf '1.2.0\n' > "$stubState/npm-dist-tag-latest"

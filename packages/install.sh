@@ -437,6 +437,14 @@ npmPackageIsInstalled() {
   [[ -n "${installedNpmPackages[$wantedName]+installed}" ]]
 }
 
+incompleteNpmInstallStateName() {
+  printf 'npm-%s-incomplete-pending\n' "${1//\//%}"
+}
+
+listedNpmPackageVersion() {
+  listGlobalNpmPackages | awk -F '\t' -v wantedName="$1" '$1 == wantedName { print $2 }'
+}
+
 installNpmGlobalEntry() {
   local packageEntry="$1"
   local installedVersion="${2:-}"
@@ -445,7 +453,9 @@ installNpmGlobalEntry() {
   local packageSource
   local installLog
   local failureReason
+  local incompleteStateName
   packageName="$(npmPackageName "$packageEntry")"
+  incompleteStateName="$(incompleteNpmInstallStateName "$packageName")"
   packageSource="$(npmPackageSource "$packageEntry")"
   local installDescription="npm install -g $packageSource"
   if [[ -n "$installedVersion" ]]; then
@@ -457,7 +467,13 @@ installNpmGlobalEntry() {
   if installGlobalNpmPackage "$packageSource" > "$installLog" 2>&1; then
     rm -f -- "$installLog"
     noteInstalled "$packageName" "installed"
+    if readDotfilesState "$incompleteStateName" > /dev/null; then
+      clearDotfilesState "$incompleteStateName"
+    fi
     return 0
+  fi
+  if grep -q '^failed optional dependency ' "$installLog"; then
+    writeDotfilesState "$incompleteStateName" "$(listedNpmPackageVersion "$packageName")"
   fi
   # A package published for one platform only is a fact about the package, not a failure.
   if grep -q "EBADPLATFORM" "$installLog"; then
@@ -530,6 +546,30 @@ upgradeNpmGlobal() {
   recordFailedUpgradeAlreadyWarned npm "$packageName" "$installedVersion" "$availableVersion"
 }
 
+repairIncompleteNpmInstall() {
+  local packageEntry="$1"
+  local incompleteVersion="$2"
+  local packageName
+  local packageSource
+  local recordedVersion
+  packageName="$(npmPackageName "$packageEntry")"
+  recordedVersion="$(readDotfilesState "$(incompleteNpmInstallStateName "$packageName")")" || return 0
+  [[ "$recordedVersion" == "$incompleteVersion" ]] || return 0
+  if [[ "${installedNpmPackages[$packageName]}" != "$incompleteVersion" ]]; then
+    clearDotfilesState "$(incompleteNpmInstallStateName "$packageName")"
+    return 0
+  fi
+  packageSource="$(npmPackageSource "$packageEntry")"
+  if [[ "$packageSource" == "$packageName"* ]]; then
+    packageSource="$packageName@$incompleteVersion"
+  fi
+  if installNpmGlobalEntry "$packageEntry" "$incompleteVersion" "$packageSource"; then
+    return 0
+  fi
+  [[ -n "${DOTFILES_UPGRADE:-}" ]] || return 0
+  recordFailedUpgradeAlreadyWarned npm "$packageName" "$incompleteVersion" "$incompleteVersion"
+}
+
 ensureNpmGlobals() {
   local summaryLabel="$1"
   shift
@@ -539,6 +579,7 @@ ensureNpmGlobals() {
   local packageName
   local minimumVersion
   local installedVersion
+  local incompleteVersion
   if ((${#wantedEntries[@]} == 0)); then
     noteWarned "$summaryLabel" "no packages listed"
     return 0
@@ -555,7 +596,11 @@ ensureNpmGlobals() {
       pendingEntries+=("$packageEntry")
       continue
     fi
+    incompleteVersion="$(readDotfilesState "$(incompleteNpmInstallStateName "$packageName")")" || incompleteVersion=""
     upgradeNpmGlobal "$packageName" "${installedNpmPackages[$packageName]}"
+    if [[ -n "$incompleteVersion" ]]; then
+      repairIncompleteNpmInstall "$packageEntry" "$incompleteVersion"
+    fi
   done
   if ((${#pendingEntries[@]} == 0)); then
     notePresent "$summaryLabel" "all ${#wantedEntries[@]} present"
