@@ -7,6 +7,7 @@ import { hasGeneratedHeader, isSizeExemptPath, isTestPath, lineCountOf } from ".
 import { biomeCmd, npmGlobalRoots, pythonToolCommand } from "./validate-file.mjs";
 
 const OXLINT_CONFIG_PATH = path.join(import.meta.dirname, "..", "lint", "oxlint.json");
+const PROCESS_TREE_RUNNER = path.join(import.meta.dirname, "run-process-tree.mjs");
 const TYPE_CHECKER_MEMORY_LIMIT = "1GiB";
 const MAX_ENGINE_OUTPUT_BYTES = 512 * 1024 * 1024;
 const COMPONENT_EXTENSIONS = new Set([".astro", ".vue", ".svelte"]);
@@ -56,7 +57,7 @@ function oxlintInstallation() {
   const packageRoot = npmGlobalRoots().find((globalRoot) => fs.existsSync(path.join(globalRoot, "oxlint", "bin", "oxlint")));
   if (!packageRoot) return null;
   return {
-    command: [process.execPath, path.join(packageRoot, "oxlint", "bin", "oxlint")],
+    command: [process.execPath, PROCESS_TREE_RUNNER, process.execPath, path.join(packageRoot, "oxlint", "bin", "oxlint")],
     typeCheckerPath: path.join(packageRoot, "oxlint-tsgolint", "bin", "tsgolint.js"),
   };
 }
@@ -111,7 +112,7 @@ function biomeRun({ root, files, timeoutMs }) {
     engine: "Biome",
     root,
     timeoutMs,
-    command: [...command, "lint", "--reporter=json", "--max-diagnostics=none", "--no-errors-on-unmatched", ...files],
+    command: [...command, "lint", "--reporter=json", "--max-diagnostics=none", "--no-errors-on-unmatched", "--", ...files],
     findingsOf: ({ diagnostics }) => diagnostics
       .filter(({ category, severity }) => category?.startsWith("lint/") && severity !== "info")
       .map(({ category, location, message }) => ({ rule: category, path: location.path, line: location.start?.line ?? 1, message }))

@@ -115,6 +115,16 @@ export function askPreToolUse(reason) {
   decidePreToolUse("ask", reason);
 }
 
+export function emitPostToolText(text, { result: toolOutput }) {
+  if (payloadAgent === "agy") {
+    const canAppend = text !== "" && typeof toolOutput === "string";
+    process.stdout.write(JSON.stringify(canAppend ? { overwriteResult: `${toolOutput}\n\n${text}` } : {}));
+    return;
+  }
+  if (!text) return;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } }));
+}
+
 export function emitSessionStartText(text, agent = payloadAgent) {
   if (!text) return;
   if (agent === "agy") {

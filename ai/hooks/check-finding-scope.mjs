@@ -86,8 +86,10 @@ function normalizeFilePath(filePath, workingDirectory) {
   return relativePath.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
+const UNTRUSTED_REPOSITORY_OPTIONS = ["-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"];
+
 export function runGit(workingDirectory, argumentsList) {
-  const processResult = spawnSync("git", argumentsList, {
+  const processResult = spawnSync("git", [...UNTRUSTED_REPOSITORY_OPTIONS, ...argumentsList], {
     cwd: workingDirectory,
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,

@@ -25,6 +25,8 @@ question with nothing to fence; `test/enforce-spawn-model.test.mjs` pins the exc
 | `retro-reminder.mjs` | SessionEnd incident count and nudge; SessionStart unreviewed-retro report | `test/retro-reminder.test.mjs` |
 | `growth-rules.mjs` | The else, useEffect, button-label, fixed-sleep, suppression, comment, name, file-size, and function-size rules; comments, names, and sizes judge only files `repo-ownership.mjs` calls owned, since foreign repos keep their own conventions | `test/block-*.test.mjs` |
 | `edit-judge.mjs` | PreToolUse edit guard running every growth rule and both validators in one process, since Node startup is most of a hook's cost | `test/block-*.test.mjs` |
+| `note-lint.mjs` | PostToolUse lint notes on the lines an edit changed, advice only because half-finished code must stay writable | `test/note-lint.test.mjs` |
+| `run-process-tree.mjs` | Runs Oxlint so that stopping it stops its type checker too, which otherwise outlives a timeout and keeps its memory; it stays in the caller's process group, so cancelling the caller stops it as well | `test/note-lint.test.mjs` |
 | `size-scanner.mjs` | File-size scanner and the test and generated paths exempt from size; function size comes from `lint-engines.mjs` at edit time and from the one lint run per tree at the stamp, so it is not measured twice | `test/block-size.test.mjs` |
 | `empty-catch.mjs` | Finds empty `catch` blocks and empty promise `.catch` handlers for the suppression scanner | `test/block-suppressions.test.mjs` |
 | `name-scanner.mjs` | Vague-name scanner for JS, TS and Python | `test/block-vague-names.test.mjs` |
