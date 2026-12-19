@@ -23,8 +23,10 @@ question with nothing to fence; `test/enforce-spawn-model.test.mjs` pins the exc
 | `load-agents-md.mjs` | SessionStart and PostToolUse(Read) injection of AGENTS.md files a CLAUDE.md shadows (Claude Code 2.1.287 loads AGENTS.md only when no CLAUDE.md sits between it and the repo root) | `test/load-agents-md.test.mjs` |
 | `report-parked-branches.mjs` | SessionStart commit-ledger report | `test/report-parked-branches.test.mjs` |
 | `retro-reminder.mjs` | SessionEnd incident count and nudge; SessionStart unreviewed-retro report | `test/retro-reminder.test.mjs` |
-| `growth-rules.mjs` | The else, useEffect, button-label, fixed-sleep, suppression, comment, and name rules; comments and names judge only files `repo-ownership.mjs` calls owned, since foreign repos keep their own conventions | `test/block-*.test.mjs` |
+| `growth-rules.mjs` | The else, useEffect, button-label, fixed-sleep, suppression, comment, name, file-size, and function-size rules; comments, names, and sizes judge only files `repo-ownership.mjs` calls owned, since foreign repos keep their own conventions | `test/block-*.test.mjs` |
 | `edit-judge.mjs` | PreToolUse edit guard running every growth rule and both validators in one process, since Node startup is most of a hook's cost | `test/block-*.test.mjs` |
+| `size-scanner.mjs` | File-size scanner and the test and generated paths exempt from size; function size comes from `lint-engines.mjs` at edit time and from the one lint run per tree at the stamp, so it is not measured twice | `test/block-size.test.mjs` |
+| `empty-catch.mjs` | Finds empty `catch` blocks and empty promise `.catch` handlers for the suppression scanner | `test/block-suppressions.test.mjs` |
 | `name-scanner.mjs` | Vague-name scanner for JS, TS and Python | `test/block-vague-names.test.mjs` |
 | `comment-scanner.mjs` | Shared comment, else, useEffect, fixed-sleep, button-label, and suppression scanners | `test/block-comments.test.mjs`, `test/block-button-labels.test.mjs`, `test/block-else.test.mjs`, `test/block-use-effect.test.mjs`, `test/block-fixed-sleep.test.mjs`, `test/block-suppressions.test.mjs` |
 | `edit-replay.mjs` | Shared Edit and MultiEdit reconstruction | `test/validate-file.test.mjs`, `test/block-comments.test.mjs` |
@@ -47,7 +49,7 @@ so it is also wired in `ai/codex-hooks.base.json` and `ai/agy-hooks.base.json` o
 - Keep decisions in PreToolUse because PostToolUse cannot undo written bytes.
 - Keep source ASCII and character detection numeric; earlier edits introduced literal NUL/control bytes.
 - Keep validation synchronous and limited to Node built-ins and shared hook helpers because it runs on every write.
-- Gate syntax with formatters, never lint or type checks, so valid code remains writable; diagnostic harvesting must never overturn a denial.
+- Gate syntax with formatters, never lint or type checks, so valid code remains writable (function size excepted, since a finished oversized function is costly to undo); diagnostic harvesting must never overturn a denial.
 - Compile workflow bodies without calling them: top-level returns are legal there, and textual wrappers can be escaped by the body's brackets.
 - Preserve real basenames for parser input because names such as `tsconfig.json` select JSONC parsing.
 - Deny instruction-file growth rather than size so oversized files can shrink; nested instructions load on demand and stay uncapped.

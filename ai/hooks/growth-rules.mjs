@@ -4,8 +4,10 @@ import {
   scanStatefulButtonLines, scanSuppressionLines, scanUseEffectLines, statefulButtonReason, suppressionSyntaxFor,
   syntaxFor, useEffectSyntaxFor,
 } from "./comment-scanner.mjs";
+import { functionSizeSyntaxFor, scanExcessFunctionLines } from "./lint-engines.mjs";
 import { namingSyntaxFor, scanVagueNameLines } from "./name-scanner.mjs";
 import { isPathOwned } from "./repo-ownership.mjs";
+import { fileSizeSyntaxFor, scanExcessFileLines } from "./size-scanner.mjs";
 
 function shownSample(sample) {
   return sample.trim().slice(0, 100);
@@ -67,7 +69,7 @@ export const GROWTH_RULES = [
     title: "Suppression guard",
     syntaxFor: suppressionSyntaxFor,
     scanLines: scanSuppressionLines,
-    why: (addedCount) => `it adds ${addedCount} net-new check suppression(s), empty catch block(s), or focused or skipped test(s)`,
+    why: (addedCount) => `it adds ${addedCount} net-new check suppression(s), empty catch handler(s), or focused or skipped test(s)`,
     fixLines: [
       "Fix: find the root cause of the lint, type, or test failure and fix it instead of silencing the check; handle, report, or rethrow a caught error.",
       "A workaround a real upstream blocker forces passes when the suppression's own line links the upstream issue (an http(s) URL) and names the removal trigger.",
@@ -98,6 +100,33 @@ export const GROWTH_RULES = [
       "Destructured names pass, since they mirror the source's own field names.",
     ],
   },
+  {
+    name: "fileLength",
+    title: "File-size guard",
+    syntaxFor: fileSizeSyntaxFor,
+    scanLines: scanExcessFileLines,
+    isOwnedOnly: true,
+    hasMeasuredSamples: true,
+    why: (addedCount) => `it adds ${addedCount} net-new line(s) past the file limit`,
+    fixLines: [
+      "Fix: move one whole responsibility into its own file, named for what it does; numbered or leftover pieces only hide the size.",
+      "An oversized file may shrink or stay the same size; tests and generated files are exempt.",
+    ],
+  },
+  {
+    name: "functionLength",
+    title: "Function-size guard",
+    syntaxFor: functionSizeSyntaxFor,
+    scanLines: scanExcessFunctionLines,
+    isOwnedOnly: true,
+    isEditOnly: true,
+    hasMeasuredSamples: true,
+    why: (addedCount) => `it grows functions by ${addedCount} past the limit of 60 lines, or 50 statements in Python`,
+    fixLines: [
+      "Fix: extract a step that has its own name and few inputs; a helper that needs most of the caller's locals is the wrong cut.",
+      "An oversized function may shrink or stay the same size; tests and generated files are exempt.",
+    ],
+  },
 ];
 
 export function isRuleInScope(rule, filePath) {
@@ -106,5 +135,5 @@ export function isRuleInScope(rule, filePath) {
 
 export function growthReasonLines(rule, addedCount, samples) {
   const showSample = rule.showSample ?? shownSample;
-  return [`Why: ${rule.why(addedCount)}:`, ...samples.slice(0, 3).map((sample) => `  ${showSample(sample)}`), ...rule.fixLines];
+  return [`Why: ${rule.why(addedCount)}:`, ...[...new Set(samples)].slice(0, 3).map((sample) => `  ${showSample(sample)}`), ...rule.fixLines];
 }

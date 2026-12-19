@@ -75,6 +75,12 @@ Names read as natural language in domain words: booleans as `is`/`has`/`can`/`sh
 `ai/hooks/name-scanner.mjs` flags vague names in owned repos; elsewhere the rule still binds what you write.
 </code_style_naming>
 
+<code_limits>
+At most 500 lines per file, 60 per function, 4 nested blocks, complexity 15; no floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
+In owned code `ai/hooks/growth-rules.mjs` and the review stamp refuse these; elsewhere they are strong advice, below the repo's own conventions.
+Give every retry, poll, and paging loop a cap or deadline; only the `code` review lane checks that one.
+</code_limits>
+
 <ui_button_labels>
 A button's label never carries state: no progress words, counts, data, outcome variants, or toggled text. Progress shows as a disabled control with a sibling spinner or status text, never inside the button; this binds every action control, mockups included.
 `ai/hooks/growth-rules.mjs` denies an edit that adds a stateful label.

@@ -1,6 +1,9 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { isPathOwned } from "./repo-ownership.mjs";
+import { hasGeneratedHeader, isSizeExemptPath, isTestPath, lineCountOf } from "./size-scanner.mjs";
 import { biomeCmd, npmGlobalRoots, pythonToolCommand } from "./validate-file.mjs";
 
 const OXLINT_CONFIG_PATH = path.join(import.meta.dirname, "..", "lint", "oxlint.json");
@@ -10,10 +13,13 @@ const COMPONENT_EXTENSIONS = new Set([".astro", ".vue", ".svelte"]);
 const SCRIPT_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ...COMPONENT_EXTENSIONS]);
 const TEMPLATE_BLIND_RULE_PATTERN = /\/(?:noUnusedVariables|noUnusedImports|useConst|useImportType)$/;
 const PYTHON_EXTENSIONS = new Set([".py"]);
-const TEST_PATH_PATTERN = /(?:^|\/)(?:tests?|__tests__|spec|e2e)\/|[._-](?:test|spec)\.[^/]+$|(?:^|\/)(?:test_[^/]*|conftest)\.py$/;
+const FUNCTION_SIZE_RULES = new Set(["eslint(max-lines-per-function)", "PLR0915"]);
+const MIN_OVERSIZED_FUNCTION_LINES = 51;
+const EDIT_TIMEOUT_MS = 3000;
+export const UNPARSED_RULE = "invalid-syntax";
 const BIOME_CONFIG_NAMES = ["biome.json", "biome.jsonc", ".biome.json", ".biome.jsonc"];
 const RUFF_CONFIG_NAMES = ["ruff.toml", ".ruff.toml"];
-const PYTHON_LIMIT_RULES = "C901,PLR0912,PLR1702,BLE001,S110,S112,E722,RUF006,ASYNC";
+const PYTHON_LIMIT_RULES = "C901,PLR0912,PLR0915,PLR1702,BLE001,S110,S112,E722,RUF006,ASYNC";
 const PYTHON_GENERAL_RULES = "F,E4,E7,E9,B,ANN,PLR0913";
 
 const LINTER_CONFIG_NAMES = new Set([...BIOME_CONFIG_NAMES, ...RUFF_CONFIG_NAMES, "pyproject.toml", "ty.toml"]);
@@ -34,10 +40,6 @@ function hasExtension(filePath, extensions) {
 
 export function isLintablePath(filePath) {
   return hasExtension(filePath, SCRIPT_EXTENSIONS) || hasExtension(filePath, PYTHON_EXTENSIONS);
-}
-
-export function isTestPath(filePath) {
-  return TEST_PATH_PATTERN.test(filePath);
 }
 
 function hasAnyFile(root, fileNames) {
@@ -88,7 +90,7 @@ function oxlintRun({ root, targets, isTypeAware, timeoutMs }) {
     command: [...installation.command, ...generalRules, ...typeAware, "-c", OXLINT_CONFIG_PATH, "--disable-nested-config", "--no-error-on-unmatched-pattern", "-f", "json", "--", ...targets],
     environment: { OXLINT_TSGOLINT_PATH: installation.typeCheckerPath, GOMEMLIMIT: TYPE_CHECKER_MEMORY_LIMIT },
     findingsOf: ({ diagnostics }) => diagnostics.map((diagnostic) => ({
-      rule: diagnostic.code ?? "invalid-syntax", path: diagnostic.filename, line: diagnostic.labels[0]?.span.line ?? 1,
+      rule: diagnostic.code ?? UNPARSED_RULE, path: diagnostic.filename, line: diagnostic.labels[0]?.span.line ?? 1,
       message: diagnostic.code === REJECTED_TYPE_CONFIG_RULE ? `${diagnostic.message}: ${diagnostic.help}` : diagnostic.message,
     })),
   }));
@@ -128,7 +130,7 @@ function ruffRun({ root, files, timeoutMs, rules }) {
     timeoutMs,
     command: [...pythonToolCommand("ruff"), "check", "--no-cache", ...ruleArguments, "--output-format=json", "--", ...files],
     findingsOf: (diagnostics) => diagnostics
-      .map(({ code, filename, location, message }) => ({ rule: code ?? "invalid-syntax", path: path.relative(root, filename), line: location.row, message }))
+      .map(({ code, filename, location, message }) => ({ rule: code ?? UNPARSED_RULE, path: path.relative(root, filename), line: location.row, message }))
       .filter((finding) => !finding.rule.startsWith("ANN") || !isTestPath(finding.path)),
   });
 }
@@ -172,11 +174,41 @@ function pythonRuns(request, files) {
   return [...ruffRuns(request, presentPaths(request.root, files)), ...types];
 }
 
+function isCountedFinding(root, { rule, path: filePath }) {
+  if (!FUNCTION_SIZE_RULES.has(rule)) return true;
+  return !isSizeExemptPath(filePath) && !hasGeneratedHeader(fs.readFileSync(path.join(root, filePath), "utf8"));
+}
+
+function withWeight(finding) {
+  if (!FUNCTION_SIZE_RULES.has(finding.rule)) return { ...finding, weight: 1 };
+  const [measured, limit] = finding.message.match(/\d+/g).slice(-2).map(Number);
+  return { ...finding, weight: measured - limit };
+}
+
 export function lintFindings({ root, files, targets, isTypeAware, timeoutMs }) {
   const request = { root, targets, isTypeAware, timeoutMs };
   const engineRuns = [
     ...scriptRuns(request, files.filter((filePath) => hasExtension(filePath, SCRIPT_EXTENSIONS))),
     ...pythonRuns(request, files.filter((filePath) => hasExtension(filePath, PYTHON_EXTENSIONS))),
   ];
-  return { findings: engineRuns.flatMap(({ findings }) => findings), unjudged: engineRuns.flatMap(({ unjudged }) => unjudged) };
+  return { findings: engineRuns.flatMap(({ findings }) => findings).filter((finding) => isCountedFinding(root, finding)).map(withWeight), unjudged: engineRuns.flatMap(({ unjudged }) => unjudged) };
+}
+
+export function functionSizeSyntaxFor(filePath) {
+  return isLintablePath(filePath) && !isSizeExemptPath(filePath) && isPathOwned(path.resolve(filePath)) ? { filePath } : null;
+}
+
+export function scanExcessFunctionLines(content, { filePath }) {
+  if (lineCountOf(content) < MIN_OVERSIZED_FUNCTION_LINES) return [];
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "function-size-"));
+  try {
+    const fileName = path.basename(filePath);
+    fs.writeFileSync(path.join(directory, fileName), content);
+    const { findings, unjudged } = lintFindings({ root: directory, files: [fileName], isTypeAware: false, timeoutMs: EDIT_TIMEOUT_MS });
+    if (unjudged.length > 0) throw new Error(unjudged[0].explanation);
+    if (findings.some(({ rule }) => rule === UNPARSED_RULE)) throw new Error(`${fileName} does not parse, so its functions cannot be measured`);
+    return findings.filter(({ rule }) => FUNCTION_SIZE_RULES.has(rule)).flatMap(({ message, weight }) => Array(weight).fill(message));
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 }

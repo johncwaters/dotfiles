@@ -3,6 +3,7 @@ import path from "node:path";
 import { commentLinesOnlyInAfter } from "./comment-scanner.mjs";
 import { growthReasonLines, GROWTH_RULES, isRuleInScope } from "./growth-rules.mjs";
 
+const STAMP_RULES = GROWTH_RULES.filter((rule) => !rule.isEditOnly);
 const MAX_SCANNED_FILE_BYTES = 1024 * 1024;
 
 const REGULAR_FILE_MODES = new Set(["100644", "100755"]);
@@ -67,7 +68,7 @@ function ruleGrowth(rule, repositoryTop, changes) {
 
 export function grownRules(repositoryTop, beforeTree, afterTree) {
   const changes = changedEntries(repositoryTop, beforeTree, afterTree)
-    .filter(({ repositoryPath }) => GROWTH_RULES.some((rule) => rule.syntaxFor(repositoryPath)))
+    .filter(({ repositoryPath }) => STAMP_RULES.some((rule) => rule.syntaxFor(repositoryPath)))
     .flatMap((entry) => readChange(repositoryTop, entry));
-  return GROWTH_RULES.flatMap((rule) => ruleGrowth(rule, repositoryTop, changes));
+  return STAMP_RULES.flatMap((rule) => ruleGrowth(rule, repositoryTop, changes));
 }

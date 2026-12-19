@@ -1,4 +1,5 @@
 import path from "node:path";
+import { emptyCatchOffsetsOf } from "./empty-catch.mjs";
 
 const SLASH_BLOCK = {
   line: "//",
@@ -667,48 +668,6 @@ function* linesOutsideStringsOf(content, syntax) {
     strings.advance(line);
     if (text.trim()) yield { line, text };
   }
-}
-
-const CATCH_OPENER_RE = /\s*\bcatch\b\s*/y;
-const MAX_CATCH_BINDING_LENGTH = 500;
-const EMPTY_BLOCK_RE = /\s*\{\s*\}/y;
-
-function matchEndAt(pattern, code, offset) {
-  pattern.lastIndex = offset;
-  return pattern.test(code) ? pattern.lastIndex : null;
-}
-
-function bindingEndAt(code, offset) {
-  if (code[offset] !== "(") return offset;
-  let depth = 0;
-  const scanEnd = Math.min(code.length, offset + MAX_CATCH_BINDING_LENGTH);
-  for (let index = offset; index < scanEnd; index++) {
-    if (code[index] === "(") depth++;
-    if (code[index] === ")") depth--;
-    if (depth === 0) return index + 1;
-  }
-  return null;
-}
-
-function catchOffsetOfEmptyHandler(code, tryBlockEnd) {
-  const openerEnd = matchEndAt(CATCH_OPENER_RE, code, tryBlockEnd);
-  const bindingEnd = openerEnd === null ? null : bindingEndAt(code, openerEnd);
-  const isEmpty = bindingEnd !== null && matchEndAt(EMPTY_BLOCK_RE, code, bindingEnd) !== null;
-  return isEmpty ? code.indexOf("catch", tryBlockEnd) : null;
-}
-
-function emptyCatchOffsetsOf(code) {
-  const openBlocks = [];
-  const found = [];
-  for (const { 0: token, index } of code.matchAll(/(?<![\w$.])try\s*\{|\{|\}/g)) {
-    if (token !== "}") {
-      openBlocks.push(token !== "{");
-      continue;
-    }
-    const catchOffset = openBlocks.pop() ? catchOffsetOfEmptyHandler(code, index + 1) : null;
-    if (catchOffset !== null) found.push(catchOffset);
-  }
-  return found;
 }
 
 function emptyCatchLinesOf(content, syntax) {

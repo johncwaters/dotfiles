@@ -32,6 +32,13 @@ test("net-new lint, type and test suppressions are denied in every language the 
     ["parse.ts", "try { parse(input); } catch {}"],
     ["parse.ts", "try { fetch(\"https://api.acme.dev\"); } catch ({ message = fallback() }) {}"],
     ["parse.js", "try {\n  parse(input);\n}\ncatch (error) {\n  // ignored\n}"],
+    ["parse.ts", "save().catch(() => {});"],
+    ["parse.ts", "save()\n  .catch((error: unknown): void => {\n    // ignored\n  });"],
+    ["parse.js", "void save().catch(() => undefined);"],
+    ["parse.js", "save().catch(_ => void 0);"],
+    ["parse.js", "save().catch(function () {});"],
+    ["parse.js", "save().catch(noop);"],
+    ["parse.ts", "save().catch<void>(((): void => { return; }) as () => void);"],
   ];
   for (const [fileName, content] of silencedWrites) {
     const { decision, reason } = decisionOf(writePayload(fileName, content));
@@ -51,6 +58,8 @@ test("suppressions inside strings, linked to an upstream issue, or already in th
     ["parse.md", "// @ts-ignore"],
     ["parse.ts", "class Fake {\n  then() {}\n  catch() {}\n}"],
     ["parse.ts", "try { parse(input); } catch { return null; }"],
+    ["parse.ts", "save().catch(report); load().catch(() => null); read().catch((error) => { report(error); });"],
+    ["parse.ts", "save().catch(() => {}); // https://github.com/acme/parser/issues/12 remove once 2.0 ships"],
     ["parse.ts", "const sample = \"try { parse(input); } catch {}\";"],
     ["parse.ts", "try { parse(input); } catch {} // https://github.com/acme/parser/issues/12 remove once 2.0 ships"],
   ];

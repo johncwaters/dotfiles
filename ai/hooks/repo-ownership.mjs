@@ -90,6 +90,11 @@ function remoteMatches(entryRemote, remote) {
   return globToRegExp(entryRemote.toLowerCase()).test(remote.toLowerCase());
 }
 
+export function pathInRepositoryOf(filePath) {
+  if (!path.isAbsolute(filePath)) return filePath;
+  return readRepository(filePath)?.pathInRepository ?? filePath;
+}
+
 export function isPathOwned(absolutePath, entries = readOwnedEntries()) {
   const repository = readRepository(absolutePath);
   if (!repository) return false;

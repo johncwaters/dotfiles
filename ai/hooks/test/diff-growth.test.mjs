@@ -133,3 +133,20 @@ test("a stamp records a tsconfig the type checker rejects, since its promise rul
   assert.equal(skipped.status, 0, skipped.stderr);
   assert.match(JSON.parse(skipped.stdout).preexistingFailures.join("\n"), /lint gate did not judge: Oxlint: type-aware rules skipped, tsconfig\.json/);
 });
+
+test("a review stamp refuses a file or function that grows past its size limit and passes one that shrinks", () => {
+  const functionOf = (lineCount) => `export function run(): void {\n${"  console.log(1);\n".repeat(lineCount - 2)}}\n`;
+  const owned = makeLintedRepository(true);
+  writeInto(owned, "run.ts", functionOf(80));
+  writeInto(owned, "long.ts", "console.log(1);\n".repeat(600));
+  commitAll(owned);
+  writeInto(owned, "run.ts", functionOf(70));
+  writeInto(owned, "long.ts", "console.log(1);\n".repeat(590));
+  const shrunk = stamp(owned);
+  assert.equal(shrunk.status, 0, shrunk.stderr);
+  writeInto(owned, "run.ts", functionOf(81));
+  writeInto(owned, "long.ts", "console.log(1);\n".repeat(601));
+  const grown = stamp(owned);
+  assert.equal(grown.status, 32, grown.stderr);
+  assert.match(grown.stderr, /File-size guard \(long\.ts\)[^]*1 net-new eslint\(max-lines-per-function\)\n {2}run\.ts:1 .*81/);
+});

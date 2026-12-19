@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isLintablePath, isLinterConfigPath, isTypeConfigPath, lintFindings } from "./lint-engines.mjs";
+import { isLintablePath, isLinterConfigPath, isTypeConfigPath, lintFindings, UNPARSED_RULE } from "./lint-engines.mjs";
 import { describeSessionOwnership } from "./repo-ownership.mjs";
 
 const ENGINE_TIMEOUT_MS = 60_000;
@@ -89,24 +89,27 @@ function findingsByRule(findings) {
   return Map.groupBy(findings, ({ rule }) => rule);
 }
 
-function unmatchedFindings(beforeFindings, afterFindings) {
-  const remainingByIdentity = new Map();
+function totalWeightOf(findings) {
+  return findings.reduce((total, { weight }) => total + weight, 0);
+}
+
+function grownFindings(beforeFindings, afterFindings) {
   const identityOf = (finding) => `${finding.path}\0${finding.message.replace(/\d+/g, "")}`;
-  for (const finding of beforeFindings) remainingByIdentity.set(identityOf(finding), (remainingByIdentity.get(identityOf(finding)) ?? 0) + 1);
-  return afterFindings.filter((finding) => {
-    const remaining = remainingByIdentity.get(identityOf(finding)) ?? 0;
-    remainingByIdentity.set(identityOf(finding), remaining - 1);
-    return remaining <= 0;
-  });
+  const earlierByIdentity = Map.groupBy(beforeFindings, identityOf);
+  return afterFindings
+    .map((finding) => ({ finding, growth: finding.weight - (earlierByIdentity.get(identityOf(finding))?.shift()?.weight ?? 0) }))
+    .filter(({ growth }) => growth > 0)
+    .sort((left, right) => right.growth - left.growth)
+    .map(({ finding }) => finding);
 }
 
 function ruleReasons(beforeFindings, afterFindings) {
   const beforeByRule = findingsByRule(beforeFindings);
   const reasons = [...findingsByRule(afterFindings)].flatMap(([rule, ruleFindings]) => {
     const earlierFindings = beforeByRule.get(rule) ?? [];
-    const addedCount = ruleFindings.length - earlierFindings.length;
+    const addedCount = totalWeightOf(ruleFindings) - totalWeightOf(earlierFindings);
     if (addedCount <= 0) return [];
-    const shownFindings = unmatchedFindings(earlierFindings, ruleFindings).slice(0, MAX_SHOWN_FINDINGS);
+    const shownFindings = grownFindings(earlierFindings, ruleFindings).slice(0, MAX_SHOWN_FINDINGS);
     return [[`Lint guard: ${addedCount} net-new ${rule}`, ...shownFindings.map((finding) => `  ${finding.path}:${finding.line} ${finding.message}`)].join("\n")];
   });
   if (reasons.length <= MAX_SHOWN_RULES) return reasons;
@@ -120,8 +123,14 @@ function comparePass({ files, targets, isBlocking }, beforeDirectory, afterDirec
   const before = lintTree(beforeDirectory);
   const isUnjudgedAfter = ({ engine, explanation }) => after.unjudged.some((failure) => failure.engine === engine && failure.explanation === explanation);
   const failedEngines = new Set(before.unjudged.filter((failure) => !isUnjudgedAfter(failure)).map(({ engine }) => engine));
-  const comparableFindings = after.findings.filter(({ engine }) => !failedEngines.has(engine));
-  return { isBlocking, reasons: ruleReasons(before.findings, comparableFindings), unjudged: [...after.unjudged, ...before.unjudged] };
+  const unparsedPaths = new Set(before.findings.filter(({ rule }) => rule === UNPARSED_RULE).map((finding) => finding.path));
+  const isComparable = (finding) => !failedEngines.has(finding.engine) && (finding.rule === UNPARSED_RULE || !unparsedPaths.has(finding.path));
+  const unparsedNotes = [...unparsedPaths].map((unparsedPath) => ({ engine: "comparison", explanation: `${unparsedPath} did not parse before this change` }));
+  return {
+    isBlocking,
+    reasons: ruleReasons(before.findings, after.findings.filter(isComparable)),
+    unjudged: [...after.unjudged, ...before.unjudged, ...unparsedNotes],
+  };
 }
 
 function reasonsOf(comparisons) {
