@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { runGit } from "./git-probes.mjs";
 import { reconstruct } from "./edit-replay.mjs";
 import { addedViolations, lintSkillFile, skillDirectoryOf } from "./skill-lint.mjs";
 
@@ -131,10 +132,8 @@ function holdsAlwaysLoadedDocs(dir) {
   return exists(path.join(dir, ".git"));
 }
 
-const GIT_PROBE_OPTS = { encoding: "utf8", timeout: 2000 };
-
 function gitOutput(directory, gitArguments) {
-  const gitProcess = spawnSync("git", ["-C", directory, ...gitArguments], GIT_PROBE_OPTS);
+  const gitProcess = runGit(directory, gitArguments, { timeout: 2000 });
   if (gitProcess.error || gitProcess.status !== 0) return null;
   return String(gitProcess.stdout || "").trim();
 }

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { directoryOutsidePlantedRepository, runGit } from "./git-probes.mjs";
 import { nearestExistingDirectory } from "./hook-io.mjs";
 
 const sharedOwnedListPath = path.join(import.meta.dirname, "..", "owned-repos.txt");
@@ -70,19 +71,21 @@ export function normalizeRemote(remoteUrl) {
   return `${host.toLowerCase()}/${repositoryPath}`;
 }
 
-function runGit(directory, args) {
-  const gitRun = spawnSync("git", ["-C", directory, ...args], { encoding: "utf8", timeout: 2000 });
+function gitLine(directory, args) {
+  const gitRun = runGit(directory, args, { timeout: 2000 });
   return gitRun.status === 0 ? gitRun.stdout.trim() : null;
 }
 
 function readRepository(absolutePath) {
   const isExistingDirectory = fs.existsSync(absolutePath) && fs.statSync(absolutePath).isDirectory();
-  const directory = isExistingDirectory ? absolutePath : nearestExistingDirectory(absolutePath);
-  const remoteUrl = runGit(directory, ["remote", "get-url", "origin"]);
+  const existingDirectory = isExistingDirectory ? absolutePath : nearestExistingDirectory(absolutePath);
+  const realPath = path.join(fs.realpathSync(existingDirectory), path.relative(existingDirectory, absolutePath));
+  const directory = directoryOutsidePlantedRepository(fs.realpathSync(existingDirectory));
+  const remoteUrl = gitLine(directory, ["remote", "get-url", "origin"]);
   const remote = remoteUrl && normalizeRemote(remoteUrl);
-  const directoryPrefix = remote && runGit(directory, ["rev-parse", "--show-prefix"]);
+  const directoryPrefix = remote && gitLine(directory, ["rev-parse", "--show-prefix"]);
   if (directoryPrefix === null || !remote) return null;
-  const pathInRepository = path.posix.join(directoryPrefix, path.relative(directory, absolutePath).split(path.sep).join("/"));
+  const pathInRepository = path.posix.join(directoryPrefix, path.relative(directory, realPath).split(path.sep).join("/"));
   return { remote, pathInRepository: pathInRepository.replace(/\/$/, "") };
 }
 
@@ -107,7 +110,7 @@ export function isPathOwned(absolutePath, entries = readOwnedEntries()) {
 }
 
 export function describeSessionOwnership(workingDirectory, entries = readOwnedEntries()) {
-  if (runGit(workingDirectory, ["rev-parse", "--show-toplevel"]) === null) return null;
+  if (gitLine(workingDirectory, ["rev-parse", "--show-toplevel"]) === null) return null;
   const repository = readRepository(workingDirectory);
   if (!repository) return { ownership: "foreign", ownedPaths: [] };
   const matchingEntries = entries.filter((entry) => remoteMatches(entry.remote, repository.remote));

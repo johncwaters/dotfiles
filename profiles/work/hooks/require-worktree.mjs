@@ -1,19 +1,12 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileChangesOf } from "../../../ai/hooks/agent-payload.mjs";
+import { runGit } from "../../../ai/hooks/git-probes.mjs";
 import { allow, denyPreToolUse, gitEnvironmentWithoutOverrides, nearestExistingDirectory, readPayload } from "../../../ai/hooks/hook-io.mjs";
 
 function gitLinesIn(directory, revParseArguments) {
-  const gitProbe = spawnSync("git", ["rev-parse", "--path-format=absolute", ...revParseArguments], {
-    cwd: directory,
-    env: gitEnvironmentWithoutOverrides(),
-    encoding: "utf8",
-    timeout: 2000,
-    killSignal: "SIGKILL",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
+  const gitProbe = runGit(directory, ["rev-parse", "--path-format=absolute", ...revParseArguments], { env: gitEnvironmentWithoutOverrides(), timeout: 2000 });
   if (gitProbe.error || gitProbe.status !== 0) return null;
   return gitProbe.stdout.trim().split("\n");
 }

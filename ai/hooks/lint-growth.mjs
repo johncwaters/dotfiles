@@ -1,30 +1,23 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readGitOutput } from "./git-probes.mjs";
 import { isLintablePath, isLinterConfigPath, isTypeConfigPath, lintFindings, UNPARSED_RULE } from "./lint-engines.mjs";
 import { describeSessionOwnership } from "./repo-ownership.mjs";
 
 const ENGINE_TIMEOUT_MS = 60_000;
-const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
 const MAX_SHOWN_RULES = 10;
 const MAX_SHOWN_FINDINGS = 5;
-
-function runGit(repositoryTop, args, environment = {}) {
-  const gitRun = spawnSync("git", ["-C", repositoryTop, ...args], { encoding: "utf8", maxBuffer: MAX_GIT_OUTPUT_BYTES, env: { ...process.env, ...environment } });
-  if (gitRun.status !== 0) throw new Error(`git ${args[0]} failed: ${gitRun.stderr?.trim() || gitRun.error?.message}`);
-  return gitRun.stdout;
-}
 
 function listed(output) {
   return output.split("\0").filter((entry) => entry !== "");
 }
 
 function checkOutTree(repositoryTop, tree, directory) {
-  const environment = { GIT_INDEX_FILE: `${directory}.index`, GIT_LFS_SKIP_SMUDGE: "1" };
+  const environment = { ...process.env, GIT_INDEX_FILE: `${directory}.index`, GIT_LFS_SKIP_SMUDGE: "1" };
   fs.mkdirSync(directory);
-  runGit(repositoryTop, ["read-tree", tree], environment);
-  runGit(repositoryTop, ["checkout-index", "--all", `--prefix=${directory}/`], environment);
+  readGitOutput(repositoryTop, ["read-tree", tree], { env: environment });
+  readGitOutput(repositoryTop, ["checkout-index", "--all", `--prefix=${directory}/`], { env: environment });
   fs.rmSync(path.join(directory, ".eslintignore"), { force: true });
   return directory;
 }
@@ -69,7 +62,7 @@ function copyConfigs(sourceDirectory, destinationDirectory, configPaths) {
 }
 
 function changedPathsBetween(repositoryTop, beforeTree, afterTree) {
-  return listed(runGit(repositoryTop, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", beforeTree, afterTree]));
+  return listed(readGitOutput(repositoryTop, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", beforeTree, afterTree]));
 }
 
 function isUnder(filePath, ownedRoot) {
@@ -138,7 +131,7 @@ function reasonsOf(comparisons) {
 }
 
 function compareTrees(repositoryTop, trees, changedPaths, workDirectory) {
-  const ignoredEntries = listed(runGit(repositoryTop, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])).map((entry) => entry.replace(/\/$/, ""));
+  const ignoredEntries = listed(readGitOutput(repositoryTop, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])).map((entry) => entry.replace(/\/$/, ""));
   const beforeDirectory = checkOutTree(repositoryTop, trees.before, path.join(workDirectory, "before"));
   const afterDirectory = checkOutTree(repositoryTop, trees.after, path.join(workDirectory, "after"));
   copyConfigs(beforeDirectory, afterDirectory, changedPaths.filter(isLinterConfigPath));

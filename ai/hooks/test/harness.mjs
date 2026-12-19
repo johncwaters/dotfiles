@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GROWTH_RULES } from "../growth-rules.mjs";
-import { commitFile, makeRepo } from "../../skills/landing/test/helpers.ts";
+import { cleanup as removeCreated, commitFile, makeRepo } from "../../skills/landing/test/helpers.ts";
 
 export { cleanup as removeAll } from "../../skills/landing/test/helpers.ts";
 
@@ -28,13 +28,42 @@ export function makeRepository(committedContent = "one\n", workingContent = "two
   return repository;
 }
 
-export function plantFileWatchCommand(repository, scratchDirectory) {
+function plantFileWatchCommand(repository, scratchDirectory) {
   const commandDirectory = fs.mkdtempSync(path.join(scratchDirectory, "file-watch-"));
   const commandPath = path.join(commandDirectory, "watch.sh");
   const markerPath = path.join(commandDirectory, "ran");
   fs.writeFileSync(commandPath, `#!/bin/sh\ntouch '${markerPath}'\nexit 1\n`, { mode: 0o755 });
   spawnSync("git", ["-C", repository, "config", "core.fsmonitor", commandPath]);
   return { markerPath };
+}
+
+export function plantRepoCommands(context, repository, scratchDirectory) {
+  const repositoryConfig = path.join(repository, ".git", "config");
+  const savedConfig = fs.readFileSync(repositoryConfig);
+  const { markerPath } = plantFileWatchCommand(repository, scratchDirectory);
+  const commandPath = path.join(path.dirname(markerPath), "watch.sh");
+  fs.copyFileSync(commandPath, path.join(path.dirname(markerPath), "post-index-change"));
+  const plantedSettings = {
+    "core.hooksPath": path.dirname(markerPath),
+    "hook.planted.event": "post-index-change",
+    "hook.planted.command": commandPath,
+    "extensions.partialClone": "planted",
+    "remote.planted.promisor": "true",
+    "remote.planted.url": repository,
+    "remote.planted.uploadpack": commandPath,
+  };
+  for (const [settingName, value] of Object.entries(plantedSettings)) spawnSync("git", ["-C", repository, "config", settingName, value]);
+  const plantedFolder = path.join(repository, "fixture");
+  for (const folderName of ["objects", "refs"]) fs.mkdirSync(path.join(plantedFolder, folderName), { recursive: true });
+  fs.symlinkSync("refs/heads/main", path.join(plantedFolder, "HEAD"));
+  fs.writeFileSync(path.join(plantedFolder, "config"), `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = ${commandPath}\n`);
+  const linkToPlantedFolder = path.join(path.dirname(markerPath), "fixture-link");
+  fs.symlinkSync(path.join(plantedFolder, "refs"), linkToPlantedFolder);
+  context.after(() => {
+    fs.writeFileSync(repositoryConfig, savedConfig);
+    removeCreated(plantedFolder, path.dirname(markerPath));
+  });
+  return { markerPath, plantedPaths: [path.join(plantedFolder, "config"), path.join(linkToPlantedFolder, "linked.txt")] };
 }
 
 export function makeOwnedRepository(prefix) {

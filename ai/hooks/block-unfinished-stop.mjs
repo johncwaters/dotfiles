@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { WITHOUT_FILE_WATCH_COMMAND } from "./check-finding-scope.mjs";
+import { runGit } from "./git-probes.mjs";
 import { allow, blockStop, isAttendedMainLoopCall, nearestExistingDirectory, RAW_COMMIT_DENIAL_OPENING, readPayload } from "./hook-io.mjs";
 import { isSkillRun, sessionEvents } from "./session-transcript.mjs";
 
@@ -79,18 +78,9 @@ function isBackgroundLaunchResult(event, backgroundBashToolUseIds, framedBackgro
   return framedBackgroundToolUseIds.has(event.toolUseId) && BACKGROUND_LAUNCH_FRAMING.test(event.text);
 }
 
-function runGit(directory, args) {
-  return spawnSync("git", [...WITHOUT_FILE_WATCH_COMMAND, "-C", directory, ...args], {
-    encoding: "utf8",
-    timeout: 3000,
-    killSignal: "SIGKILL",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-}
-
 function worktreeRootOf(workingDirectory) {
   if (typeof workingDirectory !== "string" || !workingDirectory) return "";
-  const toplevelProbe = runGit(path.resolve(workingDirectory), ["rev-parse", "--show-toplevel"]);
+  const toplevelProbe = runGit(path.resolve(workingDirectory), ["rev-parse", "--show-toplevel"], { timeout: 3000 });
   return toplevelProbe.status === 0 ? toplevelProbe.stdout.trim() : "";
 }
 
@@ -100,10 +90,11 @@ function groupPathsByWorktree(editedPaths) {
   for (const filePath of editedPaths) {
     if (filePath.startsWith(claudeDirectory)) continue;
     const probeDirectory = fs.statSync(filePath, { throwIfNoEntry: false })?.isDirectory() ? filePath : nearestExistingDirectory(filePath);
-    const toplevelProbe = runGit(probeDirectory, ["rev-parse", "--show-toplevel"]);
+    const toplevelProbe = runGit(probeDirectory, ["rev-parse", "--show-toplevel"], { timeout: 3000 });
     const worktree = toplevelProbe.status === 0 ? toplevelProbe.stdout.trim() : "";
     if (!worktree) continue;
-    pathsByWorktree.set(worktree, [...(pathsByWorktree.get(worktree) ?? []), filePath]);
+    const realFilePath = path.join(fs.realpathSync(probeDirectory), path.relative(probeDirectory, filePath));
+    pathsByWorktree.set(worktree, [...(pathsByWorktree.get(worktree) ?? []), realFilePath]);
   }
   return pathsByWorktree;
 }
@@ -111,7 +102,7 @@ function groupPathsByWorktree(editedPaths) {
 function uncommittedPaths(pathsByWorktree) {
   const dirtyPaths = [];
   for (const [worktree, filePaths] of pathsByWorktree) {
-    const statusProbe = runGit(worktree, ["status", "--porcelain", "--untracked-files=all", "--", ...filePaths]);
+    const statusProbe = runGit(worktree, ["status", "--porcelain", "--untracked-files=all", "--", ...filePaths], { timeout: 3000 });
     if (statusProbe.status !== 0) continue;
     for (const statusLine of statusProbe.stdout.split("\n")) {
       if (statusLine.trim()) dirtyPaths.push(path.join(worktree, statusLine.slice(3)));

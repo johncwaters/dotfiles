@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { agyStep, codexPatchCall, codexRolloutLines, makeRepository, plantFileWatchCommand, removeAll, runHook } from "./harness.mjs";
+import { runGit } from "../git-probes.mjs";
+import { agyStep, codexPatchCall, codexRolloutLines, makeRepository, plantRepoCommands, removeAll, runHook } from "./harness.mjs";
 
 const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), "block-unfinished-stop-home-"));
 const dirtyRepository = makeRepository("one\n", "two\n");
@@ -53,11 +54,15 @@ test("a turn ending with uncommitted session edits is blocked once with a pointe
   assert.equal(stopDecision([prompt("fix it"), editDirtyFile], { stop_hook_active: true }).decision, "allow");
 });
 
-test("a repo's own file-watch command stays unrun while its uncommitted edits are reported", (context) => {
+test("a repo's own commands stay unrun while its uncommitted edits are reported, a folder posing as a git directory included", (context) => {
   const watchedRepository = makeRepository("one\n", "two\n");
+  const { markerPath, plantedPaths: [plantedConfig, linkedFile] } = plantRepoCommands(context, watchedRepository, sandboxHome);
   context.after(() => removeAll(watchedRepository));
-  const { markerPath } = plantFileWatchCommand(watchedRepository, sandboxHome);
   assert.equal(stopDecision([prompt("fix it"), toolUse("Edit", { file_path: path.join(watchedRepository, "a.txt") })]).decision, "block");
+  assert.match(stopDecision([prompt("fix it"), toolUse("Edit", { file_path: plantedConfig })]).reason ?? "", /fixture\/config/);
+  fs.writeFileSync(linkedFile, "edited\n");
+  assert.match(stopDecision([prompt("fix it"), toolUse("Edit", { file_path: linkedFile })]).reason ?? "", /fixture\/refs\/linked\.txt/);
+  assert.notEqual(runGit(watchedRepository, ["cat-file", "-e", "1".repeat(40)]).status, 0);
   assert.equal(fs.existsSync(markerPath), false);
 });
 

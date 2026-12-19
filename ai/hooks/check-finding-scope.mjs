@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { directoryOutsidePlantedRepository, readGitOutput } from "./git-probes.mjs";
 import { allow, readPayload, SPAWN_TOOLS } from "./hook-io.mjs";
 
 function collectText(value, collectedText) {
@@ -86,23 +86,8 @@ function normalizeFilePath(filePath, workingDirectory) {
   return relativePath.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
-export const WITHOUT_FILE_WATCH_COMMAND = ["-c", "core.fsmonitor=false"];
-const UNTRUSTED_REPOSITORY_OPTIONS = [...WITHOUT_FILE_WATCH_COMMAND, "-c", "safe.bareRepository=explicit"];
-
-export function runGit(workingDirectory, argumentsList) {
-  const processResult = spawnSync("git", [...UNTRUSTED_REPOSITORY_OPTIONS, ...argumentsList], {
-    cwd: workingDirectory,
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  if (processResult.error || processResult.status !== 0) {
-    throw processResult.error ?? new Error(processResult.stderr || "git command failed");
-  }
-  return processResult.stdout ?? "";
-}
-
 function gitPaths(workingDirectory, argumentsList) {
-  return runGit(workingDirectory, [...argumentsList, "-z"]).split("\0").filter(Boolean);
+  return readGitOutput(workingDirectory, [...argumentsList, "-z"]).split("\0").filter(Boolean);
 }
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
@@ -125,7 +110,7 @@ const DIFF_ARGUMENTS = [
 
 export function changedLineRanges(workingDirectory, filePath, diffRange = ["HEAD"]) {
   const ranges = { LEFT: [], RIGHT: [] };
-  const diffOutput = runGit(workingDirectory, [...DIFF_ARGUMENTS, ...diffRange, "--", filePath]);
+  const diffOutput = readGitOutput(workingDirectory, [...DIFF_ARGUMENTS, ...diffRange, "--", filePath]);
   let headerCount = 0;
   for (const line of diffOutput.split(/\r?\n/)) {
     const header = HUNK_HEADER.exec(line);
@@ -221,8 +206,9 @@ function main() {
   const parsedFindings = findings(payload.tool_response);
   if (parsedFindings.length === 0) allow();
 
-  const workingDirectory =
-    typeof payload.cwd === "string" && payload.cwd !== "" ? payload.cwd : process.cwd();
+  const workingDirectory = directoryOutsidePlantedRepository(
+    typeof payload.cwd === "string" && payload.cwd !== "" ? payload.cwd : process.cwd()
+  );
   const scopeGaps = describeScopeGaps(workingDirectory, parsedFindings);
   if (scopeGaps.outOfScopeFiles.length === 0 && scopeGaps.unchangedLines.length === 0) allow();
   warn(scopeGaps);

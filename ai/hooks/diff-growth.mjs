@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { commentLinesOnlyInAfter } from "./comment-scanner.mjs";
+import { readGitOutput } from "./git-probes.mjs";
 import { growthReasonLines, GROWTH_RULES, isRuleInScope } from "./growth-rules.mjs";
 
 const STAMP_RULES = GROWTH_RULES.filter((rule) => !rule.isEditOnly);
@@ -8,14 +8,8 @@ const MAX_SCANNED_FILE_BYTES = 1024 * 1024;
 
 const REGULAR_FILE_MODES = new Set(["100644", "100755"]);
 
-function runGit(repositoryTop, args) {
-  const gitRun = spawnSync("git", ["-C", repositoryTop, ...args], { encoding: "utf8", maxBuffer: 64 * MAX_SCANNED_FILE_BYTES });
-  if (gitRun.status !== 0) throw new Error(`git ${args[0]} failed: ${gitRun.stderr?.trim() || gitRun.error?.message}`);
-  return gitRun.stdout;
-}
-
 function changedEntries(repositoryTop, beforeTree, afterTree) {
-  const fields = runGit(repositoryTop, ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", beforeTree, afterTree]).split("\0");
+  const fields = readGitOutput(repositoryTop, ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", beforeTree, afterTree]).split("\0");
   const headers = fields.filter((field, index) => index % 2 === 0 && field !== "");
   return headers.map((header, index) => {
     const [beforeMode, afterMode, beforeOid, afterOid] = header.slice(1).split(" ");
@@ -25,8 +19,8 @@ function changedEntries(repositoryTop, beforeTree, afterTree) {
 
 function readSide(repositoryTop, { mode, oid }) {
   if (!REGULAR_FILE_MODES.has(mode)) return "";
-  if (Number(runGit(repositoryTop, ["cat-file", "-s", oid])) > MAX_SCANNED_FILE_BYTES) return null;
-  return runGit(repositoryTop, ["cat-file", "blob", oid]);
+  if (Number(readGitOutput(repositoryTop, ["cat-file", "-s", oid])) > MAX_SCANNED_FILE_BYTES) return null;
+  return readGitOutput(repositoryTop, ["cat-file", "blob", oid]);
 }
 
 function readChange(repositoryTop, { repositoryPath, sides }) {

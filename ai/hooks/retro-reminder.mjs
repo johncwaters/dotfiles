@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
 import { dirname, isAbsolute } from "node:path";
+import { runGit } from "./git-probes.mjs";
 import { emitSessionStartText, readPayload } from "./hook-io.mjs";
 
 const MINIMUM_INCIDENTS_FOR_NUDGE = 3;
@@ -9,13 +9,7 @@ const MAXIMUM_PRINTED_SESSIONS = 5;
 const MAXIMUM_PRINTED_LENGTH = 120;
 
 function repositoryKey(cwd) {
-  const gitProbe = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-    cwd,
-    encoding: "utf8",
-    timeout: 2000,
-    killSignal: "SIGKILL",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
+  const gitProbe = runGit(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { timeout: 2000 });
   const commonDirectory = gitProbe.stdout?.trim();
   if (gitProbe.error || gitProbe.status !== 0 || !commonDirectory || !isAbsolute(commonDirectory)) return cwd;
   return dirname(commonDirectory);

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
@@ -49,6 +48,7 @@ function inert(value) {
 }
 
 let environmentWithoutGitOverrides = {};
+let runGit;
 
 function probeEnvironment() {
   return {
@@ -110,12 +110,9 @@ function runGitProbe(probeArguments, deadlineAtMs) {
   if (probeDirectory === null) {
     return null;
   }
-  const probe = spawnSync("git", probeArguments, {
-    cwd: probeDirectory,
-    encoding: "utf8",
+  const probe = runGit(probeDirectory, probeArguments, {
     env: probeEnvironment(),
     timeout: budgetMs,
-    killSignal: "SIGKILL",
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -271,12 +268,9 @@ function realPathOrSelf(filePath) {
 }
 
 function sessionGitCommonDir(sessionDirectory) {
-  const probe = spawnSync("git", ["-C", sessionDirectory, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
-    encoding: "utf8",
+  const probe = runGit(sessionDirectory, ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
     env: { ...environmentWithoutGitOverrides, GIT_TERMINAL_PROMPT: "0" },
     timeout: PROBE_TIMEOUT_MS,
-    killSignal: "SIGKILL",
-    stdio: ["ignore", "pipe", "ignore"],
   });
   return probe.status === 0 ? realPathOrSelf(probe.stdout.trim()) : "";
 }
@@ -331,6 +325,7 @@ try {
     supersededKeys,
   } = await import("../skills/landing/lib/ledger.ts");
   const { emitSessionStartText, gitEnvironmentWithoutOverrides, readPayload } = await import("./hook-io.mjs");
+  ({ runGit } = await import("./git-probes.mjs"));
   environmentWithoutGitOverrides = gitEnvironmentWithoutOverrides();
   const atPath = ledgerPath();
   const { entries } = parseLedger(readFileSync(atPath, "utf8"));

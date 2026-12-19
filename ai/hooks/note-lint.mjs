@@ -3,7 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { splitPatch } from "./agent-payload.mjs";
-import { changedLineRanges, isWithinRanges, runGit } from "./check-finding-scope.mjs";
+import { changedLineRanges, isWithinRanges } from "./check-finding-scope.mjs";
+import { readGitOutput } from "./git-probes.mjs";
 import { emitPostToolText, nearestExistingDirectory, readPayload } from "./hook-io.mjs";
 import { isLintablePath, lintFindings } from "./lint-engines.mjs";
 import { isPathOwned } from "./repo-ownership.mjs";
@@ -18,7 +19,7 @@ function namedFilesOf({ tool_name: toolName, tool_input: toolInput }) {
 
 function repositoryRootOf(filePath) {
   try {
-    return runGit(path.dirname(filePath), ["rev-parse", "--show-toplevel"]).trim();
+    return readGitOutput(path.dirname(filePath), ["rev-parse", "--show-toplevel"]).trim();
   } catch {
     return null;
   }
@@ -43,7 +44,7 @@ function editedFilesOf(payload) {
 
 function isCommitted(root, filePath) {
   try {
-    runGit(root, ["cat-file", "-e", `HEAD:${filePath}`]);
+    readGitOutput(root, ["cat-file", "-e", `HEAD:${filePath}`]);
     return true;
   } catch {
     return false;

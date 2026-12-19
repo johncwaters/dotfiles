@@ -219,6 +219,23 @@ check "Glimmervoid wires no shared hook a second time, and every shared Claude h
     process.exit(isEverySharedHookWiredOnce && hasRequiredPairsForEveryAgent && gaps.length === 0 ? 0 : 1);
   ' "$repoRoot"
 
+check "every hook starts git through git-probes.mjs, and only listed hooks start other programs" \
+  node - "$repoRoot" <<'JS'
+const fs = require("node:fs");
+const repoRoot = process.argv[2];
+const profileHookDirectories = fs.readdirSync(`${repoRoot}/profiles`).map(profileName => `profiles/${profileName}/hooks`);
+const hookPaths = ["ai/hooks", ...profileHookDirectories].filter(directory => fs.existsSync(`${repoRoot}/${directory}`))
+  .flatMap(directory => fs.readdirSync(`${repoRoot}/${directory}`, { withFileTypes: true })
+    .filter(entry => entry.isFile() && !entry.name.endsWith(".md")).map(entry => `${directory}/${entry.name}`));
+const otherProgramStarters = new Set(["ai/hooks/lint-engines.mjs", "ai/hooks/repo-ownership.mjs", "ai/hooks/run-process-tree.mjs", "ai/hooks/validate-file.mjs"]);
+const startsGit = /\b(?:spawn|exec|execFile)(?:Sync)?\(\s*["'`]git\b/;
+const strayHooks = hookPaths.filter(hookPath => hookPath !== "ai/hooks/git-probes.mjs").filter(hookPath => {
+  const source = fs.readFileSync(`${repoRoot}/${hookPath}`, "utf8");
+  return startsGit.test(source) || (source.includes("child_process") && !otherProgramStarters.has(hookPath));
+});
+if (strayHooks.length > 0) { console.error("start git through runGit in ai/hooks/git-probes.mjs:", strayHooks); process.exit(1); }
+JS
+
 check "no chmod passes the end-of-options separator BSD chmod rejects" \
   bash -c '! grep -rqE "chmod( +(-[^ |&;#]*|[0-7]{3,4}|[ugoa]*[-+=][rwxXstugo]+))* +--( |$)" --exclude-dir=.git --exclude-dir=.claude "$1"' _ "$repoRoot"
 
