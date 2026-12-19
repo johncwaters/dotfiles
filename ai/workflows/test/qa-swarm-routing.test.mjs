@@ -339,7 +339,7 @@ test('route-lanes runs no diff driver from the repo it is pointed at and refuses
   git(sourcePath, 'config', 'diff.external', driverPath)
   const barePath = path.join(scratchPath, 'bare')
   execFileSync('git', ['clone', '-q', '--bare', sourcePath, barePath])
-  git(barePath, 'config', 'diff.external', driverPath)
+  git(barePath, `--git-dir=${barePath}`, 'config', 'diff.external', driverPath)
   const routeLanesScript = path.join(import.meta.dirname, '../../skills/reviewing-code/scripts/route-lanes.mjs')
   const routeRun = (repoPath) => spawnSync(process.execPath, [routeLanesScript, '--review-cmd', `git diff ${baseCommit} HEAD`, '--repo', repoPath, '--', 'f'], { encoding: 'utf8' })
 

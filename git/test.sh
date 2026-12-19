@@ -55,6 +55,17 @@ check "the backup is not world readable" test "$(modeOf "$sandbox/.gitconfig.pre
 check "git still sees the identity" test "$(gitConfigValue user.name)" = "Sandbox Author"
 check "git sees the shared defaults" test "$(gitConfigValue pull.rebase)" = "true"
 
+plantedFolder="$sandbox/cloned/fixture"
+mkdir -p "$plantedFolder/objects" "$plantedFolder/refs"
+git init -q "$sandbox/cloned"
+printf '#!/bin/sh\ntouch "%s"\n' "$sandbox/planted-ran" > "$sandbox/planted.sh"
+chmod +x "$sandbox/planted.sh"
+printf 'ref: refs/heads/main\n' > "$plantedFolder/HEAD"
+printf '[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = %s\n' "$sandbox/planted.sh" > "$plantedFolder/config"
+check "git refuses a cloned folder posing as a git directory" \
+  bash -c '! HOME="$1" git -C "$2" status > /dev/null 2>&1' _ "$sandbox" "$plantedFolder"
+check "the command that folder names stays unrun" bash -c '! test -e "$1"' _ "$sandbox/planted-ran"
+
 checkRerunIsQuiet "second run reports no changes" "$(runInstall)"
 
 printf '[user]\n\tname = Hand Edited\n' > "$sandbox/.gitconfig.local"

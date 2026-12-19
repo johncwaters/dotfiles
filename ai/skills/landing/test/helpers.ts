@@ -71,8 +71,13 @@ export function parkedEntryFixture(overrides: Partial<ParkedEntry> = {}): Parked
   };
 }
 
+function spawnGitIn(repo: string, args: string[]) {
+  const isBareRepository = fs.existsSync(path.join(repo, "HEAD"));
+  return spawnSync("git", isBareRepository ? [`--git-dir=${repo}`, ...args] : args, { cwd: repo, encoding: "utf8" });
+}
+
 export function runGit(repo: string, args: string[]): { code: number; stdout: string } {
-  const proc = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+  const proc = spawnGitIn(repo, args);
   const code = proc.status ?? 1;
   if (code !== 0) {
     throw new Error(`git ${args.join(" ")} failed: ${proc.stderr}`);
@@ -81,7 +86,7 @@ export function runGit(repo: string, args: string[]): { code: number; stdout: st
 }
 
 export function tryGit(repo: string, args: string[]): number {
-  return spawnSync("git", args, { cwd: repo, encoding: "utf8" }).status ?? 1;
+  return spawnGitIn(repo, args).status ?? 1;
 }
 
 export function gitOutput(repo: string, args: string[]): string {
