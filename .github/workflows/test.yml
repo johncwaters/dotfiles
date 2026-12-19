@@ -18,6 +18,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: npm install -g oxlint@1.98.0 oxlint-tsgolint@7.1.2000 @biomejs/biome@2.6.11
       - run: python3 -m pip install --user --break-system-packages ruff==0.17.8 ty==1.5.0
       - run: bash test/run-all.sh

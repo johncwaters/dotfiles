@@ -101,7 +101,7 @@ export function makeRepo(initialBranch = "main"): string {
 
 export function makeBareOrigin(): string {
   const origin = fs.mkdtempSync(path.join(os.tmpdir(), "commit-skill-origin-"));
-  runGit(origin, ["init", "-q", "--bare"]);
+  runGit(origin, ["init", "-q", "-b", "main", "--bare"]);
   return origin;
 }
 

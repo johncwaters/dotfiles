@@ -28,6 +28,7 @@ unsetSessionGitRedirectsSoSandboxHomeOwnsGitConfig() {
   while IFS= read -r inheritedGitVariable; do
     unset "$inheritedGitVariable"
   done < <(compgen -e | grep -E '^(GIT_CONFIG.*|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR)$' || true)
+  export GIT_CONFIG_NOSYSTEM=1
 }
 unsetSessionGitRedirectsSoSandboxHomeOwnsGitConfig
 
