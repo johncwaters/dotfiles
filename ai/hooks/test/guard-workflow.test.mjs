@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { protectedPaths } from "../../protected-paths.mjs";
 import { agyStep, codexPatchCall, codexRolloutLines, makeRepository, plantFileWatchCommand, removeAll, runHook } from "./harness.mjs";
 
 const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), "guard-workflow-home-"));
@@ -911,12 +912,16 @@ test("posting prose with gh is denied until writing-in-voice has run in the sess
   }
 });
 
-test("guard-workflow denies .env secret reads and irreversible git destruction across Claude, Codex, and agy including subagents", () => {
+test("guard-workflow denies secret reads and irreversible commands across Claude, Codex, and agy including subagents", () => {
   const symlinkDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "env-symlink-"));
   fs.writeFileSync(path.join(symlinkDirectory, ".env"), "SECRET=1\n");
   fs.symlinkSync(path.join(symlinkDirectory, ".env"), path.join(symlinkDirectory, "config.txt"));
+  const protectedHomeFiles = protectedPaths
+    .filter((protectedPath) => protectedPath.path.startsWith("~/"))
+    .map((protectedPath) => (protectedPath.kind === "directory" ? `${protectedPath.path}/entry` : protectedPath.path.replace("*", ".bak")));
+  const [protectedHomeFile] = protectedHomeFiles;
   try {
-    for (const envPath of ["/repo/.env", "/repo/.env.local", "/repo/.env.production", path.join(symlinkDirectory, "config.txt")]) {
+    for (const envPath of [...protectedHomeFiles, "/repo/.env", "/repo/.env.local", "/repo/.env.production", path.join(symlinkDirectory, "config.txt")]) {
       const claudeRead = decisionFor({ tool_name: "Read", tool_input: { file_path: envPath }, agent_id: "sub-1", cwd: repository });
       assert.equal(claudeRead.decision, "deny", `claude Read ${envPath}`);
       const claudeGrep = decisionFor({ tool_name: "Grep", tool_input: { pattern: ".", path: envPath }, agent_id: "sub-1", cwd: repository });
@@ -924,7 +929,7 @@ test("guard-workflow denies .env secret reads and irreversible git destruction a
       const agyRead = runHook("guard-workflow.mjs", { toolCall: { name: "read_file", args: { Path: envPath } }, cwd: repository }, { HOME: sandboxHome }, repository, ["--agent=agy"]);
       assert.match(agyRead.stdout, /deny/, `agy read_file ${envPath}`);
     }
-    for (const envCommand of ["cat .env", "head -n 5 .env.production", "grep SECRET .env.local", `cat ${path.join(symlinkDirectory, "config.txt")}`, "cat < .env"]) {
+    for (const envCommand of ["cat .env", "head -n 5 .env.production", "grep SECRET .env.local", `cat ${path.join(symlinkDirectory, "config.txt")}`, "cat < .env", ...protectedHomeFiles.map((filePath) => `cat ${filePath}`), `jq . ${protectedHomeFile.replace("~", "$HOME")}`, `grep token < ${protectedHomeFile}`, `bash -lc 'cat ${protectedHomeFile}'`, `echo "$(cat ${protectedHomeFile})"`, `cd ${path.dirname(protectedHomeFile)} && cat ${path.basename(protectedHomeFile)}`]) {
       const claudeBash = decisionFor({ tool_name: "Bash", tool_input: { command: envCommand }, agent_id: "sub-1", cwd: repository });
       assert.equal(claudeBash.decision, "deny", `claude Bash ${envCommand}`);
       const codexBash = runHook("guard-workflow.mjs", { tool_name: "Bash", tool_input: { command: envCommand }, cwd: repository }, { HOME: sandboxHome }, repository, ["--agent=codex"]);
@@ -953,6 +958,30 @@ test("guard-workflow denies .env secret reads and irreversible git destruction a
       "git clean --force",
       "git -c clean.requireForce=false clean -d",
       "sh -c 'git reset --hard'",
+      "git stash",
+      "git stash -u",
+      "git -C /repo stash drop",
+      "git stash pop",
+      "git push --force",
+      "git push -uf origin main",
+      "git push origin +HEAD:main",
+      "bash -c 'true' && bash -c 'git push --mirror'",
+      "npm publish",
+      "npm -w pkg pub",
+      "gh repo delete owner/name --yes",
+      "gh auth token",
+      "echo $(gh auth token)",
+      'echo "it\'s $(gh auth token), isn\'t it"',
+      "git stash 2>&1 | tail -1",
+      "git stash >/dev/null && git status",
+      "(cd sub && git stash)",
+      "if true; then git push --force origin main; fi",
+      "{ git stash pop; }",
+      "timeout 60 git push --force",
+      "echo hi # don't\nnpm publish",
+      "npm --otp 123456 publish",
+      "gh auth status --show-token",
+      "gh config get -h github.com oauth_token",
     ]) {
       const claudeRun = decisionFor({ tool_name: "Bash", tool_input: { command: destructiveCommand }, agent_id: "sub-1", cwd: repository });
       assert.equal(claudeRun.decision, "deny", `claude ${destructiveCommand}`);
@@ -961,7 +990,7 @@ test("guard-workflow denies .env secret reads and irreversible git destruction a
       const agyRun = runHook("guard-workflow.mjs", { toolCall: { name: "run_command", args: { CommandLine: destructiveCommand, WaitMsBeforeAsync: 5000 } }, cwd: repository }, { HOME: sandboxHome }, repository, ["--agent=agy"]);
       assert.match(agyRun.stdout, /deny/, `agy ${destructiveCommand}`);
     }
-    for (const safeCommand of ["git show HEAD:./src/app.ts > src/app.ts", "git clean -n", "git clean --dry-run", "git checkout -b feat/new", "git checkout main", "cat .env.example"]) {
+    for (const safeCommand of ["git show HEAD:./src/app.ts > src/app.ts", "git clean -n", "git clean --dry-run", "git checkout -b feat/new", "git checkout main", "cat .env.example", "git stash list", "git stash show -p", "git push --force-with-lease origin topic", "gh auth status", "npm run publish-docs", `ls ${path.dirname(protectedHomeFile)}`, "git log --grep '$(gh auth token)'", "git log --grep \"use \\`git stash\\` here\"", "git stash list 2>&1", "jq -r .env package.json", `rg '${protectedHomeFile}' ai/`]) {
       assert.equal(decisionFor({ tool_name: "Bash", tool_input: { command: safeCommand }, cwd: repository }).decision, "allow", safeCommand);
     }
   } finally {
