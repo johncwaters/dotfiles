@@ -67,3 +67,69 @@ test("a review stamp refuses a diff that grows a rule by any write route and jud
   writeInto(foreign, "kept.ts", `${ELSE_BRANCH}\n`);
   assert.equal(stamp(foreign).status, 32);
 });
+
+function commitAll(repository) {
+  runGit(repository, ["add", "-A"]);
+  runGit(repository, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "more"]);
+}
+
+function makeLintedRepository(isOwned) {
+  const repository = makeCommittedRepository(isOwned);
+  writeInto(repository, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, module: "nodenext" } }));
+  writeInto(repository, "save.ts", "export function save(): void {}\nasync function load(): Promise<void> {}\nload();\n");
+  writeInto(repository, "caller.ts", "import { save } from \"./save.ts\";\nsave();\n");
+  commitAll(repository);
+  return repository;
+}
+
+test("a review stamp refuses lint problems the change adds, callers in untouched files included, and leaves old ones alone", () => {
+  const owned = makeLintedRepository(true);
+  writeInto(owned, "save.ts", "export function save(): void {}\nasync function load(): Promise<void> {}\nload();\nexport const limit = 3;\n");
+  const unchangedCount = stamp(owned);
+  assert.equal(unchangedCount.status, 0, unchangedCount.stderr);
+  assert.deepEqual(JSON.parse(unchangedCount.stdout).preexistingFailures, []);
+
+  writeInto(owned, "save.ts", "export async function save(): Promise<void> {}\nasync function load(): Promise<void> {}\nload();\n");
+  const brokenCaller = stamp(owned);
+  assert.equal(brokenCaller.status, 32, brokenCaller.stderr);
+  assert.match(brokenCaller.stderr, /1 net-new typescript\(no-floating-promises\)\n {2}caller\.ts:2 /);
+
+  runGit(owned, ["checkout", "-q", "save.ts"]);
+  writeInto(owned, "job.py", "def run() -> None:\n    try:\n        print(1)\n    except Exception:\n        print(2)\n\n\ncount: int = \"one\"\n");
+  const python = stamp(owned);
+  assert.equal(python.status, 32, python.stderr);
+  for (const expectedText of ["BLE001", "job.py:4", "ty(invalid-assignment)"]) assert.ok(python.stderr.includes(expectedText), python.stderr);
+});
+
+test("a review stamp only advises on lint problems in foreign code", () => {
+  const foreign = makeLintedRepository(false);
+  writeInto(foreign, "caller.ts", "async function send(): Promise<void> {}\nvoid send();\n");
+  const advised = stamp(foreign);
+  assert.equal(advised.status, 0, advised.stderr);
+  assert.match(advised.stderr, /LINT_ADVICE[^]*caller\.ts:2 /);
+});
+
+test("a repo cannot loosen, hide from, or replace the engines that judge its own change", () => {
+  const owned = makeLintedRepository(true);
+  writeInto(owned, "ruff.py", "print(\"[]\")\n");
+  writeInto(owned, "job.py", "count: int = 1\n");
+  commitAll(owned);
+  writeInto(owned, "ruff.toml", "lint.ignore = [\"F401\"]\n");
+  writeInto(owned, "ty.toml", "[rules]\nall = \"ignore\"\n");
+  writeInto(owned, ".eslintignore", "caller.ts\n");
+  writeInto(owned, "job.py", "import os\ncount: int = \"one\"\n");
+  writeInto(owned, "caller.ts", "async function send(): Promise<void> {}\nsend();\n");
+  const loosened = stamp(owned);
+  assert.equal(loosened.status, 32, loosened.stderr);
+  for (const expectedText of ["F401", "ty(invalid-assignment)", "caller.ts:2 "]) assert.ok(loosened.stderr.includes(expectedText), loosened.stderr);
+});
+
+test("a stamp records a tsconfig the type checker rejects, since its promise rules were skipped", () => {
+  const owned = makeLintedRepository(true);
+  writeInto(owned, "tsconfig.json", JSON.stringify({ compilerOptions: { module: "commonjs", moduleResolution: "node" } }));
+  commitAll(owned);
+  writeInto(owned, "caller.ts", "async function send(): Promise<void> {}\nsend();\n");
+  const skipped = stamp(owned);
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.match(JSON.parse(skipped.stdout).preexistingFailures.join("\n"), /lint gate did not judge: Oxlint: type-aware rules skipped, tsconfig\.json/);
+});

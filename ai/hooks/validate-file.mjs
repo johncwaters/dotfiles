@@ -225,7 +225,7 @@ function exists(p) {
   }
 }
 
-function biomeGlobalRoots() {
+export function npmGlobalRoots() {
   const nodeDir = path.dirname(process.execPath);
   const roots = [];
   roots.push(path.resolve(nodeDir, "..", "lib", "node_modules"));
@@ -240,9 +240,9 @@ function biomeGlobalRoots() {
   return roots;
 }
 
-function biomeCmd() {
+export function biomeCmd() {
   if (exists(process.env.BIOME_BIN)) return [process.env.BIOME_BIN];
-  for (const globalRoot of biomeGlobalRoots()) {
+  for (const globalRoot of npmGlobalRoots()) {
     const packageRoot = path.join(globalRoot, "@biomejs", "biome");
     const exe = path.join(
       packageRoot, "node_modules", "@biomejs",
@@ -394,7 +394,7 @@ function validateWithBiome(content, ext, filePath) {
 }
 
 // Most distros ship only `python3`, so the PATH scan precedes the bare `python` fallback.
-function pythonBin() {
+export function pythonBin() {
   if (exists(process.env.PYTHON_BIN)) return process.env.PYTHON_BIN;
   for (const dir of (process.env.PATH || "").split(path.delimiter)) {
     if (!dir) continue;
@@ -404,8 +404,13 @@ function pythonBin() {
   return "python";
 }
 
+export function pythonToolCommand(toolName) {
+  return [pythonBin(), "-c", `import sys; sys.path = [entry for entry in sys.path if entry]; import runpy; runpy.run_module("${toolName}", run_name="__main__")`];
+}
+
 function validatePython(content) {
-  const r = runStdin(pythonBin(), ["-m", "ruff", "format", "--stdin-filename", "f.py", "-"], content);
+  const [python, ...ruffArguments] = pythonToolCommand("ruff");
+  const r = runStdin(python, [...ruffArguments, "format", "--stdin-filename", "f.py", "-"], content);
   if (r.error || r.status === 0) return null;
   const err = (r.stderr || r.stdout || "").trim();
   // Missing Ruff must fail open under the shared decision-engine contract.

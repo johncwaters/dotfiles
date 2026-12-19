@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { grownRules } from "../../../hooks/diff-growth.mjs";
+import { lintGrowth } from "../../../hooks/lint-growth.mjs";
 import { auditBrowserCode, formatFailure } from "../../securing-browser-code/lib/audit.ts";
 import type { Git } from "./git.ts";
 import { readGithubRemote, resolveAfterCommit } from "./visibility.ts";
@@ -372,11 +373,14 @@ export class GrowthFound extends Error {
   }
 }
 
-function refuseGrowth(git: Git, pinnedTree: string): void {
+function refuseGrowth(git: Git, pinnedTree: string): string[] {
   const repoRoot = git.run(["rev-parse", "--show-toplevel"]).stdout.trim();
   const headTree = git.isHeadUnborn() ? git.run(["hash-object", "-t", "tree", os.devNull]).stdout.trim() : "HEAD";
-  const grown = grownRules(repoRoot, headTree, pinnedTree);
-  if (grown.length > 0) throw new GrowthFound(grown.map(({ reason }) => reason));
+  const lint = lintGrowth(repoRoot, headTree, pinnedTree);
+  const reasons = [...grownRules(repoRoot, headTree, pinnedTree).map(({ reason }) => reason), ...lint.refusals];
+  if (reasons.length > 0) throw new GrowthFound(reasons);
+  if (lint.advice.length > 0) process.stderr.write(`LINT_ADVICE: this repo is not owned, so nothing is refused; fix what fits its conventions\n${lint.advice.join("\n")}\n`);
+  return lint.unjudged.map((explanation) => `lint gate did not judge: ${explanation}`);
 }
 
 export function parseReviewFile(reviewText: string): ReviewRecord {
@@ -429,14 +433,14 @@ export function writeStamp(git: Git, gate: StampGate, paths: string[], findings:
   }
   const { recordedEvidence, waiverFindings } = isReviewGate(gate) ? uiEvidenceOutcome(git, paths, uiEvidence) : { waiverFindings: [] };
   if (isReviewGate(gate)) refuseUnresolvedPaths(git, paths);
-  if (isReviewGate(gate)) refuseGrowth(git, tree);
+  const lintNotes = isReviewGate(gate) ? refuseGrowth(git, tree) : [];
   let resolvedOwnership: Ownership | undefined;
   const ownership = () => (resolvedOwnership ??= resolveOwnership(git));
   const { failureLines, liveNotes } = isReviewGate(gate) ? browserCodeAudit(git, ownership) : { failureLines: [], liveNotes: [] };
   if (failureLines.length > 0 && blocksBrowserCodeFailures(ownership())) {
     throw new BrowserCodeFailed(failureLines);
   }
-  const preexistingFailures = [...findings.preexistingFailures, ...browserCodeNotes([...failureLines, ...liveNotes])];
+  const preexistingFailures = [...findings.preexistingFailures, ...browserCodeNotes([...failureLines, ...liveNotes]), ...lintNotes];
   const prefix = git.run(["rev-parse", "--show-prefix"]).stdout.trim();
   const unverifiedFindings = [...findings.unverifiedFindings, ...waiverFindings];
   const row: StampRow = {

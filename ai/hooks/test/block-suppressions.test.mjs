@@ -24,6 +24,7 @@ test("net-new lint, type and test suppressions are denied in every language the 
     ["parse.test.js", "xdescribe(\"parser\", () => {});"],
     ["parse.py", "value = parse(source)  # type: ignore[arg-type]"],
     ["parse.py", "import os  # noqa: F401"],
+    ["parse.py", "count: int = source  # ty: ignore[invalid-assignment]"],
     ["test_parse.py", "@pytest.mark.skip\ndef test_parse():\n    pass"],
     ["parse.test.js", "test(\"parses\", { skip: true }, () => {});"],
     ["parse.test.ts", "it.skip.each([1])(\"parses\", () => {});"],

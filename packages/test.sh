@@ -489,6 +489,7 @@ mapPackageToCommands python3 "python3"
 mkdir -p "$stubState/pip-modules"
 printf 'ruff\n' > "$stubState/pip-modules/ruff"
 printf 'yaml\n' > "$stubState/pip-modules/pyyaml"
+printf 'ty\n' > "$stubState/pip-modules/ty"
 printf 'uv\n' > "$stubState/pip-modules/uv"
 
 printf 'glissa\n' > "$stubState/npm-installed/glissa"
@@ -758,7 +759,7 @@ check "the npm prefix moves to the per account one" logHas "npm config set prefi
 check "~/.bashrc keeps ~/.local/bin on PATH" grep -q '\.local/bin' "$sandbox/.bashrc"
 check "~/.bashrc keeps the npm prefix on PATH" grep -q '\.npm-global/bin' "$sandbox/.bashrc"
 
-for wantedNpmPackage in @ast-grep/napi @biomejs/biome @openai/codex mcp-remote postiz typescript typescript-language-server; do
+for wantedNpmPackage in @ast-grep/napi @biomejs/biome @openai/codex mcp-remote oxlint oxlint-tsgolint postiz typescript typescript-language-server; do
   check "$wantedNpmPackage is installed globally" logHas "npm install -g $wantedNpmPackage"
 done
 check "the installed glissa runtime is never uninstalled" logLacks "uninstall -g glissa"
@@ -766,6 +767,7 @@ check "a retired npm global is uninstalled" logHas "npm uninstall -g @qwen-code/
 check "the retired @xai-official scope directory is removed" test ! -e "$sandbox/.npm-global/lib/node_modules/@xai-official"
 
 check "ruff is installed with noninteractive pip" logHas "pip install --quiet --no-input ruff"
+check "ty is installed with noninteractive pip" logHas "pip install --quiet --no-input ty"
 check "pyyaml first uses noninteractive pip" logHas "pip install --quiet --no-input pyyaml"
 check "pyyaml retry uses noninteractive pip" \
   logHas "pip install --quiet --no-input --user --break-system-packages pyyaml"

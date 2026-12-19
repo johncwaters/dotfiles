@@ -641,7 +641,7 @@ function scanStatefulButtonLines(content) {
   return buttonElementsIn(content).filter((buttonElement) => statefulReasonOf(buttonElement) !== null).map(({ elementText }) => elementText);
 }
 
-const SUPPRESSION_DIRECTIVE_RE = new RegExp(String.raw`@ts-(?:ignore|expect-error|nocheck)\b|\b(?:eslint|oxlint|tslint)-disable\b|\beslint\s+[\w/@-]+\s*:\s*(?:off|0)\b|\b(?:biome|deno-lint)-ignore\b|#\s*noqa\b|#\s*(?:type|pyright):\s*ignore\b|\bpylint:\s*disable\b|\/\/\s*nolint\b|\bshellcheck\s+disable=|\brubocop:\s*disable\b|@SuppressWarnings\b|#!?\[allow\(|#pragma\s+warning\s+disable\b`, "g");
+const SUPPRESSION_DIRECTIVE_RE = new RegExp(String.raw`@ts-(?:ignore|expect-error|nocheck)\b|\b(?:eslint|oxlint|tslint)-disable\b|\beslint\s+[\w/@-]+\s*:\s*(?:off|0)\b|\b(?:biome|deno-lint)-ignore\b|#\s*noqa\b|#\s*(?:type|pyright|ty):\s*ignore\b|\bpylint:\s*disable\b|\/\/\s*nolint\b|\bshellcheck\s+disable=|\brubocop:\s*disable\b|@SuppressWarnings\b|#!?\[allow\(|#pragma\s+warning\s+disable\b`, "g");
 const FOCUSED_OR_SKIPPED_TEST_RE = new RegExp(String.raw`(?:^|[^\w$])(?:it|test|describe|context|suite)(?:\.\w+)*\.(?:only|skip|skipIf)\b|(?:^|[^\w$.])(?:x(?:it|test|describe)|f(?:it|describe))\s*\(|[{,]\s*(?:only|skip)\s*:(?!\s*false\b)|@pytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip\w*\b`, "g");
 const SUPPRESSION_TEST_PATH_RE = /(?:^|\/)(?:tests?|__tests__|spec)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]*\.py$|_test\.py$/;
 const ISSUE_LINK_RE = /https?:\/\/\S+/;
