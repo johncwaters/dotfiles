@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { agyStep, codexPatchCall, codexRolloutLines, makeRepository, removeAll, runHook } from "./harness.mjs";
+import { agyStep, codexPatchCall, codexRolloutLines, makeRepository, plantFileWatchCommand, removeAll, runHook } from "./harness.mjs";
 
 const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), "guard-workflow-home-"));
 const repository = makeRepository();
@@ -656,7 +656,10 @@ test("a repo edit is denied while the design spec this session's /specifying run
   assert.equal(denial.decision, "deny");
   assert.match(denial.reason, /export\.json is at grilled.*subskills\/slice\.md/);
   assert.equal(decisionFor(bashCall("echo x > a.txt", specWrittenByShell, { cwd: repository })).decision, "deny");
+  const { markerPath } = plantFileWatchCommand(repository, sandboxHome);
+  context.after(() => spawnSync("git", ["-C", repository, "config", "--unset", "core.fsmonitor"]));
   assert.equal(decisionFor(editCall(path.join(repository, ".glimmervoid/harness.html"), specWritten)).decision, "allow");
+  assert.equal(fs.existsSync(markerPath), false, "the repo's own file-watch command stays unrun");
   fs.mkdirSync(path.join(repository, ".glimmervoid"), { recursive: true });
   assert.equal(decisionFor(bashCall('echo x > "$(printf ../a.txt)"', specWritten, { cwd: path.join(repository, ".glimmervoid") })).decision, "deny");
   assert.equal(decisionFor(editCall(repoFile, writeTranscript([prompt("add an export button"), ...skillRun("specifying")]))).decision, "allow");

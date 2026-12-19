@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { agyStep, codexPatchCall, codexRolloutLines, makeRepository, removeAll, runHook } from "./harness.mjs";
+import { agyStep, codexPatchCall, codexRolloutLines, makeRepository, plantFileWatchCommand, removeAll, runHook } from "./harness.mjs";
 
 const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), "block-unfinished-stop-home-"));
 const dirtyRepository = makeRepository("one\n", "two\n");
@@ -51,6 +51,14 @@ test("a turn ending with uncommitted session edits is blocked once with a pointe
   assert.match(reason, /\/landing/);
   assert.match(reason, /a\.txt/);
   assert.equal(stopDecision([prompt("fix it"), editDirtyFile], { stop_hook_active: true }).decision, "allow");
+});
+
+test("a repo's own file-watch command stays unrun while its uncommitted edits are reported", (context) => {
+  const watchedRepository = makeRepository("one\n", "two\n");
+  context.after(() => removeAll(watchedRepository));
+  const { markerPath } = plantFileWatchCommand(watchedRepository, sandboxHome);
+  assert.equal(stopDecision([prompt("fix it"), toolUse("Edit", { file_path: path.join(watchedRepository, "a.txt") })]).decision, "block");
+  assert.equal(fs.existsSync(markerPath), false);
 });
 
 test("a /landing after the last edit, or edits that left no change, let the turn end", () => {

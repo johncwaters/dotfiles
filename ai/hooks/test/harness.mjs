@@ -28,6 +28,15 @@ export function makeRepository(committedContent = "one\n", workingContent = "two
   return repository;
 }
 
+export function plantFileWatchCommand(repository, scratchDirectory) {
+  const commandDirectory = fs.mkdtempSync(path.join(scratchDirectory, "file-watch-"));
+  const commandPath = path.join(commandDirectory, "watch.sh");
+  const markerPath = path.join(commandDirectory, "ran");
+  fs.writeFileSync(commandPath, `#!/bin/sh\ntouch '${markerPath}'\nexit 1\n`, { mode: 0o755 });
+  spawnSync("git", ["-C", repository, "config", "core.fsmonitor", commandPath]);
+  return { markerPath };
+}
+
 export function makeOwnedRepository(prefix) {
   const ownedRepository = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   spawnSync("git", ["init", "-q", ownedRepository]);

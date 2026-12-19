@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import v8 from "node:v8";
-import { allow, COMMAND_START, COMMAND_WRAPPERS, denyPreToolUse, isAttendedMainLoopCall, nearestExistingDirectory, RAW_COMMIT_DENIAL_OPENING, readPayload } from "./hook-io.mjs";
+import { hasMergeInProgress, isGitIgnored, isInsideGitWorktree } from "./git-probes.mjs";
+import { allow, COMMAND_START, COMMAND_WRAPPERS, denyPreToolUse, isAttendedMainLoopCall, RAW_COMMIT_DENIAL_OPENING, readPayload } from "./hook-io.mjs";
 import { importOrReport } from "./lazy-import.mjs";
 import { declaredAgent, fileChangesOf } from "./agent-payload.mjs";
 import { childTemplateHandOffDenial, hasSkillRunInSession, isSkillRun } from "./skill-run.mjs";
@@ -334,16 +334,6 @@ async function specGateDenialReason(transcriptPath, specsDirectory) {
     if (path.isAbsolute(readPath) && isInsideDirectory(readPath, specsDirectory)) return null;
   }
   return repliesSinceDenial ? retryDenialReason(repliesSinceDenial) : SPEC_GATE_REASON;
-}
-
-function isInsideGitWorktree(filePath) {
-  const gitProbe = spawnSync("git", ["-C", nearestExistingDirectory(filePath), "rev-parse", "--is-inside-work-tree"], {
-    encoding: "utf8",
-    timeout: 2000,
-    killSignal: "SIGKILL",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  return gitProbe.status === 0 && gitProbe.stdout.trim() === "true";
 }
 
 function maskLiteralHeredocBodies(command) {
@@ -816,16 +806,6 @@ async function guardRawPullRequestCreate(command, transcriptPath) {
   denyPreToolUse(RAW_PR_CREATE_REASON);
 }
 
-function gitProbeSucceeds(repositoryDirectory, gitArguments) {
-  const gitProbe = spawnSync("git", ["-C", repositoryDirectory, ...gitArguments], { timeout: 2000, killSignal: "SIGKILL", stdio: "ignore" });
-  return gitProbe.status === 0;
-}
-
-function hasMergeInProgress(repositoryDirectory) {
-  const hasMergeHead = gitProbeSucceeds(repositoryDirectory, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD^{commit}"]);
-  return hasMergeHead && !gitProbeSucceeds(repositoryDirectory, ["merge-base", "--is-ancestor", "MERGE_HEAD", "HEAD"]);
-}
-
 function isPlainCommitConcludingMerge(words) {
   if (words[0] !== "git" || words[1] !== "commit") return false;
   for (let index = 2; index < words.length; index += 1) {
@@ -909,12 +889,6 @@ function unchallengedSpec(specPaths) {
   return null;
 }
 
-function isGitIgnored(filePath) {
-  if (path.basename(filePath) === UNRESOLVED_TARGET_NAME) return false;
-  const ignoreProbe = spawnSync("git", ["-C", nearestExistingDirectory(filePath), "check-ignore", "-q", filePath], { timeout: 2000, killSignal: "SIGKILL" });
-  return ignoreProbe.status === 0;
-}
-
 function unchallengedSpecReason({ specPath, status, subskill }) {
   return `${SPEC_GATE_MARKER} Design spec ${specPath} is at ${status}, and this session's /specifying run must reach challenged before it edits the repo. ` +
     `Run subskills/${subskill} of /specifying next, or archive the spec abandoned with archive.ts. Git-ignored files, such as a mockup harness, stay editable.`;
@@ -923,7 +897,7 @@ function unchallengedSpecReason({ specPath, status, subskill }) {
 async function denyUnlessSpecGateCleared(transcriptPath, editedPaths, sessionDirectory, hasUnresolvableTarget = false) {
   const specGateReason = await specGateDenialReason(transcriptPath, specsDirectory());
   if (specGateReason) denyPreToolUse(specGateReason);
-  if (!hasUnresolvableTarget && editedPaths.every(isGitIgnored)) return;
+  if (!hasUnresolvableTarget && editedPaths.every((editedPath) => path.basename(editedPath) !== UNRESOLVED_TARGET_NAME && isGitIgnored(editedPath))) return;
   const pendingSpec = unchallengedSpec(await specPathsWrittenInOpenSpecifyingRun(transcriptPath, sessionDirectory));
   if (pendingSpec) denyPreToolUse(unchallengedSpecReason(pendingSpec));
 }

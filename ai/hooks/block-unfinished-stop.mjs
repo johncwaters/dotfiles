@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { WITHOUT_FILE_WATCH_COMMAND } from "./check-finding-scope.mjs";
 import { allow, blockStop, isAttendedMainLoopCall, nearestExistingDirectory, RAW_COMMIT_DENIAL_OPENING, readPayload } from "./hook-io.mjs";
 import { isSkillRun, sessionEvents } from "./session-transcript.mjs";
 
@@ -79,7 +80,7 @@ function isBackgroundLaunchResult(event, backgroundBashToolUseIds, framedBackgro
 }
 
 function runGit(directory, args) {
-  return spawnSync("git", ["-C", directory, ...args], {
+  return spawnSync("git", [...WITHOUT_FILE_WATCH_COMMAND, "-C", directory, ...args], {
     encoding: "utf8",
     timeout: 3000,
     killSignal: "SIGKILL",
