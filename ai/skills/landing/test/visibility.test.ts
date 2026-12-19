@@ -42,6 +42,20 @@ test("preflight reports a GitHub origin's visibility from gh", () => {
   assert.equal((result.policy as Record<string, unknown>).afterCommit, "promote");
 });
 
+test("preflight warns when a workflow's latest mainline run with a verdict failed", () => {
+  const conclusionsByWorkflow = { Red: ["cancelled", "failure", "success"], Fixed: ["success", "failure"] };
+  const runs = Object.entries(conclusionsByWorkflow).flatMap(([name, conclusions], workflowId) =>
+    conclusions.map((conclusion, age) => ({ workflow_id: workflowId, conclusion, name, html_url: `https://github.com/runs/${name}-${age}` })));
+  const mainlineRunsStub = ownedOriginGhStub(false).replace(
+    "#!/bin/sh\n",
+    `#!/bin/sh\ncase "$2" in repos/Example/widget/actions/runs*branch=main*) echo '${JSON.stringify(runs)}'; exit 0;; esac\n`,
+  );
+  const warnings = preflightWithStubbedGh(mainlineRunsStub).warnings as string[];
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0] ?? "", /main's latest finished run failed: Red https:\/\/github\.com\/runs\/Red-1;/);
+  assert.equal(preflightWithStubbedGh(ownedOriginGhStub(false)).warnings, undefined);
+});
+
 test("preflight leaves a fork or a repo gh resolves to another owner for a pull request", () => {
   const fork = preflightWithStubbedGh(ownedOriginGhStub(true));
   assert.equal((fork.policy as Record<string, unknown>).afterCommit, "pull-request");

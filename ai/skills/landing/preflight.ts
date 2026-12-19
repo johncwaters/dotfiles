@@ -11,7 +11,7 @@ import {
   type Result,
 } from "./lib/outcome.ts";
 import { configuredMainline, isBranchAllowed } from "./lib/policy.ts";
-import { readResolvedPolicy, remotePublishesToAnyone } from "./lib/visibility.ts";
+import { readResolvedPolicy, redMainlineWarnings, remotePublishesToAnyone } from "./lib/visibility.ts";
 import { checkMainlineFreshness, computeScope, foundingMainlineName, incidentIdMatches, originHoldsOnlyBranch } from "./lib/workspace.ts";
 import { specsDirectory } from "../specifying/lib/spec-store.ts";
 
@@ -224,7 +224,8 @@ function preflightResult(paths: string[], noFetch: boolean): Result {
   if (policy && mainline === null) {
     warnings.push(unresolvedMainlineWarning(git, branch, configuredMainline(policy), noFetch));
   }
-  warnings.push(...uncutSpecWarnings(git));
+  const mainlineRunWarnings = policy?.afterCommit === "promote" && mainline !== null ? redMainlineWarnings(git, mainline) : [];
+  warnings.push(...uncutSpecWarnings(git), ...mainlineRunWarnings);
   const releaseIntegration = releaseProfileIntegration(process.cwd());
   if (releaseIntegration.warning) {
     warnings.push(releaseIntegration.warning);

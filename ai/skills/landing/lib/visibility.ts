@@ -24,6 +24,8 @@ type AfterCommitResolution = {
 
 const GITHUB_REMOTE_PATTERN = /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/;
 const GH_TIMEOUT_MS = 10_000;
+const RECENT_RUN_COUNT = 100;
+const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure"]);
 const KNOWN_VISIBILITIES = new Set(["public", "private", "internal"]);
 
 export function githubRepositoryName(remoteUrl: string): string | null {
@@ -70,6 +72,33 @@ export function openPullRequestLookup(repositoryName: string, branch: string): {
   if ("failure" in pullsLookup) return pullsLookup;
   if (!/^\d+$/.test(pullsLookup.output)) return { failure: `gh api repos/${baseRepositoryName}/pulls for ${headOwner}:${branch} returned no count` };
   return { isOpen: Number(pullsLookup.output) > 0 };
+}
+
+type WorkflowRun = { workflow_id: number; conclusion: string; name: string; html_url: string };
+
+function parsedWorkflowRuns(output: string): WorkflowRun[] {
+  try {
+    return JSON.parse(output) as WorkflowRun[];
+  } catch {
+    return [];
+  }
+}
+
+export function redMainlineWarnings(git: Git, mainline: string): string[] {
+  const { repositoryName } = readGithubRemote(git);
+  if (repositoryName === null) return [];
+  const runsLookup = ghApi([
+    `repos/${repositoryName}/actions/runs?branch=${encodeURIComponent(mainline)}&event=push&status=completed&per_page=${RECENT_RUN_COUNT}`,
+    "--jq",
+    "[.workflow_runs[] | {workflow_id, conclusion, name, html_url}]",
+  ]);
+  if ("failure" in runsLookup) return [];
+  const runsWithVerdict = parsedWorkflowRuns(runsLookup.output)
+    .filter((run) => run.conclusion === "success" || FAILED_CONCLUSIONS.has(run.conclusion));
+  const latestRunByWorkflowId = new Map(runsWithVerdict.toReversed().map((run) => [run.workflow_id, run]));
+  return [...latestRunByWorkflowId.values()]
+    .filter((run) => FAILED_CONCLUSIONS.has(run.conclusion))
+    .map((run) => `${mainline}'s latest finished run failed: ${run.name} ${run.html_url}; fix it or tell the carbon unit, since a red ${mainline} hides what this landing breaks`);
 }
 
 function ghApi(apiArguments: string[]): { output: string } | { failure: string } {
