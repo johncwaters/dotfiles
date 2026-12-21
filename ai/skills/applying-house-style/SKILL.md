@@ -21,12 +21,13 @@ This skill is reached through the `designing-ui` skill's taste step. Choose one 
 ### Typography
 
 - The house monospace is CommitMono, the face `fonts/install.sh` puts on every machine. Self-host it as woff2 and disclose any fallback to a system mono. Its licensing is settled: SIL OFL 1.1, (c) 2023 Eigil Nikolajsen, no Reserved Font Name, verbatim text in `fonts/OFL.txt`. Converting the dotfiles `.otf` files to woff2 (fontTools `flavor = 'woff2'` plus brotli) and bundling them in any app is allowed, provided that licence file ships beside the fonts; sell it only bundled with something else. Glimmervoid's `assets/fonts/` is the worked example.
-- Hierarchy through scale and weight, at least a 1.25 ratio between steps. Monospace references get hierarchy from weight, case, and rules instead of size.
+- Give identity, supporting context and machine output distinct roles. Keep the name readable before spending space on metadata. Compare all-mono with proportional interface text and mono output when wrapping hides distinctions. Choose by readable names and selection errors on matched fixtures.
 
 ### Screens
 
-- A full-screen state (error, offline, not running, empty, sign-in) is one heading, one plain sentence, and at most one action, in two text styles: heading and body. Detail lives in docs or the CLI; the sentence stands alone.
-- Most screens get two text styles at most. A third (a muted caption, a small hint, a code chip) has to carry something the operator acts on.
+- Start empty and failure states with one heading, a plain sentence and a way forward. Add detail when it changes the next action or explains what is safe.
+- Keep comparable fields aligned in repeated rows. Use another text style only when it clarifies a role.
+- Prefer feedback beside the changed object. A notice in the surviving list can offer Undo after removal. Keep important recovery actions available after a timed notice disappears.
 
 ### Absolute bans
 
@@ -37,5 +38,4 @@ Match and refuse; rewrite the element with different structure.
 - Decorative glassmorphism.
 - The hero-metric template: big number, small label, supporting stats, gradient accent.
 - Identical card grids: same-size cards of icon plus heading plus text, repeated.
-- Toasts: transient corner messages for feedback.
 - Stacked text tiers: a heading with a subtitle, a hint, a status line, and a caption under it, each in its own size or color.

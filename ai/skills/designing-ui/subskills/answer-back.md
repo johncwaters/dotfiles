@@ -1,11 +1,7 @@
 # Answer back
 
-Walk the core flow one action at a time. Each action puts three answers on screen:
+Walk each action. A changed selection and the corresponding content can already confirm navigation. Add feedback where the outcome, next step or recovery is unclear. Explain partial success and what remains safe.
 
-- **What just happened.** A visible result or progress the moment the action lands. A finished action shows its outcome, even a partial one; something beats nothing.
-- **How to take it back.** Undo, cancel, edit, or back, reachable from where the carbon unit is standing.
-- **What to do next.** One clear next step, named in the copy.
-
-Answers render inline, beside the control or region that caused them, before any overlay. A modal comes last, after inline and progressive options are ruled out.
+Keep failures beside the affected object. When an action removes it, put recovery in the surviving context and return focus on undo. Make recovery reachable by keyboard and touch. Use a modal only when the choice must block further work.
 
 A design rationale naming a behavior the interface lacks is a gap. Check the rendered screen, not the rationale.

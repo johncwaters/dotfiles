@@ -17,11 +17,13 @@ Open each step's file with the Read tool before acting on that step; the one-lin
 6. [break-it](subskills/break-it.md): failure, empty, and offline states designed as carefully as success.
 7. [motion](subskills/motion.md): how anything moves.
 
-Building runs steps 2 to 7 and the finish on the flow in scope. On an existing screen, step 1 runs first and its level sets the scope: heavy runs all of it, light fixes only the found tells, none stops at the offered refinements. Reviewing runs step 1, then steps 4 to 7 and finish step 2's layout-shift run on the rendered UI, and reports each gap, every shift included, as one row:
+Building runs steps 2 to 7 and the finish on the flow in scope. On an existing screen, step 1 runs first and its level sets the scope: heavy runs all of it, light fixes the local gap, none stops after reporting the evidence. Reviewing runs steps 1 and 2, then steps 4 to 7 and finish step 2's layout-shift run on the rendered UI, and reports each gap, every shift included, as one row:
 
 ```
 screen | state | fix
 ```
+
+Compare one change at a time at the same viewport, theme and content. Try a narrow desktop, a touch phone and a wide desktop. Check that distinguishing text and blockers survive selection, hover and keyboard focus. Verify that arriving content leaves targets in place, dismissal returns focus and a forced failure reaches the screen. A failed request without a visible outcome needs investigation. Prefer fewer wrong choices over faster completion.
 
 Finish when each step has walked the whole flow in scope and every gap has a fix or a named reason to leave it, then:
 

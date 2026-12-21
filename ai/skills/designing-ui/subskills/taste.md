@@ -1,9 +1,5 @@
 # Taste
 
-Taste is colors, type, references, and visual bans. It belongs to the project, so resolve it per repo, in this order:
+Use the project's brand tokens and DESIGN.md where available. Load a matching taste skill if one exists. When neither resolves the look, follow the existing interface or ask the carbon unit for a reference before building a new one. Treat visual preferences as starting points. Keep explicit requirements. When a default makes the task harder, compare a focused alternative with identical content, report the tradeoff and limit the exception to the affected context.
 
-1. The project's `brand-bible/` (validated by the `auditing-brand` skill), then its `DESIGN.md`; together they win outright.
-2. The installed taste skill whose description matches the repo in use. Load it and follow it.
-3. Ask the carbon unit, then record the answer in the project's `DESIGN.md` so later sessions skip this step.
-
-Name the resolved taste to the carbon unit in one line before writing code. A taste skill can override a law from this skill only by naming it.
+Name the resolved taste to the carbon unit in one line before writing code.
