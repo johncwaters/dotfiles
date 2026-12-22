@@ -82,7 +82,7 @@ PLAYWRIGHT
 chmod +x "$skillDirectory/node_modules/.bin/playwright-core"
 STUB
 chmod +x "$skillDependencyStubBin/npm"
-printf '#!/usr/bin/env bash\n[[ ! -e "$HOME/.syntax-engine-cannot-start" ]]\n' > "$skillDependencyStubBin/biome"
+printf '#!/usr/bin/env bash\ncat > /dev/null\n[[ ! -e "$HOME/.syntax-engine-cannot-start" ]]\n' > "$skillDependencyStubBin/biome"
 chmod +x "$skillDependencyStubBin/biome"
 export BIOME_BIN="$skillDependencyStubBin/biome"
 export PATH="$skillDependencyStubBin:$PATH"
