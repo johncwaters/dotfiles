@@ -735,6 +735,12 @@ test("a /specifying question round is denied until every question weighs a chang
     assert.equal(ask(question(`Which store?\nUpstream: share the existing cache, ${placeholderClause}`, ["Redis", "Postgres"])).decision, "deny", placeholderClause);
   }
   assert.equal(ask(question("Which store?", ["Fix the cache (change at the source)", "Redis"])).decision, "allow");
+  for (const plainNone of ["none: the name is new", "none, since the name is new", "none since the name is new", "none because the behavior is new"]) {
+    assert.equal(ask(question(`Which name?\nUpstream: ${plainNone}`, ["Alpha", "Beta"])).decision, "allow", plainNone);
+  }
+  for (const bareNone of ["none,", "none, since", "none because x", "none, since x", "none,because x"]) {
+    assert.equal(ask(question(`Which name?\nUpstream: ${bareNone}`, ["Alpha", "Beta"])).decision, "deny", bareNone);
+  }
   for (const evasiveUpstream of ["none", "n/a", "-", "nothing"]) {
     const evasiveDenial = ask(question(`Which store?\nUpstream: ${evasiveUpstream}`, ["Redis", "Postgres"]));
     assert.equal(evasiveDenial.decision, "deny", evasiveUpstream);
