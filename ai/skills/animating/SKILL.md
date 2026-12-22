@@ -1,6 +1,6 @@
 ---
 name: animating
-description: "Makes animations and in-app motion: storyboard, scene, motion principles, narration, sound, frame checks, audience review, and rendering an SVG page to MP4 or PNG. Use for any animation request, \"add animations\", \"make this animation better\", an explainer, an animated poster, or motion craft."
+description: "Makes animations and in-app motion: storyboard, scene, motion principles, narration, sound, frame checks, audience review, and rendering an SVG page to MP4 or PNG. Use for any animation request, \"make this animation better\", an explainer, a social video, an animated poster, or motion craft."
 ---
 
 # Animation
@@ -22,6 +22,7 @@ Then the subskill for the kind being made, which adds to every step above:
 
 - [explainer](subskills/explainer.md): a narrated, stepped instructional piece.
 - [comparison](subskills/comparison.md): a before/after piece that plays each side in turn.
+- [social](subskills/social.md): a short, usually silent video for a feed, supplied footage included.
 - [poster](subskills/poster.md): one still frame of a scene.
 - [in-app](subskills/in-app.md): motion inside a running app or game, interface chrome included, built from its own components.
 

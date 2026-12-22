@@ -267,7 +267,7 @@ function encodeFrames(flags, framesDirectory, framesPerSecond, totalSeconds) {
     const frameInput = ['-framerate', String(framesPerSecond), '-i', join(framesDirectory, 'frame-%05d.png')]
     const audioInput = flags.audio ? ['-i', flags.audio] : []
     const audioOutput = flags.audio ? ['-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', `${audioBitrateKbps}k`, '-shortest'] : []
-    const videoFilter = ['-vf', 'scale=1920:-2:flags=lanczos,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow']
+    const videoFilter = ['-vf', `scale=${flags.width ?? 1920}:-2:flags=lanczos,format=yuv420p`, '-c:v', 'libx264', '-preset', 'slow']
     const finish = ['-movflags', '+faststart', flags.out]
     if (!flags['max-mb']) {
         runFfmpeg([...frameInput, ...audioInput, ...videoFilter, '-crf', '18', ...audioOutput, ...finish])
