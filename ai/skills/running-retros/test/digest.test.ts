@@ -4,6 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync,
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { codexRolloutLines } from "../../../hooks/test/harness.mjs";
 import type { SessionDigest } from "../lib/digest.ts";
 
 const scriptPath = join(import.meta.dirname, "../digest.ts");
@@ -155,4 +156,47 @@ test("CLI since selection uses file mtime, excludes subagents, and sorts session
   } finally {
     rmSync(projectsDir, { recursive: true, force: true });
   }
+});
+
+test("CLI digests a Codex rollout: prompts, failed commands, a hook block, and a compaction, at their own lines", (context) => {
+  const transcriptDirectory = mkdtempSync(join(tmpdir(), "retro-digest-"));
+  context.after(() => rmSync(transcriptDirectory, { recursive: true, force: true }));
+  const transcriptPath = join(transcriptDirectory, "rollout-codex.jsonl");
+  const commandCall = (callId: string, command: string) => ({
+    type: "response_item", payload: { type: "function_call", name: "exec_command", call_id: callId, arguments: JSON.stringify({ cmd: command }) },
+  });
+  const commandOutput = (callId: string, output: unknown) => ({
+    type: "response_item", payload: { type: "custom_tool_call_output", call_id: callId, output },
+  });
+  const lines = [
+    ...codexRolloutLines("codex_cli_rs", "Build the export"),
+    commandCall("call-1", "npm test"),
+    commandOutput("call-1", [{ text: "Script completed\nWall time 0.1 seconds\nOutput:\n" }, { text: JSON.stringify({ chunk_id: "a", exit_code: 1, output: "not ok 1" }) }]),
+    commandCall("call-2", "touch src/a.ts"),
+    commandOutput("call-2", "Script failed\nOutput:\nScript error:\nCommand blocked by PreToolUse hook: [spec-gate] run /specifying first"),
+    { type: "compacted", payload: { message: "summary" } },
+    ...codexRolloutLines("codex_cli_rs", "no, that is wrong").slice(1),
+    commandCall("call-3", "npm run build"),
+    commandOutput("call-3", [{ text: "Script completed\nOutput:\n" }, { text: JSON.stringify({ chunk_id: "b", exit_code: 0, output: "ok" }) }]),
+  ];
+  writeFileSync(transcriptPath, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  const digestProcess = spawnSync(process.execPath, [scriptPath, transcriptPath, "--no-git"], { encoding: "utf8", timeout: 5000 });
+  equal(digestProcess.status, 0, digestProcess.stderr);
+  const digest = JSON.parse(digestProcess.stdout) as SessionDigest;
+  equal(digest.promptCount, 2);
+  equal(digest.lineCount, 10);
+  deepEqual(digest.incidents.map((incident) => [incident.kind, incident.line]), [
+    ["tool-error", 4], ["hook-denial", 6], ["compaction", 7], ["correction", 8],
+  ]);
+  equal(digest.incidents.find((incident) => incident.kind === "hook-denial")?.toolName, "PreToolUse");
+});
+
+test("CLI refuses a transcript in no format it reads", (context) => {
+  const transcriptDirectory = mkdtempSync(join(tmpdir(), "retro-digest-"));
+  context.after(() => rmSync(transcriptDirectory, { recursive: true, force: true }));
+  const transcriptPath = join(transcriptDirectory, "unknown.jsonl");
+  writeFileSync(transcriptPath, `${JSON.stringify({ kind: "note", text: "hello" })}\n`);
+  const digestProcess = spawnSync(process.execPath, [scriptPath, transcriptPath, "--no-git"], { encoding: "utf8", timeout: 5000 });
+  equal(digestProcess.status, 2);
+  ok(digestProcess.stderr.includes("no line is a Claude Code or Codex entry"));
 });

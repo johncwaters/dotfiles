@@ -210,6 +210,110 @@ function readGitLog(cwd: string, startedAt: string, endedAt: string): SpawnSyncR
   }
 }
 
+type DigestRecorder = {
+  addIncident: (kind: IncidentKind, text: string) => Incident;
+  recordPrompt: (text: string, entry: JsonObject) => void;
+  recordQuestionAnswers: (toolUseResult: JsonObject | null, entry: JsonObject) => void;
+  recordToolUse: (block: JsonObject, entryTimestampMs: number, turnKey: string) => void;
+  recordToolResult: (block: JsonObject, toolUseResult: JsonObject | null, resultTimestampMs: number) => void;
+};
+
+const CLAUDE_LINE_TYPES = new Set(["user", "assistant", "system"]);
+const CODEX_LINE_TYPES = new Set(["session_meta", "response_item", "event_msg", "turn_context", "compacted"]);
+const CODEX_HOOK_BLOCK = /Command blocked by (\w+) hook: ([\s\S]*)/;
+const CODEX_FAILED_OUTPUT = /^Script failed|^Process exited with code [1-9]|"exit_code":\s*[1-9]/m;
+
+function recordLineMetadata(entry: JsonObject, digest: SessionDigest): void {
+  const sessionMeta = entry.type === "session_meta" ? asObject(entry.payload) : null;
+  const sessionId = sessionMeta ? sessionMeta.id : entry.sessionId;
+  const cwd = sessionMeta ? sessionMeta.cwd : entry.cwd;
+  if (typeof sessionId === "string" && sessionId) digest.sessionId = sessionId;
+  if (typeof cwd === "string" && digest.cwd === null) digest.cwd = cwd;
+  if (typeof entry.gitBranch === "string" && digest.gitBranch === null) digest.gitBranch = entry.gitBranch;
+  if (typeof entry.timestamp === "string" && Number.isFinite(Date.parse(entry.timestamp))) {
+    digest.startedAt ??= entry.timestamp;
+    digest.endedAt = entry.timestamp;
+  }
+}
+
+function recordClaudeEntry(entry: JsonObject, lineNumber: number, recorder: DigestRecorder): void {
+  const entryTimestampMs = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+  if (entry.type === "system") {
+    if (entry.subtype === "compact_boundary") recorder.addIncident("compaction", asText(entry.subtype));
+    return;
+  }
+  const content = asObject(entry.message)?.content;
+  if (entry.type === "user" && typeof content === "string") {
+    recorder.recordPrompt(content, entry);
+    return;
+  }
+  if (!Array.isArray(content)) return;
+  const blocks = content.map(asObject).filter((block): block is JsonObject => block !== null);
+  if (entry.type === "user") {
+    const promptText = blocks.filter((block) => block.type === "text").map((block) => asText(block.text)).join("\n");
+    recorder.recordPrompt(promptText, entry);
+    for (const block of blocks) {
+      if (block.type === "tool_result") recorder.recordToolResult(block, asObject(entry.toolUseResult), entryTimestampMs);
+    }
+    recorder.recordQuestionAnswers(asObject(entry.toolUseResult), entry);
+    return;
+  }
+  for (const block of blocks) {
+    if (block.type === "tool_use") recorder.recordToolUse(block, entryTimestampMs, asText(asObject(entry.message)?.id) || `line-${lineNumber}`);
+  }
+}
+
+async function readTranscriptLines(transcriptPath: string, digest: SessionDigest, recorder: DigestRecorder): Promise<"claude" | "codex"> {
+  let hasClaudeLine = false;
+  let hasCodexLine = false;
+  try {
+    for await (const entry of transcriptEntries(transcriptPath)) {
+      digest.lineCount += 1;
+      if (!entry) {
+        digest.malformedLineCount += 1;
+        continue;
+      }
+      if (typeof entry.sessionId === "string") hasClaudeLine = true;
+      const isCodexLine = CODEX_LINE_TYPES.has(asText(entry.type));
+      if (!isCodexLine && !CLAUDE_LINE_TYPES.has(asText(entry.type))) continue;
+      recordLineMetadata(entry, digest);
+      if (entry.type === "compacted") recorder.addIncident("compaction", "compacted");
+      hasCodexLine ||= isCodexLine;
+      hasClaudeLine ||= !isCodexLine;
+      if (!isCodexLine) recordClaudeEntry(entry, digest.lineCount, recorder);
+    }
+  } catch (error) {
+    throw new Error(`Cannot read transcript ${transcriptPath}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (hasCodexLine) return "codex";
+  if (!hasClaudeLine && digest.lineCount > digest.malformedLineCount) {
+    throw new Error(`Cannot read transcript ${transcriptPath}: no line is a Claude Code or Codex entry`);
+  }
+  return "claude";
+}
+
+function codexResultBlock(toolUseId: string, text: string): JsonObject {
+  const hookBlock = CODEX_HOOK_BLOCK.exec(text);
+  const content = hookBlock ? `${hookBlock[1]} hook error: ${hookBlock[2]}` : text;
+  return { tool_use_id: toolUseId, content, is_error: Boolean(hookBlock) || CODEX_FAILED_OUTPUT.test(text) };
+}
+
+async function readCodexEvents(transcriptPath: string, digest: SessionDigest, recorder: DigestRecorder): Promise<void> {
+  const totalLineCount = digest.lineCount;
+  const { codexRolloutEvents } = await import("./codex-rollout.mjs");
+  let turnCount = 0;
+  for await (const event of codexRolloutEvents(transcriptPath)) {
+    digest.lineCount = event.line;
+    if (event.kind === "prompt") {
+      turnCount += 1;
+      recorder.recordPrompt(event.text, {});
+    }
+    if (event.kind === "toolUse") recorder.recordToolUse({ id: event.id, name: event.name, input: event.input }, Number.NaN, `turn-${turnCount}`);
+    if (event.kind === "toolResult") recorder.recordToolResult(codexResultBlock(event.toolUseId, event.text), null, Number.NaN);
+  }
+  digest.lineCount = totalLineCount;
+}
+
 export async function digestTranscript(
   transcriptPath: string,
   options: DigestOptions = {},
@@ -371,50 +475,10 @@ export async function digestTranscript(
     if (failures.incident) failures.incident.count = failures.count;
   }
 
-  try {
-    for await (const entry of transcriptEntries(transcriptPath)) {
-      digest.lineCount += 1;
-      if (!entry) {
-        digest.malformedLineCount += 1;
-        continue;
-      }
-      if (entry.type !== "user" && entry.type !== "assistant" && entry.type !== "system") continue;
-      if (typeof entry.sessionId === "string" && entry.sessionId) digest.sessionId = entry.sessionId;
-      if (typeof entry.cwd === "string" && digest.cwd === null) digest.cwd = entry.cwd;
-      if (typeof entry.gitBranch === "string" && digest.gitBranch === null) digest.gitBranch = entry.gitBranch;
-      if (typeof entry.timestamp === "string" && Number.isFinite(Date.parse(entry.timestamp))) {
-        digest.startedAt ??= entry.timestamp;
-        digest.endedAt = entry.timestamp;
-      }
-      const entryTimestampMs = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
-      if (entry.type === "system") {
-        if (entry.subtype === "compact_boundary") addIncident("compaction", asText(entry.subtype));
-        continue;
-      }
-      const content = asObject(entry.message)?.content;
-      if (entry.type === "user" && typeof content === "string") {
-        recordPrompt(content, entry);
-        continue;
-      }
-      if (!Array.isArray(content)) continue;
-      const blocks = content.map(asObject).filter((block): block is JsonObject => block !== null);
-      if (entry.type === "user") {
-        const promptText = blocks.filter((block) => block.type === "text").map((block) => asText(block.text)).join("\n");
-        recordPrompt(promptText, entry);
-        for (const block of blocks) {
-          if (block.type === "tool_result") recordToolResult(block, asObject(entry.toolUseResult), entryTimestampMs);
-        }
-        recordQuestionAnswers(asObject(entry.toolUseResult), entry);
-        continue;
-      }
-      for (const block of blocks) {
-        if (block.type === "tool_use") recordToolUse(block, entryTimestampMs, asText(asObject(entry.message)?.id) || `line-${digest.lineCount}`);
-      }
-    }
-  } catch (error) {
-    throw new Error(`Cannot read transcript ${transcriptPath}: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  digest.incidents = digest.incidents.filter((incident) => !droppedIncidents.has(incident));
+  const recorder = { addIncident, recordPrompt, recordQuestionAnswers, recordToolUse, recordToolResult };
+  const format = await readTranscriptLines(transcriptPath, digest, recorder);
+  if (format === "codex") await readCodexEvents(transcriptPath, digest, recorder);
+  digest.incidents = digest.incidents.filter((incident) => !droppedIncidents.has(incident)).sort((first, second) => first.line - second.line);
   digest.slowCommands = digest.slowCommands.sort((first, second) => second.durationMs - first.durationMs).slice(0, MAX_SLOW_COMMANDS);
   if (options.includeGit !== false) appendGitIncidents(digest);
   return digest;
