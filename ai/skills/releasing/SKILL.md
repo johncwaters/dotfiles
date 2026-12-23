@@ -7,35 +7,41 @@ description: "Cuts a versioned release from the repo's .claude/release-profile.j
 
 Profile-driven release runbook. All repo-specific knowledge lives in one tracked file per repo: `.claude/release-profile.json`. Use evidenced facts only: a required field that is absent or contradicts the repo state stops the release.
 
-No program enforces the Step 1 and Step 2 checks; you apply them, and every check is blocking unless it says it warns. `publish.ts` enforces only the push-time checks.
+You apply the Step 1 and Step 2 checks, and each blocks unless it says it warns; `publish.ts` enforces only the push-time checks.
 
 ## Step 1: Load or derive the profile
 
-1. Read `.claude/release-profile.json` in the repo root and [references/profile-schema.md](references/profile-schema.md) for its schema and field rules.
-2. Check it against the linked schema (required fields present, `type` and `publish.trigger` from their enums) and against the repo: version file exists and parses, changelog path exists (unless `status: MISSING`), branches exist, referenced workflow files and npm scripts exist, tag prefix consistent. Any failure = stop, show it, fix profile or repo first.
-3. **Present**: beyond the schema check, sanity-check judgment fields against reality (does the release-commit pattern match `git log` history, does the trigger archetype match how past releases actually shipped). Contradiction = stop, show the mismatch, ask whether to fix the profile or the repo.
-4. **Absent**: follow [subskills/derive-profile.md](subskills/derive-profile.md).
-5. The repo's own CLAUDE.md overrides everything (e.g. `releases run only through CI: dispatch and monitor, never build locally`).
-6. **Live state beats cached notes.** Any profile field describing mutable remote state (a CI/CD variable, a store track, a feature switch) must carry the command that reads it live (convention: a `*_live_check` key). Run that command and act on the live value; a stale note about a release-gating switch is a safety bug, not a doc nit.
+1. Run this from inside the repo, printing its `CLAUDE.md` in the same call when you have not seen it:
+
+   ```
+   node "$HOME/.claude/skills/releasing/survey.ts"
+   ```
+
+   It fetches, then prints the state every check except the local gates needs. Read further only for a `[cut` part a check depends on; a `[failed` part leaves its check unproven. Act on the outcomes scripts here and in `/landing` print, leaving their source closed.
+2. Check the profile. Required: `type` (`flutter_play`, `npm_cli`, `astro_convex_netlify`, `electron_nsis`, or `other`), `versioning` (`scheme`, `version_file`, `tag_format`), `changelog.path`, `git` (`release_from`, `release_commit_pattern`), `gates`, `publish.trigger` (a Step 4 archetype), `rollback.steps`. Open [the schema](references/profile-schema.md) only for an unclear field. Against the repo: version file parses, changelog exists (unless `status: MISSING`), branches, workflow files, and npm scripts it names exist, tag prefix consistent. Any failure = stop, show it, fix profile or repo first.
+3. **Present**: also check judgment fields against reality (release-commit pattern against `git log`, trigger archetype against how past releases shipped). Contradiction = stop, show the mismatch, ask whether to fix the profile or the repo.
+4. **Absent**: follow [subskills/derive-profile.md](subskills/derive-profile.md), which the survey printed with the schema.
+5. The repo's own CLAUDE.md overrides everything (e.g. releases built only in CI).
+6. **Live state beats cached notes.** Any profile field describing mutable remote state (a CI/CD variable, a store track, a feature switch) must carry the command that reads it live (convention: a `*_live_check` key). Run it and act on the live value.
 
 ## Step 2: Preflight (every release)
 
-Stop on any failure; fix upstream while keeping every gate enforced.
+Judge every item but 4 from the survey first. When any blocks, report all that do and stop there; fix upstream while keeping every gate enforced.
 
-0. Re-run the Step 1 item 2 checks, plus: HEAD is not detached, and the tag this release would create does not exist yet.
+0. HEAD is not detached, and the tag this release would create does not exist yet.
 1. Working tree clean; on a branch the profile allows (integration or release_from; starting from the integration branch is legitimate, so this one warns rather than blocks).
-2. Integration and release branches synced (fetch both; report divergence and keep updates non-forced).
-3. CI green on the tip commit (`gh run list --branch <branch> --limit 1`) when the repo has CI. This is enforced, not advisory: red = pull the failure (`gh run view <id> --log-failed`), report it, and **block** — tagging into a red pipeline fires the expensive release job into the same failure.
-4. Run the profile's `gates.pre_tag` commands **locally** (lint, typecheck, tests). Listing them in the profile is not running them; local execution catches what a divergent CI environment (line endings, platform deps) would only surface after the push.
-5. Multi-target repos (`targets` in the profile): diff the paths since the last release tag and list which targets this release touches. Every touched target gets shipped or explicitly deferred with the carbon unit's sign-off; silence is not an option.
-6. Version sanity: `version_file` value vs latest tag; the new version must be a valid increment with a fresh tag and build number.
+2. Integration and release branches synced with origin (report divergence and keep updates non-forced).
+3. CI green on the tip commit when the repo has CI. Red = pull the failure (`gh run view <id> --log-failed`), report it, and **block**.
+4. Run the profile's `gates.pre_tag` commands **locally** even when CI is green; its environment can differ.
+5. Multi-target repos (`targets` in the profile): list which targets this release touches. Every touched target gets shipped or explicitly deferred with the carbon unit's sign-off.
+6. Version sanity: `version_file` value vs latest tag; the new version must be a valid increment with a fresh tag and build number. Pre-1.0, minor means features and patch means fixes; 1.0 is the first public release.
 7. Changelog `[Unreleased]` has content. Empty: draft it from conventional commits since the last tag, show for polish, and release only a nonempty section. `status: MISSING`: backfill a Keep-a-Changelog file from existing tags + `git log` before this release ships, then drop the MISSING marker.
 
 ## Step 3: Prepare
 
 1. Freeze `[Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD` per the repo's format; generate store notes when the profile defines them (respect caps).
 2. Bump `version_file` (and lockfile when the ecosystem pairs them).
-3. Stamp the bump without a review: `node "$HOME/.claude/skills/landing/stamp.ts" write --gate releasing --only <version_file> <lockfile> <changelog>`, adding `store_notes.path` when the profile defines it and a newly derived profile on first run; it refuses a tree that changes any other path. Then land the release commit through `/landing` with `--promote`, with the repo's exact `release_commit_pattern` as its subject. `/landing --promote` pushes the resolved mainline itself. This path requires `git.release_from` to equal `stamp.ts verify`'s `policy.resolved.mainline` and `policy.afterCommit` to be `promote`; when either does not hold, stop and report.
+3. Stamp the bump without a review: `node "$HOME/.claude/skills/landing/stamp.ts" write --gate releasing --only <version_file> <lockfile> <changelog>`, adding `store_notes.path` when the profile defines it and a newly derived profile on first run; it refuses a tree that changes any other path. Then land the release commit through `/landing` with `--promote`, with the repo's exact `release_commit_pattern` as its subject. This path requires `git.release_from` to equal the survey's `policy.resolved.mainline` and `policy.afterCommit` to be `promote`; when either does not hold, stop and report.
 
 ## Step 4: Execute, by archetype
 
@@ -58,7 +64,7 @@ Pass `--branch <integration>` when the release fast-forwards the integration bra
 
 1. Run every `gates.post_release` command; collect every `gates.evidence` item.
 2. "Released" means the evidence bundle is complete: tag exists and points at the release commit, CI run green (when CI), artifact observable where carbon units get it (registry version, store track, live site, update feed).
-3. Report: version, evidence list with values, anything skipped and why, and the profile's rollback steps verbatim (the moment you need them is the wrong time to derive them).
+3. Report: version, evidence list with values, anything skipped and why, and the profile's rollback steps verbatim.
 
 ## Failure and rollback posture
 
@@ -67,10 +73,11 @@ On a broken or half-shipped release, follow [subskills/rollback.md](subskills/ro
 ## Scripts
 
 - `outcome.ts`: Defines and emits publish outcomes; imported by publish.ts during execution.
+- `survey.ts`: Prints the repo state; run once at the start of Step 1.
+- `tag-format.ts`: Turns `tag_format` into the pattern both scripts match tags with; imported only.
 - `publish.ts`: Validates and atomically pushes release tags and allowed branches; run for every branch or tag push in Step 4.
 
 ## Usage
 
-- `/releasing` — full flow for the current repo
 - `/releasing --dry-run` — Steps 1-3 plus a printed execution plan; nothing pushed, tagged, or published
 - `/releasing --profile-only` - derive/refresh `.claude/release-profile.json` and stop

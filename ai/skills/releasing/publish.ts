@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { Git, parsePushPorcelain, type PushRefResult } from "../landing/lib/git.ts";
 import { branchRefspec } from "../landing/lib/push.ts";
 import { emit } from "./outcome.ts";
+import { tagFormatPattern } from "./tag-format.ts";
 
 const REMOTE_QUERY_TIMEOUT_MS = 30000;
 
@@ -47,11 +48,6 @@ function readReleaseProfile(repoRoot: string): ReleaseProfile {
     emit("PROFILE_INVALID", { profilePath, reason: "git.release_from and versioning.tag_format are required" });
   }
   return { releaseFrom, integration: nonEmptyString(profile.git?.integration), tagFormat };
-}
-
-function tagFormatPattern(tagFormat: string): RegExp {
-  const escapedFormat = tagFormat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^${escapedFormat.replace(/[XYZ]/g, "(?:0|[1-9]\\d*)")}$`);
 }
 
 function checkBranches(git: Git, branches: string[], profile: ReleaseProfile): void {
