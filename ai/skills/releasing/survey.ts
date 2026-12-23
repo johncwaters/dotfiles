@@ -9,22 +9,22 @@ const MAX_SURVEY_CHARACTERS = 22000;
 const MAX_SECTION_CHARACTERS = 2500;
 const MAX_LINE_CHARACTERS = 300;
 const MAX_LISTED_RUNS = 50;
-const RUN_FIELDS = "headSha,workflowName,event,status,conclusion,url";
+const RUN_FIELDS = "workflowName,event,status,conclusion,url";
 
 type Command = { title: string; stdout: string; stderr: string; failure: string };
-type Section = { title: string; text: string; failure?: string; maxCharacters?: number };
+type Section = { title: string; text: string; failure?: string; maxCharacters?: number; maxLineCharacters?: number };
 type ReleaseProfile = Record<"versioning" | "changelog" | "git", Record<string, unknown> | undefined>;
 
 let remainingCharacters = MAX_SURVEY_CHARACTERS;
 
-function printSection({ title, text, failure = "", maxCharacters = MAX_SECTION_CHARACTERS }: Section): void {
+function printSection({ title, text, failure = "", maxCharacters = MAX_SECTION_CHARACTERS, maxLineCharacters = MAX_LINE_CHARACTERS }: Section): void {
   const heading = `== ${title}${failure && ` [failed: ${failure}]`}\n`;
   const limit = Math.max(0, Math.min(maxCharacters, remainingCharacters));
   const shownLines: string[] = [];
   const lines = text.trimEnd().split("\n");
   let shownCharacters = 0;
   for (const line of lines) {
-    const shownLine = line.length > MAX_LINE_CHARACTERS ? `${line.slice(0, MAX_LINE_CHARACTERS)} [cut: long line]` : line;
+    const shownLine = line.length > maxLineCharacters ? `${line.slice(0, maxLineCharacters)} [cut: long line]` : line;
     shownCharacters += shownLine.length + 1;
     if (shownCharacters > limit) break;
     shownLines.push(shownLine);
@@ -57,14 +57,14 @@ function printCommand({ title, stdout, stderr, failure }: Command, maxCharacters
   printSection({ title, text: [errorTail, stdout].filter(Boolean).join("\n"), failure, maxCharacters });
 }
 
-function printFile(rootDirectory: string, relativePath: unknown, maxCharacters?: number): void {
+function printFile(rootDirectory: string, relativePath: unknown, maxCharacters?: number, maxLineCharacters?: number): void {
   const title = typeof relativePath === "string" ? relativePath : JSON.stringify(relativePath);
   if (typeof relativePath !== "string") return printSection({ title, text: "", failure: "not a path" });
   try {
     const realRoot = fs.realpathSync(rootDirectory);
     const realPath = fs.realpathSync(path.resolve(realRoot, relativePath));
     if (!realPath.startsWith(realRoot + path.sep)) return printSection({ title, text: "", failure: "outside the repo" });
-    printSection({ title, text: fs.readFileSync(realPath, "utf8"), maxCharacters });
+    printSection({ title, text: fs.readFileSync(realPath, "utf8"), maxCharacters, maxLineCharacters });
   } catch (readError) {
     printSection({ title, text: "", failure: (readError as Error).message });
   }
@@ -74,8 +74,8 @@ function readProfile(repoRoot: string): Partial<ReleaseProfile> {
   const profilePath = path.join(repoRoot, ".claude", "release-profile.json");
   if (!fs.existsSync(profilePath)) {
     printSection({ title: "no release profile", text: "Derive it with the two files below." });
-    printFile(import.meta.dirname, "subskills/derive-profile.md", 4000);
-    printFile(import.meta.dirname, "references/profile-schema.md", 4000);
+    printFile(import.meta.dirname, "subskills/derive-profile.md", 4000, 4000);
+    printFile(import.meta.dirname, "references/profile-schema.md", 4000, 4000);
     return {};
   }
   printFile(repoRoot, ".claude/release-profile.json", 8000);
@@ -109,7 +109,7 @@ function printContinuousIntegration(repoRoot: string, profileBranches: string[])
   for (const tip of new Set(tips.filter(Boolean))) {
     const listing = runCommand(repoRoot, "gh", ["run", "list", "--commit", tip, "--limit", String(MAX_LISTED_RUNS), "--json", RUN_FIELDS]);
     printCommand({ ...listing, stdout: listing.stdout.replaceAll("},{", "},\n{") }, 5000);
-    if ((listing.stdout.match(/"headSha"/g) ?? []).length >= MAX_LISTED_RUNS) printSection({ title: "CI", text: `[cut: more than ${MAX_LISTED_RUNS} runs on ${tip}]` });
+    if ((listing.stdout.match(/"workflowName"/g) ?? []).length >= MAX_LISTED_RUNS) printSection({ title: "CI", text: `[cut: more than ${MAX_LISTED_RUNS} runs on ${tip}]` });
   }
 }
 

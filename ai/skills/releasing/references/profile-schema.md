@@ -33,9 +33,9 @@
 ```
 
 - `targets` is optional and for multi-surface repos only.
-- `version_file` is the single source of truth (`pubspec.yaml` for Flutter). `tag_format` is an annotated tag on the exact release commit. `build_number` is store types only.
+- `version_file` is the single source of truth (`pubspec.yaml` for Flutter). `build_number` is store types only.
 - `changelog.store_notes` is the per-build note path and its character cap (Play caps at 500).
-- `git.integration` is omitted for trunk-based repos. `release_commit_pattern` is the repo's exact historical pattern, read from `git log`.
-- `gates.pre_tag` and `gates.post_release` hold the repo's real commands (test, typecheck, e2e, pack --dry-run). `gates.evidence` names what proves success: `git_tag`, `ci_run_url`, `registry_version`, `play_track_presence`, `netlify_deploy_id`, `update_feed_yml`, `live_site_check`.
+- `git.integration` is omitted for trunk-based repos. `release_commit_pattern` is the repo's exact historical pattern.
+- `gates.pre_tag` and `gates.post_release` hold the repo's real commands. `gates.evidence` names what proves success: `git_tag`, `ci_run_url`, `registry_version`, `play_track_presence`, `netlify_deploy_id`, `update_feed_yml`, `live_site_check`.
 - `publish.detail` is archetype-specific: workflow file, script name, track, site, or feed.
 - `rollback.steps` are exact commands or console actions, forward-fix first.
