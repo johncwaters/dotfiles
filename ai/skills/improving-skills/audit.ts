@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { assertNothingCopied, textsUnder } from "./lib/case-text.ts";
+import { assertNothingCopied, textsUnder, withoutHiddenCaseNames } from "./lib/case-text.ts";
 import { appliedTreeIds, AUDIT_TRAILER, fetchMainline, isFromLoop, isHeld, MAINLINE, parseCommits, readHistory, repoRoot, TICKET_PREFIX, type History, type LandedCommit } from "./lib/landed.ts";
 import { appendLedger, EVERY_SKILL, readLedger, stateDirectory, type AuditRow, type ComparisonRow } from "./lib/ledger.ts";
 import { contentHash, exportTree, filesUnder, git, SKILLS_PATH, touchedSkills } from "./lib/skill-tree.ts";
@@ -115,7 +115,8 @@ function auditChange(): void {
     fs.writeFileSync(path.join(folder, "scores.json"), JSON.stringify(scores, null, 2));
     const audit = askAuditor(folder);
     appendLedger({ kind: "audit", attempt, skills: touched, commit, ...audit });
-    console.log(`${audit.verdict} ${attempt} ${commit.slice(0, 12)}\n${[...audit.reasons, ...audit.droppedRules.map(({ rule, justification }) => `dropped: ${rule} (${justification})`)].join("\n")}`);
+    const findings = [...audit.reasons, ...audit.droppedRules.map(({ rule, justification }) => `dropped: ${rule} (${justification})`)].join("\n");
+    console.log(`${audit.verdict} ${attempt} ${commit.slice(0, 12)}\n${touched.reduce(withoutHiddenCaseNames, findings)}`);
     if (audit.verdict !== "PASS") process.exitCode = 1;
   } finally {
     fs.rmSync(trees, { recursive: true, force: true });

@@ -5,7 +5,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { secretMatches } from "../landing/lib/workspace.ts";
-import { assertNothingCopied, textsUnder, versionTextPath } from "./lib/case-text.ts";
+import { assertNothingCopied, textsUnder, versionTextPath, withoutHiddenCaseNames } from "./lib/case-text.ts";
 import { judgeCandidate, type CaseRuns, type Interval, type Run, type Verdict } from "./lib/keep-rule.ts";
 import { START_TAG } from "./lib/landed.ts";
 import { appendLedger, MEASURED_MODEL, stateDirectory } from "./lib/ledger.ts";
@@ -100,7 +100,7 @@ function runPluginEval(runDirectory: string, runs: number): Promise<EvalReport> 
 function measuredRun(run: EvalRun): MeasuredRun | string {
   if (run.graders.length === 0 || run.error === "interrupted") return run.error ?? "no grader ran";
   const brokenGrader = run.graders.find((grader) => grader.explanation?.startsWith("grader threw"));
-  if (brokenGrader) return `${brokenGrader.name}: ${brokenGrader.explanation}`;
+  if (brokenGrader?.explanation) return brokenGrader.explanation;
   if (run.skippedPaidGraders) return "the judge was skipped";
   const tokens = tokensInTrace(run.tracePath);
   if (tokens === 0) return `its trace holds no token count (${run.error ?? "no error reported"})`;
@@ -198,9 +198,9 @@ async function measureUpTo(targetRuns: number, measured: MeasuredCase[], version
   return { cases, unmeasured: [] };
 }
 
-function assertMeasured(rounds: Round[]): void {
+function assertMeasured(rounds: Round[], skill: string): void {
   const unmeasured = rounds.flatMap((round) => round.unmeasured);
-  if (unmeasured.length > 0) throw new Error(`NOT_MEASURED, which is no verdict:\n${unmeasured.join("\n")}`);
+  if (unmeasured.length > 0) throw new Error(`NOT_MEASURED, which is no verdict:\n${withoutHiddenCaseNames(unmeasured.join("\n"), skill)}`);
 }
 
 const casesHash = (skill: string): string =>
@@ -217,12 +217,19 @@ function assertFrozen(skill: string): string {
 function caseProblems(skill: string, caseSet: CaseSet): string[] {
   const directory = casesDirectory(skill, caseSet);
   const caseDirectories = fs.existsSync(directory) ? fs.readdirSync(directory) : [];
+  const nameInYaml = (name: string): string => {
+    const yamlPath = path.join(directory, name, "case.yaml");
+    return (fs.existsSync(yamlPath) ? fs.readFileSync(yamlPath, "utf8").match(/^name:\s*["']?(.*?)["']?\s*$/m)?.[1] : null) ?? name;
+  };
+  const tellingNames = caseSet === "heldout" ? caseDirectories.filter((name) => !/^heldout-\d+$/.test(name)) : [];
   const incomplete = caseDirectories.filter((name) => !fs.existsSync(path.join(directory, name, "prompt.md")) || filesUnder(path.join(directory, name, "graders")).length === 0);
   const firingGraders = filesUnder(directory).filter((file) => path.basename(path.dirname(file)) === "graders" && /^tool:\s*Skill\s*$/m.test(fs.readFileSync(file, "utf8")));
   const casesWithOwnSystemPrompt = filesUnder(directory).filter((file) => ["prompt.md", "case.yaml"].includes(path.basename(file)) && /^\s*append_system_prompt\s*:/m.test(fs.readFileSync(file, "utf8")));
   const textLines = filesUnder(directory).flatMap((file) => fs.readFileSync(file, "utf8").split("\n").map((text, index) => ({ filePath: file, lineNumber: index + 1, text })));
   return [
     ...(caseDirectories.length < FEWEST_CASES[caseSet] ? [`${caseSet} needs at least ${FEWEST_CASES[caseSet]} cases, has ${caseDirectories.length}`] : []),
+    ...tellingNames.map((name) => `heldout/${name} can tell a worker what the hidden case tests; name the folder heldout-1, heldout-2, and so on, and its case.yaml the same`),
+    ...caseDirectories.filter((name) => nameInYaml(name) !== name).map((name) => `${caseSet}/${name} is called ${nameInYaml(name)} in its case.yaml, and the runner reports it by that name; make it ${name}`),
     ...incomplete.map((name) => `${caseSet}/${name} lacks prompt.md or a grader`),
     ...firingGraders.map((file) => `${path.relative(directory, file)} grades whether the skill fired, which would block every retirement`),
     ...casesWithOwnSystemPrompt.map((file) => `${path.relative(directory, file)} sets append_system_prompt, which every measured case already gets from measure.ts; say it in the prompt`),
@@ -269,7 +276,7 @@ async function baseline(skill: string): Promise<void> {
       console.log(caseSet);
       const round = await measureBaseline(version, skill, caseSet);
       printCases(round.cases);
-      assertMeasured([round]);
+      assertMeasured([round], skill);
     }
   } finally {
     fs.rmSync(treeDirectory, { recursive: true, force: true });
@@ -308,7 +315,7 @@ async function anchorRuns(skill: string, baseSkills: string, frozenHash: string)
     const round = await measureUpTo(targetRuns, anchor, version, skill, "heldout");
     anchor = round.cases;
     storeRuns(runsPath, key, { anchor });
-    assertMeasured([round]);
+    assertMeasured([round], skill);
   }
   return anchor;
 }
@@ -374,7 +381,7 @@ async function compare(attemptName: string, caseSet: CaseSet, requestedSkill: st
     const round = await measureBoth(targetRuns, measured, versions, skill, caseSet);
     measured = { current: round.current.cases, candidate: round.candidate.cases };
     storeRuns(runsPath, key, measured);
-    assertMeasured([round.current, round.candidate]);
+    assertMeasured([round.current, round.candidate], skill);
     verdict = judge(null);
     if (verdict.verdict !== "extend") break;
   }

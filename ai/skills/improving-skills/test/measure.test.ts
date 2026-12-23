@@ -27,7 +27,7 @@ const names = fs.readdirSync(evals).sort();
 fs.appendFileSync(process.env.RUNNER_LOG, names.map((name) => name + " x" + runs).join(", ") + "\\n");
 const runOf = (name) => (_, index) => {
   const isCutOff = index >= runs - (interrupted[name] || 0);
-  return { score: isCutOff ? 0 : 1, durationSeconds: 1, error: isCutOff ? "interrupted" : null, tracePath, graders: [{ name: "g", passed: !isCutOff }] };
+  return { score: isCutOff ? 0 : 1, durationSeconds: 1, error: isCutOff ? "interrupted" : null, tracePath, graders: [{ name: "header-stays-first", passed: !isCutOff, explanation: process.env.JUDGE_FAILURE }] };
 };
 if (process.env.EDIT_WHILE_RUNNING) fs.appendFileSync(process.env.EDIT_WHILE_RUNNING, "edited\\n");
 fs.writeFileSync(report, JSON.stringify({ cases: names.map((name) => ({ name, arms: { with: Array.from({ length: runs }, runOf(name)) } })) }));
@@ -74,7 +74,7 @@ before(() => {
   for (const args of [["init", "-q", "-b", "main"], ["remote", "add", "origin", path.join(sandbox, "origin.git")], ["add", "-A"], ["commit", "-qm", "chore: seed"], ["push", "-q", "origin", "main"]]) {
     execFileSync("git", args, { cwd: checkout, env });
   }
-  for (const caseFolder of ["tuning/a", "tuning/b", "tuning/c", "heldout/d", "heldout/e", "heldout/f", "heldout/g"]) {
+  for (const caseFolder of ["tuning/a", "tuning/b", "tuning/c", "heldout/heldout-1", "heldout/heldout-2", "heldout/heldout-3", "heldout/heldout-4"]) {
     writeFile(path.join(casesFolder, caseFolder, "prompt.md"), `case ${caseFolder}\n`);
     writeFile(path.join(casesFolder, caseFolder, "graders", "g.md"), "It is sorted.\n");
   }
@@ -96,15 +96,25 @@ test("a stopped baseline clears old locked run folders and later measures only w
 
   const resumed = baseline({ EDIT_WHILE_RUNNING: path.join(casesFolder, "tuning", "a", "prompt.md") });
   assert.equal(resumed.exitCode, 0, resumed.output);
-  assert.deepEqual(resumed.asked, ["b x1", "c x3", "d x3, e x3, f x3, g x3"]);
+  assert.deepEqual(resumed.asked, ["b x1", "c x3", "heldout-1 x3, heldout-2 x3, heldout-3 x3, heldout-4 x3"]);
   assert.match(resumed.output, /b: quality 1\.00 1\.00 1\.00,/);
 
   assert.deepEqual(baseline().asked, ["a x3"]);
   assert.deepEqual(baseline().asked, []);
 });
 
-test("a candidate that breaks a skill rule is refused before any run is paid for", () => {
+test("a telling held-out name and a broken skill rule are refused before any run is paid for", () => {
+  const neutralFolder = path.join(casesFolder, "heldout", "heldout-4");
+  const tellingFolder = path.join(casesFolder, "heldout", "header-goes-last");
+  fs.renameSync(neutralFolder, tellingFolder);
+  assert.match(runScript(["measure.ts", "freeze", "sorting"]).output, /cannot be frozen:\n[^\n]*heldout\/header-goes-last can tell a worker/);
+  fs.renameSync(tellingFolder, neutralFolder);
+  const caseFile = path.join(neutralFolder, "case.yaml");
+  writeFile(caseFile, "name: header-goes-last\n");
+  assert.match(runScript(["measure.ts", "freeze", "sorting"]).output, /heldout\/heldout-4 is called header-goes-last in its case\.yaml/);
+  writeFile(caseFile, "name: heldout-4\n");
   assert.match(runScript(["measure.ts", "freeze", "sorting"]).output, /^FROZEN sorting/);
+
   const proposerFolder = runScript(["loop.ts", "start", "sorting"]).output.match(/proposer folder: (.+)/)?.[1] ?? "";
   const candidateFile = path.join(proposerFolder, "ai", "skills", "sorting", "SKILL.md");
 
@@ -116,6 +126,12 @@ test("a candidate that breaks a skill rule is refused before any run is paid for
 
   fs.writeFileSync(candidateFile, VALID_SKILL.replace("Keep the header first.", "Header first."));
   assert.deepEqual(runScript(["measure.ts", "compare", "sorting-1", "--set", "tuning"]).asked, ["a x3, b x3, c x3", "a x3, b x3, c x3"]);
+});
+
+test("a failed judge is reported without what the hidden case is about", () => {
+  const failed = runScript(["measure.ts", "compare", "sorting-1", "--set", "heldout"], { JUDGE_FAILURE: "grader threw: 429 rate limited" });
+  assert.match(failed.output, /NOT_MEASURED[^]*hidden case 1: grader threw: 429 rate limited/);
+  assert.doesNotMatch(failed.output, /header-stays-first/);
 });
 
 test("wording main published earlier can come back after a later change replaced it", () => {

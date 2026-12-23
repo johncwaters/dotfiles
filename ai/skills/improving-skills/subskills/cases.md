@@ -14,7 +14,7 @@ List every instruction in the skill's markdown that changes what an agent does. 
 
 ## 3. Write a case
 
-A case is a folder:
+A case is a folder. Name a held-out one `heldout-1`, `heldout-2`, and so on, since the worker reads the names in output and a telling one gives the hidden case away:
 
 - `prompt.md`: frontmatter `max_turns` (generous), `timeout_seconds` (at most 900), `allowed_tools` (such as `[Read, Glob, Grep, Skill, Agent, Bash, Write, Edit]`), then the request as the carbon unit typed it, with the context the skill needs.
 - `case.yaml`, when the case needs files or a git repo: `schema_version: "1.1"`, `name: <folder>`, and `context.scaffold_script: setup.sh`. The script runs in the empty workspace, with a throwaway `$HOME`.
@@ -31,4 +31,4 @@ Grade what the skill is for and accept any wording, so a shorter skill that work
 1. `node <skill-dir>/measure.ts baseline <skill>` runs both sets three times on the current skill. Give it a background command; it takes minutes.
    Finished runs are stored, so after a usage limit or an edit to one case the same command measures only what is missing.
 2. Repair a case that fails for a reason outside the skill, or that passes and fails at random because its grader is vague. Keep a case the skill truly fails: that is room to improve.
-3. `node <skill-dir>/measure.ts freeze <skill>` refuses thin sets and credentials, then fixes the cases by hash.
+3. `node <skill-dir>/measure.ts freeze <skill>` refuses thin sets, telling held-out names, and credentials, then fixes the cases by hash. Report its result alone, with nothing about what a held-out case covers.

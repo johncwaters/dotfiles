@@ -4,7 +4,7 @@ Work one skill until it rests. The design is settled in the archived `skill-impr
 
 ## 1. Cases
 
-No `cases/<skill>/frozen.json` in the state folder: spawn a fresh agent (`opus`) to follow `cases.md` for `ai/skills/<skill>`, and wait. Leave the held-out cases unread, and keep them out of every proposer's prompt: an edit fitted to them proves nothing.
+No `cases/<skill>/frozen.json` in the state folder: spawn a fresh agent (`opus`) to follow `cases.md` for `ai/skills/<skill>`, and wait. Leave the held-out cases and `coverage.md` unlisted and unread, and keep them, and anything printed about a single one, out of every proposer's prompt: an edit fitted to them proves nothing.
 
 ## 2. Propose
 
@@ -22,7 +22,7 @@ No `cases/<skill>/frozen.json` in the state folder: spawn a fresh agent (`opus`)
 
 Run `node <skill-dir>/measure.ts compare <attempt> --set tuning` as a background command. `revert`: go to step 6 as rejected.
 
-Refused before anything is measured, for text copied from a private case or trace or for a broken skill rule: fix the lines it names in the candidate and run it again. A line under `profiles/` means a profile skill still needs what was retired: put that back. `NOT_MEASURED` is no verdict. On a usage or rate limit, or a judge that failed, stop and say so: finished runs are stored, and the same command continues later. A command the harness stopped for low memory: run it again. On a scaffold error, have a fresh agent repair the case and freeze again.
+Refused before anything is measured, for text copied from a private case or trace or for a broken skill rule: fix the lines it names in the candidate and run it again. A line under `profiles/` means a profile skill still needs what was retired: put that back. `NOT_MEASURED` is no verdict. On a usage or rate limit, or a judge that failed, stop and say so: finished runs are stored, and the same command continues later. A command the harness stopped for low memory: run it again. On a scaffold error, have a fresh agent repair the case and freeze again; `hidden case 2` is the second held-out folder by name.
 
 ## 4. Review
 

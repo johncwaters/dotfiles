@@ -12,6 +12,13 @@ export const versionTextPath = (traceDirectory: string): string => `${traceDirec
 const shownTraces = (attempt: string): string => path.join(attemptDirectory(attempt), "candidate", "traces");
 const shownVersionTextPath = (attempt: string): string => path.join(attemptDirectory(attempt), "shown-version.txt");
 
+export function withoutHiddenCaseNames(text: string, skill: string): string {
+  const directory = path.join(stateDirectory(), "cases", skill, "heldout");
+  const caseNames = fs.existsSync(directory) ? fs.readdirSync(directory).sort() : [];
+  const longestFirst = [...caseNames].sort((first, second) => second.length - first.length);
+  return longestFirst.reduce((shownText, caseName) => shownText.replaceAll(caseName, `hidden case ${caseNames.indexOf(caseName) + 1}`), text);
+}
+
 export function showTraces(attempt: string, traceDirectory: string): void {
   if (!fs.existsSync(traceDirectory)) return;
   fs.cpSync(traceDirectory, shownTraces(attempt), { recursive: true });
