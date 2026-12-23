@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -190,6 +191,23 @@ test("dotfiles skill writes are denied only when they add structure violations",
   const denialReason = readDenialReason(validateWrite({ file_path: skillPath, content: wellFormedSkill("shipping", "## Step 2: Act\n\nNever stall. Never wait.\n") }));
   assert.match(denialReason, /Where: line \d+: prohibition 'Never'\n/);
   assert.match(denialReason, /Fix: State the action to take instead of the one to skip\./);
+});
+
+test("the skill lint command refuses a folder it cannot read as a skill, and still reports the others", () => {
+  const lint = (...skillDirectories) => spawnSync(process.execPath, [path.join(import.meta.dirname, "..", "skill-lint.mjs"), ...skillDirectories], { encoding: "utf8" });
+  const dotfilesRoot = path.join(validatorHome, "command");
+  fs.mkdirSync(path.join(dotfilesRoot, "profiles"), { recursive: true });
+  const [draftFolder, linkedFolder, judgedFolder] = ["drafts/skills/shipping", "command/ai/skills/linking", "command/ai/skills/shipping"].map((folder) => path.join(validatorHome, folder));
+  const ruleBreakingSkill = wellFormedSkill("shipping", "Never wait.\n");
+  for (const folder of [draftFolder, linkedFolder, judgedFolder]) fs.mkdirSync(folder, { recursive: true });
+  for (const file of [path.join(draftFolder, "SKILL.md"), path.join(linkedFolder, "body.txt"), path.join(judgedFolder, "SKILL.md")]) fs.writeFileSync(file, ruleBreakingSkill);
+  fs.symlinkSync("body.txt", path.join(linkedFolder, "SKILL.md"));
+  for (const folder of [draftFolder, linkedFolder]) {
+    const mixed = lint(folder, judgedFolder);
+    assert.equal(mixed.status, 2, mixed.stdout);
+    assert.match(mixed.stdout, /prohibition 'Never'[^]*not checked[^]*1 violation\(s\) in 1 skill\(s\)/);
+  }
+  assert.equal(lint(judgedFolder).status, 1);
 });
 
 test("new review-ladder files and other skill files may grow", () => {

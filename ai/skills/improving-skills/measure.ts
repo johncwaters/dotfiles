@@ -9,7 +9,7 @@ import { assertNothingCopied, textsUnder, versionTextPath } from "./lib/case-tex
 import { judgeCandidate, type CaseRuns, type Interval, type Run, type Verdict } from "./lib/keep-rule.ts";
 import { START_TAG } from "./lib/landed.ts";
 import { appendLedger, MEASURED_MODEL, stateDirectory } from "./lib/ledger.ts";
-import { attemptDirectory, contentHash, createBundle, exportTree, filesUnder, git, hashFiles, markdownBytes, readAttempt, SKILLS_PATH, touchedSkills, tracesDirectory } from "./lib/skill-tree.ts";
+import { assertHouseRules, attemptDirectory, contentHash, createBundle, exportTree, filesUnder, git, hashFiles, markdownBytes, readAttempt, SKILLS_PATH, touchedSkills, tracesDirectory } from "./lib/skill-tree.ts";
 
 const JUDGE_MODEL = "claude-sonnet-5-6";
 const EFFORT = "medium";
@@ -345,6 +345,7 @@ async function compare(attemptName: string, caseSet: CaseSet, requestedSkill: st
   const touched = touchedSkills(attempt.baseSkills, attempt.candidateSkills);
   if (touched.length === 0) throw new Error("the candidate is identical to the current version, so there is nothing to keep");
   assertNothingCopied(attemptName, touched, textsUnder(attempt.baseDirectory), touched.flatMap((name) => textsUnder(path.join(attempt.candidateSkills, name))));
+  assertHouseRules(attempt);
   const candidateHash = contentHash(attempt.candidateSkills, touched);
   const versions = {
     current: { baseDirectory: attempt.baseDirectory, skillsDirectory: attempt.baseSkills },

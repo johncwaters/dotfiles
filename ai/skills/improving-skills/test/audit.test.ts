@@ -59,6 +59,8 @@ process.exitCode = 13;
     fs.writeFileSync(skillFile(skill), text);
   }
   fs.writeFileSync(path.join(checkout, "GLOSSARY.md"), "# Glossary\n");
+  fs.mkdirSync(path.join(checkout, "profiles"));
+  fs.writeFileSync(path.join(checkout, "profiles", "README.md"), "# Profiles\n");
   commitAll("chore: seed");
   git("tag", "skill-loop-start");
   fs.writeFileSync(skillFile("alpha"), ORIGINAL_ALPHA.replace("first rule\n\n", ""));

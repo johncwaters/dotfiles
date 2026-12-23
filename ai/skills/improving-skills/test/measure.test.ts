@@ -6,11 +6,11 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const MEASURE_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "measure.ts");
+const SKILL_DIRECTORY = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "skill-measure-test-"));
 const checkout = path.join(sandbox, "checkout");
 const runnerLog = path.join(sandbox, "runner.log");
-const tuningCases = path.join(sandbox, "state", "dotfiles", "skill-loop", "cases", "alpha", "tuning");
+const casesFolder = path.join(sandbox, "state", "dotfiles", "skill-loop", "cases", "sorting");
 const env = {
   ...process.env, HOME: sandbox, XDG_STATE_HOME: path.join(sandbox, "state"), XDG_CACHE_HOME: path.join(sandbox, "cache"),
   GIT_CONFIG_GLOBAL: path.join(sandbox, "gitconfig"), PATH: `${path.join(sandbox, "bin")}:${process.env.PATH}`, RUNNER_LOG: runnerLog, SKILL_LOOP_FEWEST_FREE_BYTES: "0",
@@ -32,11 +32,26 @@ if (process.env.EDIT_WHILE_RUNNING) fs.appendFileSync(process.env.EDIT_WHILE_RUN
 fs.writeFileSync(report, JSON.stringify({ cases: names.map((name) => ({ name, arms: { with: Array.from({ length: runs }, runOf(name)) } })) }));
 `;
 
-function baseline(extraEnv: Record<string, string> = {}): { exitCode: number | null; output: string; asked: string[] } {
+const VALID_SKILL = `---
+name: sorting
+description: Sorts the lines of a file the way a reader expects, keeping headers and blank lines where they were. Use when asked to sort a list, an import block, or a changelog, for "put these in order", or for "alphabetize this file".
+---
+
+# Sort
+
+Keep the header first.
+`;
+
+type ScriptRun = { exitCode: number | null; output: string; asked: string[] };
+
+function runScript(args: string[], extraEnv: Record<string, string> = {}): ScriptRun {
   fs.writeFileSync(runnerLog, "");
-  const measured = spawnSync("node", [MEASURE_SCRIPT, "baseline", "alpha"], { cwd: checkout, env: { ...env, ...extraEnv }, encoding: "utf8" });
-  return { exitCode: measured.status, output: `${measured.stdout}${measured.stderr}`, asked: fs.readFileSync(runnerLog, "utf8").split("\n").filter(Boolean) };
+  const [script = "", ...scriptArgs] = args;
+  const finished = spawnSync("node", [path.join(SKILL_DIRECTORY, script), ...scriptArgs], { cwd: checkout, env: { ...env, ...extraEnv }, encoding: "utf8" });
+  return { exitCode: finished.status, output: `${finished.stdout}${finished.stderr}`, asked: fs.readFileSync(runnerLog, "utf8").split("\n").filter(Boolean) };
 }
+
+const baseline = (extraEnv: Record<string, string> = {}): ScriptRun => runScript(["measure.ts", "baseline", "sorting"], extraEnv);
 
 function writeFile(filePath: string, text: string): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -47,11 +62,18 @@ before(() => {
   writeFile(path.join(sandbox, "bin", "claude"), STUB_RUNNER);
   fs.chmodSync(path.join(sandbox, "bin", "claude"), 0o755);
   writeFile(env.GIT_CONFIG_GLOBAL, "[user]\n\tname = Test\n\temail = test@example.com\n");
-  writeFile(path.join(checkout, "ai", "skills", "alpha", "SKILL.md"), "# Alpha\n");
+  writeFile(path.join(checkout, "ai", "skills", "sorting", "SKILL.md"), VALID_SKILL);
+  writeFile(path.join(checkout, "ai", "hooks", "skill-lint.mjs"), fs.readFileSync(path.join(SKILL_DIRECTORY, "..", "..", "hooks", "skill-lint.mjs"), "utf8"));
+  writeFile(path.join(checkout, "profiles", "work", "skills", "sorting-imports", "SKILL.md"), VALID_SKILL.replace("name: sorting", "name: sorting-imports"));
   writeFile(path.join(checkout, "GLOSSARY.md"), "# Glossary\n");
-  for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "chore: seed"]]) execFileSync("git", args, { cwd: checkout, env });
-  for (const caseName of ["a", "b", "c"]) writeFile(path.join(tuningCases, caseName, "prompt.md"), `case ${caseName}\n`);
-  writeFile(path.join(tuningCases, "..", "heldout", "d", "prompt.md"), "case d\n");
+  execFileSync("git", ["init", "-q", "--bare", path.join(sandbox, "origin.git")], { env });
+  for (const args of [["init", "-q", "-b", "main"], ["remote", "add", "origin", path.join(sandbox, "origin.git")], ["add", "-A"], ["commit", "-qm", "chore: seed"], ["push", "-q", "origin", "main"]]) {
+    execFileSync("git", args, { cwd: checkout, env });
+  }
+  for (const caseFolder of ["tuning/a", "tuning/b", "tuning/c", "heldout/d", "heldout/e", "heldout/f", "heldout/g"]) {
+    writeFile(path.join(casesFolder, caseFolder, "prompt.md"), `case ${caseFolder}\n`);
+    writeFile(path.join(casesFolder, caseFolder, "graders", "g.md"), "It is sorted.\n");
+  }
 });
 
 after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
@@ -68,11 +90,26 @@ test("a stopped baseline clears old locked run folders and later measures only w
   assert.match(stopped.output, /NOT_MEASURED[^]*b: interrupted/);
   assert.equal(fs.existsSync(abandoned), false);
 
-  const resumed = baseline({ EDIT_WHILE_RUNNING: path.join(tuningCases, "a", "prompt.md") });
+  const resumed = baseline({ EDIT_WHILE_RUNNING: path.join(casesFolder, "tuning", "a", "prompt.md") });
   assert.equal(resumed.exitCode, 0, resumed.output);
-  assert.deepEqual(resumed.asked, ["b x1", "c x3", "d x3"]);
+  assert.deepEqual(resumed.asked, ["b x1", "c x3", "d x3, e x3, f x3, g x3"]);
   assert.match(resumed.output, /b: quality 1\.00 1\.00 1\.00,/);
 
   assert.deepEqual(baseline().asked, ["a x3"]);
   assert.deepEqual(baseline().asked, []);
+});
+
+test("a candidate that breaks a skill rule is refused before any run is paid for", () => {
+  assert.match(runScript(["measure.ts", "freeze", "sorting"]).output, /^FROZEN sorting/);
+  const proposerFolder = runScript(["loop.ts", "start", "sorting"]).output.match(/proposer folder: (.+)/)?.[1] ?? "";
+  const candidateFile = path.join(proposerFolder, "ai", "skills", "sorting", "SKILL.md");
+
+  fs.writeFileSync(candidateFile, VALID_SKILL.replace("Keep the header first.", "Never move the header; hand imports to sorting-imports."));
+  const refused = runScript(["measure.ts", "compare", "sorting-1", "--set", "tuning"]);
+  assert.equal(refused.exitCode, 1);
+  assert.match(refused.output, /breaks the skill rules[^]*prohibition 'Never'[^]*'sorting-imports' named in plain text/);
+  assert.deepEqual(refused.asked, []);
+
+  fs.writeFileSync(candidateFile, VALID_SKILL.replace("Keep the header first.", "Header first."));
+  assert.deepEqual(runScript(["measure.ts", "compare", "sorting-1", "--set", "tuning"]).asked, ["a x3, b x3, c x3", "a x3, b x3, c x3"]);
 });

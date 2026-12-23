@@ -67,7 +67,7 @@ function start(skill: string): void {
   const attempt: Attempt = { attempt: attemptName, skill, baseCommit: git(["rev-parse", "HEAD"]) };
   const directory = attemptDirectory(attempt.attempt);
   exportTree("HEAD", path.join(directory, "base"));
-  fs.cpSync(path.join(directory, "base", SKILLS_PATH), path.join(directory, "candidate", "skills"), { recursive: true });
+  exportTree("HEAD", path.join(directory, "candidate"));
   fs.cpSync(path.join(stateDirectory(), "cases", skill, "tuning"), path.join(directory, "candidate", "tuning-cases"), { recursive: true });
   const currentTraces = tracesDirectory(skill, path.join(directory, "base", SKILLS_PATH));
   if (fs.existsSync(currentTraces)) fs.cpSync(currentTraces, path.join(directory, "candidate", "traces"), { recursive: true });
@@ -92,7 +92,9 @@ function apply(attemptName: string): void {
     const tracked = git(["ls-files", `${SKILLS_PATH}/${skill}`], root).split("\n").filter(Boolean);
     for (const file of tracked) fs.rmSync(path.join(root, file));
     const candidateSkill = path.join(attempt.candidateSkills, skill);
-    if (fs.existsSync(candidateSkill)) fs.cpSync(candidateSkill, path.join(root, SKILLS_PATH, skill), { recursive: true });
+    const isRetired = !fs.existsSync(candidateSkill);
+    if (isRetired) fs.rmSync(path.join(root, SKILLS_PATH, skill), { recursive: true, force: true });
+    if (!isRetired) fs.cpSync(candidateSkill, path.join(root, SKILLS_PATH, skill), { recursive: true });
   }
   appendLedger({ kind: "applied", attempt: attemptName, treeIdBySkill: workingTreeIds(touched) });
   console.log(git(["status", "--short"], root));
@@ -111,19 +113,13 @@ function workingTreeIds(skills: string[]): Record<string, string> {
 }
 
 function adopt(attemptName: string): void {
-  const { attempt, skill, directory, baseDirectory, candidateSkills } = readAttempt(attemptName);
+  const { attempt, skill, directory, baseDirectory, candidateDirectory } = readAttempt(attemptName);
   if (parseCommits(["-1", "HEAD"])[0]?.attempt !== attemptName) throw new Error(`HEAD is not the commit of ${attemptName}; it needs the trailer "Ticket: ${TICKET_PREFIX}${attemptName}"`);
-  const exported = fs.mkdtempSync(path.join(os.tmpdir(), "skill-adopt-"));
-  try {
-    fs.rmSync(baseDirectory, { recursive: true, force: true });
-    exportTree("HEAD^", baseDirectory);
-    fs.writeFileSync(path.join(directory, "attempt.json"), JSON.stringify({ attempt, skill, baseCommit: git(["rev-parse", "HEAD^"]) }));
-    exportTree("HEAD", exported);
-    fs.rmSync(candidateSkills, { recursive: true, force: true });
-    fs.cpSync(path.join(exported, SKILLS_PATH), candidateSkills, { recursive: true });
-  } finally {
-    fs.rmSync(exported, { recursive: true, force: true });
-  }
+  fs.rmSync(baseDirectory, { recursive: true, force: true });
+  exportTree("HEAD^", baseDirectory);
+  fs.writeFileSync(path.join(directory, "attempt.json"), JSON.stringify({ attempt, skill, baseCommit: git(["rev-parse", "HEAD^"]) }));
+  for (const exportedFolder of ["ai", "profiles"]) fs.rmSync(path.join(candidateDirectory, exportedFolder), { recursive: true, force: true });
+  exportTree("HEAD", candidateDirectory);
   console.log(`ADOPTED the committed skills as the candidate of ${attemptName}; measure it again`);
 }
 

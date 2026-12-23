@@ -469,17 +469,24 @@ export function lintSkillDirectory(skillDirectory) {
   return skillMarkdownFiles(skillDirectory).flatMap((file) => lintSkillFile(file, fs.readFileSync(file, "utf8")).map((found) => ({ ...found, file })));
 }
 
+function isReadInFull(skillDirectory) {
+  const markdownFiles = skillMarkdownFiles(skillDirectory);
+  return markdownFiles.includes(path.join(skillDirectory, "SKILL.md")) && markdownFiles.every((file) => skillDirectoryOf(file) !== null);
+}
+
 function runCommandLine(argumentList) {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
   const skillDirectories = argumentList.length > 0
     ? argumentList.map((argument) => path.resolve(argument))
-    : defaultSkillRoots(repoRoot).flatMap((root) => safeReadDirectory(root).filter((entry) => entry.isDirectory()).map((entry) => path.join(root, entry.name)));
-  const violations = skillDirectories.filter((directory) => fs.existsSync(path.join(directory, "SKILL.md"))).flatMap(lintSkillDirectory);
+    : defaultSkillRoots(repoRoot).flatMap((root) => safeReadDirectory(root).map((entry) => path.join(root, entry.name))).filter((directory) => fs.existsSync(path.join(directory, "SKILL.md")));
+  const violations = skillDirectories.flatMap(lintSkillDirectory);
   for (const found of violations) {
     console.log(`${path.relative(process.cwd(), found.file)}:${found.line}: ${found.rule.split(":")[0]}: ${found.message}. Fix: ${found.fix}`);
   }
-  console.log(`${violations.length} violation(s) in ${skillDirectories.length} skill(s)`);
-  process.exitCode = violations.length > 0 ? 1 : 0;
+  const unread = skillDirectories.filter((directory) => !isReadInFull(directory));
+  for (const directory of unread) console.log(`${directory}: not checked: only plain markdown files of a skill under a repo's ai/skills or profiles/<name>/skills can be`);
+  console.log(`${violations.length} violation(s) in ${skillDirectories.length - unread.length} skill(s)`);
+  process.exitCode = unread.length > 0 ? 2 : Math.min(violations.length, 1);
 }
 
 const isRunDirectly = Boolean(process.argv[1]) && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));

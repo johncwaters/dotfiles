@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -16,7 +16,7 @@ export function git(args: string[], cwd: string = process.cwd()): string {
 
 export function exportTree(revision: string, destination: string): void {
   fs.mkdirSync(destination, { recursive: true });
-  const archive = execFileSync("git", ["archive", revision, "ai", "GLOSSARY.md"], { cwd: git(["rev-parse", "--show-toplevel"]), maxBuffer: 256 * 1024 * 1024 });
+  const archive = execFileSync("git", ["archive", revision, "ai", "profiles", "GLOSSARY.md"], { cwd: git(["rev-parse", "--show-toplevel"]), maxBuffer: 256 * 1024 * 1024 });
   execFileSync("tar", ["-x", "-C", destination], { input: archive });
 }
 
@@ -56,6 +56,15 @@ export function touchedSkills(baseSkillsDirectory: string, candidateSkillsDirect
   return touched;
 }
 
+export function assertHouseRules({ baseDirectory, candidateDirectory }: { baseDirectory: string; candidateDirectory: string }): void {
+  const profilesDirectory = path.join(candidateDirectory, "profiles");
+  const skillRoots = [path.join(candidateDirectory, SKILLS_PATH), ...fs.readdirSync(profilesDirectory).map((profile) => path.join(profilesDirectory, profile, "skills"))];
+  const skillDirectories = skillRoots.filter((root) => fs.existsSync(root)).flatMap((root) => skillNames(root).map((name) => path.join(root, name)));
+  const lint = spawnSync(process.execPath, [path.join(baseDirectory, "ai", "hooks", "skill-lint.mjs"), ...skillDirectories], { cwd: candidateDirectory, encoding: "utf8" });
+  if (lint.status === null) throw new Error("the skill linter did not finish, so nothing was judged; run the same command again");
+  if (lint.status !== 0) throw new Error(`the candidate breaks the skill rules, so it could not land; fix it, then measure again:\n${lint.stdout}${lint.stderr}`);
+}
+
 export function attemptDirectory(attempt: string): string {
   return path.join(stateDirectory(), "work", attempt);
 }
@@ -64,11 +73,12 @@ export function tracesDirectory(skill: string, skillsDirectory: string): string 
   return path.join(stateDirectory(), "traces", skill, contentHash(skillsDirectory, [skill]).slice(0, 16));
 }
 
-export function readAttempt(attempt: string): Attempt & { directory: string; baseDirectory: string; baseSkills: string; candidateSkills: string } {
+export function readAttempt(attempt: string): Attempt & { directory: string; baseDirectory: string; baseSkills: string; candidateDirectory: string; candidateSkills: string } {
   const directory = attemptDirectory(attempt);
   const record = JSON.parse(fs.readFileSync(path.join(directory, "attempt.json"), "utf8")) as Attempt;
   const baseDirectory = path.join(directory, "base");
-  return { ...record, directory, baseDirectory, baseSkills: path.join(baseDirectory, SKILLS_PATH), candidateSkills: path.join(directory, "candidate", "skills") };
+  const candidateDirectory = path.join(directory, "candidate");
+  return { ...record, directory, baseDirectory, baseSkills: path.join(baseDirectory, SKILLS_PATH), candidateDirectory, candidateSkills: path.join(candidateDirectory, SKILLS_PATH) };
 }
 
 function pointAtBundle(text: string, bundleDirectory: string): string {
