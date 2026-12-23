@@ -17,10 +17,10 @@ You apply the Step 1 and Step 2 checks, and each blocks unless it says it warns;
    node "$HOME/.claude/skills/releasing/survey.ts"
    ```
 
-   It fetches, then prints the state every check except the local gates needs. Read further only for a `[cut` part a check depends on; a `[failed` part leaves its check unproven. Act on the outcomes scripts here and in `/landing` print, leaving their source closed.
+   It fetches, then prints the state every check except the local gates needs, including how the latest release shipped and any small unreleased diff in full. Read further only for a `[cut` part a check depends on; a `[failed` part leaves its check unproven. Act on the outcomes scripts here and in `/landing` print, leaving their source closed.
 2. Check the profile. Required: `type` (`flutter_play`, `npm_cli`, `astro_convex_netlify`, `electron_nsis`, or `other`), `versioning` (`scheme`, `version_file`, `tag_format`), `changelog.path`, `git` (`release_from`, `release_commit_pattern`), `gates`, `publish.trigger` (a Step 4 archetype), `rollback.steps`. Open [the schema](references/profile-schema.md) only for an unclear field. Against the repo: version file parses, changelog exists (unless `status: MISSING`), branches, workflow files, and npm scripts it names exist, tag prefix consistent. Any failure = stop and show it.
 3. **Present**: also check judgment fields against reality (release-commit pattern against `git log`, trigger archetype against how past releases shipped). Contradiction = stop, show the mismatch, ask whether to fix the profile or the repo.
-4. **Absent**: follow [subskills/derive-profile.md](subskills/derive-profile.md), which the survey printed with the schema.
+4. **Absent**: follow `subskills/derive-profile.md` from the survey, which prints it and the schema whole; open neither.
 5. The repo's own CLAUDE.md overrides everything.
 6. Any profile field describing mutable remote state (a CI/CD variable, a store track, a feature switch) must carry the command that reads it live (convention: a `*_live_check` key). Run it and act on the live value.
 
@@ -53,7 +53,7 @@ Every branch and tag push in this step goes through the release push script, run
 node "$HOME/.claude/skills/releasing/publish.ts" --tag <tag> [--branch <integration>]
 ```
 
-Pass `--branch <integration>` when the release fast-forwards the integration branch. Leave `release_from` out of `--branch`: `/landing` already pushed it. Any outcome other than `PUBLISHED` stops the release. When it stops there, or is broken or half-shipped at any point, follow [subskills/rollback.md](subskills/rollback.md).
+Pass `--branch <integration>` when the release fast-forwards the integration branch. Leave `release_from` out of `--branch`: `/landing` already pushed it. Any outcome other than `PUBLISHED` stops the release. When it stops there, or is broken or half-shipped at any point, follow [rollback](subskills/rollback.md).
 
 - `tag_push` (CI releases on tag): promote integration to the release branch ff-only before the bump lands; after the tag push above, `gh run watch` the release workflow to completion. **Unsigned-build feed stop:** when a live auto-update feed is enabled (confirmed by a live check) and builds are unsigned, the tag push auto-updates real carbon units to an unsigned build; require explicit carbon-unit confirmation that names exactly that consequence before pushing the tag.
 - `workflow_dispatch` (repo owns its release workflow): `gh workflow run <workflow>` with the profile's inputs, monitor the produced PR/run, confirm the downstream tag and release workflow complete. Leave execution of those steps to the workflow.
@@ -68,10 +68,10 @@ Pass `--branch <integration>` when the release fast-forwards the integration bra
 
 ## Scripts
 
-- `outcome.ts`: Imported by publish.ts during execution.
-- `survey.ts`: Run once at the start of Step 1.
-- `tag-format.ts`: Tag pattern, imported only.
-- `publish.ts`: Run for every branch or tag push in Step 4.
+- `outcome.ts`: Imported only.
+- `survey.ts`: Step 1, once.
+- `tag-format.ts`: Imported only.
+- `publish.ts`: Every Step 4 push.
 
 ## Usage
 
