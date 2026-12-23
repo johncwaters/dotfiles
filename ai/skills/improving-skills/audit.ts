@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { assertNothingCopied, textsUnder } from "./lib/case-text.ts";
 import { appliedTreeIds, AUDIT_TRAILER, fetchMainline, isFromLoop, isHeld, MAINLINE, parseCommits, readHistory, repoRoot, TICKET_PREFIX, type History, type LandedCommit } from "./lib/landed.ts";
 import { appendLedger, EVERY_SKILL, readLedger, stateDirectory, type AuditRow, type ComparisonRow } from "./lib/ledger.ts";
 import { contentHash, exportTree, filesUnder, git, SKILLS_PATH, touchedSkills } from "./lib/skill-tree.ts";
@@ -48,6 +49,11 @@ function changedLines(commit: string, file: string): string[] {
   return patch.split("\n").filter((line) => /^[+-](?![+-]{2} )/.test(line) && line.slice(1).trim() !== "");
 }
 
+function addedText(commit: string): string {
+  const patch = git(["show", "--text", "--format=", "--no-renames", commit], repoRoot());
+  return patch.split("\n").filter((line) => line.startsWith("+")).map((line) => line.slice(1)).join("\n");
+}
+
 function assertPathsInScope(commit: string, touched: string[], removed: string[]): void {
   const changedPaths = git(["diff", "--name-only", "--no-renames", `${commit}^`, commit], repoRoot()).split("\n").filter(Boolean);
   const outside = changedPaths.filter((changedPath) => !touched.some((skill) => changedPath.startsWith(`${SKILLS_PATH}/${skill}/`)));
@@ -92,6 +98,8 @@ function auditChange(): void {
     const [oldSkills, newSkills] = [path.join(trees, "old", SKILLS_PATH), path.join(trees, "new", SKILLS_PATH)];
     const touched = touchedSkills(oldSkills, newSkills);
     assertPathsInScope(commit, touched, touched.filter((skill) => !fs.existsSync(path.join(newSkills, skill, "SKILL.md"))));
+    const publicTexts = [...textsUnder(path.join(trees, "old")), git(["log", "-200", "--format=%B", MAINLINE], repoRoot())];
+    assertNothingCopied(attempt, touched, publicTexts, [git(["log", "-1", "--format=%B", commit], repoRoot()), addedText(commit)]);
     const scores = provenScores(touched, contentHash(newSkills, touched));
     for (const skill of touched) {
       fs.cpSync(path.join(oldSkills, skill), path.join(folder, "old", skill), { recursive: true });

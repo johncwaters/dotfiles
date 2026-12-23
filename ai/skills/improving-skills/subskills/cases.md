@@ -22,12 +22,13 @@ A case is a folder:
   - `regex` with `pattern`, and `target` when it is not the reply: `trace`, or `{ source: file, path: <path> }`.
   - `tool_used` with `tool` and `input_match`: a command ran. Grade the work, and leave out whether the skill fired, since a skill whose work gets done without it may be retired.
   - `file_exists` with `path`: only for a file the run creates.
-  - `llm`: the body is a rubric with concrete PASS and FAIL conditions, about one behavior the skill demands.
+  - `llm`: the body is a rubric with concrete PASS and FAIL conditions, about one behavior the skill demands. With `focus: trace` the judge sees only the first and last 12 messages; grade the middle of a long run with `regex` or `tool_used`.
 
 Grade what the skill is for and accept any wording, so a shorter skill that works still passes. The run has no network, GitHub login, or browser, and no `node_modules`: for a skill that needs one, seed a stub command or ask for the plan or the exact commands. Keep each run under five minutes and few subagents, since every case runs dozens of times.
 
 ## 4. Prove and freeze
 
 1. `node <skill-dir>/measure.ts baseline <skill>` runs both sets three times on the current skill. Give it a background command; it takes minutes.
+   Finished runs are stored, so after a usage limit or an edit to one case the same command measures only what is missing.
 2. Repair a case that fails for a reason outside the skill, or that passes and fails at random because its grader is vague. Keep a case the skill truly fails: that is room to improve.
 3. `node <skill-dir>/measure.ts freeze <skill>` refuses thin sets and credentials, then fixes the cases by hash.

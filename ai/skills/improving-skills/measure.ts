@@ -5,14 +5,15 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { secretMatches } from "../landing/lib/workspace.ts";
+import { assertNothingCopied, textsUnder, versionTextPath } from "./lib/case-text.ts";
 import { judgeCandidate, type CaseRuns, type Interval, type Run, type Verdict } from "./lib/keep-rule.ts";
 import { START_TAG } from "./lib/landed.ts";
 import { appendLedger, MEASURED_MODEL, stateDirectory } from "./lib/ledger.ts";
-import { attemptDirectory, contentHash, createBundle, exportTree, filesUnder, hashFiles, markdownBytes, readAttempt, SKILLS_PATH, touchedSkills, tracesDirectory } from "./lib/skill-tree.ts";
+import { attemptDirectory, contentHash, createBundle, exportTree, filesUnder, git, hashFiles, markdownBytes, readAttempt, SKILLS_PATH, touchedSkills, tracesDirectory } from "./lib/skill-tree.ts";
 
 const JUDGE_MODEL = "claude-sonnet-5-6";
 const EFFORT = "medium";
-const FEWEST_FREE_BYTES = 1.5e9;
+const FEWEST_FREE_BYTES = Number(process.env.SKILL_LOOP_FEWEST_FREE_BYTES ?? 1.5e9);
 const MEMORY_CHECK_INTERVAL_MS = 15_000;
 const MEMORY_DEADLINE_MS = 60 * 60 * 1000;
 const RUNS_PER_ROUND = 3;
@@ -50,7 +51,7 @@ function runsAtOnce(): number {
 async function waitForMemory(): Promise<void> {
   const deadline = Date.now() + MEMORY_DEADLINE_MS;
   while (os.freemem() < FEWEST_FREE_BYTES) {
-    if (Date.now() > deadline) throw new Error("NOT_MEASURED, which is no verdict: other work left this machine short of memory for an hour");
+    if (Date.now() > deadline) throw new Error("other work left this machine short of memory for an hour");
     await sleep(MEMORY_CHECK_INTERVAL_MS);
   }
 }
@@ -96,7 +97,7 @@ function runPluginEval(runDirectory: string, runs: number): Promise<EvalReport> 
 }
 
 function measuredRun(run: EvalRun): MeasuredRun | string {
-  if (run.graders.length === 0) return run.error ?? "no grader ran";
+  if (run.graders.length === 0 || run.error === "interrupted") return run.error ?? "no grader ran";
   const brokenGrader = run.graders.find((grader) => grader.explanation?.startsWith("grader threw"));
   if (brokenGrader) return `${brokenGrader.name}: ${brokenGrader.explanation}`;
   if (run.skippedPaidGraders) return "the judge was skipped";
@@ -119,57 +120,72 @@ function readRound(report: EvalReport, caseNames: string[], requestedRuns: numbe
   return round;
 }
 
-function keepTraces(report: EvalReport, destination: string): void {
-  fs.rmSync(destination, { recursive: true, force: true });
+function keepTraces(report: EvalReport, destination: string, caseNames: string[]): void {
   fs.mkdirSync(destination, { recursive: true });
-  for (const { name, arms } of report.cases) {
-    arms.with.filter((run) => fs.existsSync(run.tracePath)).forEach((run, index) => fs.copyFileSync(run.tracePath, path.join(destination, `${name}-${index + 1}.jsonl`)));
+  const gradedRunsByCase = new Map(report.cases.map(({ name, arms }) => [name, arms.with.filter((run) => run.graders.length > 0 && fs.existsSync(run.tracePath))]));
+  for (const traceFile of fs.readdirSync(destination)) {
+    const caseName = traceFile.replace(/-\d+\.jsonl$/, "");
+    const isReplaced = (gradedRunsByCase.get(caseName)?.length ?? 0) > 0;
+    if (isReplaced || !caseNames.includes(caseName)) fs.rmSync(path.join(destination, traceFile));
   }
+  for (const [caseName, runs] of gradedRunsByCase) runs.forEach((run, index) => fs.copyFileSync(run.tracePath, path.join(destination, `${caseName}-${index + 1}.jsonl`)));
+}
+
+function removeRunDirectory(runDirectory: string): void {
+  spawnSync("chmod", ["-R", "u+rwX", runDirectory]);
+  fs.rmSync(runDirectory, { recursive: true, force: true });
 }
 
 function removeAbandonedRuns(cacheRoot: string): void {
   for (const name of fs.readdirSync(cacheRoot).filter((entry) => /^r\w{6}$/.test(entry))) {
     const runDirectory = path.join(cacheRoot, name);
-    if (Date.now() - fs.statSync(runDirectory).mtimeMs > 2 * EVAL_DEADLINE_MS) fs.rmSync(runDirectory, { recursive: true, force: true });
+    if (Date.now() - fs.statSync(runDirectory).mtimeMs > 2 * EVAL_DEADLINE_MS) removeRunDirectory(runDirectory);
   }
 }
 
-async function measureVersion(version: Version, skill: string, caseSet: CaseSet, runs: number): Promise<Round> {
+async function measureVersion(version: Version, skill: string, caseSet: CaseSet, caseNames: string[], runs: number): Promise<Round> {
   await waitForMemory();
   const cacheRoot = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "skill-evals");
   fs.mkdirSync(cacheRoot, { recursive: true });
   removeAbandonedRuns(cacheRoot);
   const runDirectory = fs.mkdtempSync(path.join(cacheRoot, "r"));
-  const removeRunDirectory = (): void => {
-    spawnSync("chmod", ["-R", "u+rwX", runDirectory]);
-    fs.rmSync(runDirectory, { recursive: true, force: true });
-  };
-  unfinishedWork.add(removeRunDirectory);
+  const cleanUp = (): void => removeRunDirectory(runDirectory);
+  unfinishedWork.add(cleanUp);
   try {
     fs.mkdirSync(path.join(runDirectory, "t"));
     createBundle(version.baseDirectory, version.skillsDirectory, path.join(runDirectory, "b"));
-    fs.cpSync(casesDirectory(skill, caseSet), path.join(runDirectory, "b", "evals"), { recursive: true });
+    for (const caseName of caseNames) fs.cpSync(path.join(casesDirectory(skill, caseSet), caseName), path.join(runDirectory, "b", "evals", caseName), { recursive: true });
     const report = await runPluginEval(runDirectory, runs);
-    if (caseSet === "tuning") keepTraces(report, tracesDirectory(skill, version.skillsDirectory));
-    return readRound(report, caseNamesOf(skill, caseSet), runs);
+    if (caseSet === "tuning") {
+      const traceDirectory = tracesDirectory(skill, version.skillsDirectory);
+      keepTraces(report, traceDirectory, caseNamesOf(skill, caseSet));
+      const ownSkills = touchedSkills(path.join(version.baseDirectory, SKILLS_PATH), version.skillsDirectory);
+      fs.writeFileSync(versionTextPath(traceDirectory), ownSkills.flatMap((name) => textsUnder(path.join(version.skillsDirectory, name))).join("\n"));
+    }
+    return readRound(report, caseNames, runs);
   } finally {
-    removeRunDirectory();
-    unfinishedWork.delete(removeRunDirectory);
+    cleanUp();
+    unfinishedWork.delete(cleanUp);
   }
 }
 
 const fewestRuns = (cases: MeasuredCase[]): number => (cases.length === 0 ? 0 : Math.min(...cases.map((entry) => entry.runs.length)));
 
 function mergeRuns(earlier: MeasuredCase[], later: MeasuredCase[]): MeasuredCase[] {
-  const earlierRunsByCase = new Map(earlier.map((entry) => [entry.caseName, entry.runs]));
-  return later.map((entry) => ({ caseName: entry.caseName, runs: [...(earlierRunsByCase.get(entry.caseName) ?? []), ...entry.runs] }));
+  const laterRunsByCase = new Map(later.map((entry) => [entry.caseName, entry.runs]));
+  return earlier.map((entry) => ({ caseName: entry.caseName, runs: [...entry.runs, ...(laterRunsByCase.get(entry.caseName) ?? [])] }));
 }
 
 async function measureUpTo(targetRuns: number, measured: MeasuredCase[], version: Version, skill: string, caseSet: CaseSet): Promise<Round> {
-  const missingRuns = targetRuns - fewestRuns(measured);
-  if (missingRuns <= 0) return { cases: measured, unmeasured: [] };
-  const round = await measureVersion(version, skill, caseSet, missingRuns);
-  return { cases: mergeRuns(measured, round.cases), unmeasured: round.unmeasured };
+  let cases = mergeRuns(caseNamesOf(skill, caseSet).map((caseName) => ({ caseName, runs: [] })), measured);
+  const missingRunsOf = ({ runs }: MeasuredCase): number => Math.max(0, targetRuns - runs.length);
+  const casesByMissingRuns = Map.groupBy(cases.filter((entry) => missingRunsOf(entry) > 0), missingRunsOf);
+  for (const [missingRuns, unfinished] of casesByMissingRuns) {
+    const round = await measureVersion(version, skill, caseSet, unfinished.map((entry) => entry.caseName), missingRuns).catch((error: Error): Round => ({ cases: [], unmeasured: [error.message] }));
+    cases = mergeRuns(cases, round.cases);
+    if (round.unmeasured.length > 0) return { cases, unmeasured: round.unmeasured };
+  }
+  return { cases, unmeasured: [] };
 }
 
 function assertMeasured(rounds: Round[]): void {
@@ -219,6 +235,19 @@ function printCases(cases: MeasuredCase[]): void {
   }
 }
 
+async function measureBaseline(version: Version, skill: string, caseSet: CaseSet): Promise<Round> {
+  const treeId = git(["rev-parse", "HEAD:ai"], git(["rev-parse", "--show-toplevel"]));
+  const directory = casesDirectory(skill, caseSet);
+  const storedCases = caseNamesOf(skill, caseSet).map((caseName) => ({
+    caseName, runsPath: path.join(stateDirectory(), "baselines", skill, caseSet, `${caseName}.json`),
+    key: `${treeId}:${hashFiles(directory, filesUnder(path.join(directory, caseName)))}:${measurementSetup}`,
+  }));
+  const measured = storedCases.map(({ caseName, runsPath, key }) => ({ caseName, runs: readStoredRuns<MeasuredCase>(runsPath, key)?.runs ?? [] }));
+  const round = await measureUpTo(RUNS_PER_ROUND, measured, version, skill, caseSet);
+  for (const { caseName, runsPath, key } of storedCases) storeRuns(runsPath, key, { runs: round.cases.find((entry) => entry.caseName === caseName)?.runs ?? [] });
+  return round;
+}
+
 async function baseline(skill: string): Promise<void> {
   const treeDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "skill-baseline-"));
   try {
@@ -226,7 +255,7 @@ async function baseline(skill: string): Promise<void> {
     const version: Version = { baseDirectory: treeDirectory, skillsDirectory: path.join(treeDirectory, SKILLS_PATH) };
     for (const caseSet of ["tuning", "heldout"] as const) {
       console.log(caseSet);
-      const round = await measureVersion(version, skill, caseSet, RUNS_PER_ROUND);
+      const round = await measureBaseline(version, skill, caseSet);
       printCases(round.cases);
       assertMeasured([round]);
     }
@@ -286,8 +315,7 @@ function storeRuns(runsPath: string, key: string, runs: object): void {
 type Measured = { current: MeasuredCase[]; candidate: MeasuredCase[] };
 
 async function measureBoth(targetRuns: number, measured: Measured, versions: { current: Version; candidate: Version }, skill: string, caseSet: CaseSet): Promise<{ current: Round; candidate: Round }> {
-  const roundOf = (label: "current" | "candidate"): Promise<Round> =>
-    measureUpTo(targetRuns, measured[label], versions[label], skill, caseSet).catch((error: Error) => ({ cases: measured[label], unmeasured: [`${label}: ${error.message}`] }));
+  const roundOf = (label: "current" | "candidate"): Promise<Round> => measureUpTo(targetRuns, measured[label], versions[label], skill, caseSet);
   const [current, candidate] = await Promise.all([roundOf("current"), roundOf("candidate")]);
   return { current, candidate };
 }
@@ -316,6 +344,7 @@ async function compare(attemptName: string, caseSet: CaseSet, requestedSkill: st
   const frozenHash = assertFrozen(skill);
   const touched = touchedSkills(attempt.baseSkills, attempt.candidateSkills);
   if (touched.length === 0) throw new Error("the candidate is identical to the current version, so there is nothing to keep");
+  assertNothingCopied(attemptName, touched, textsUnder(attempt.baseDirectory), touched.flatMap((name) => textsUnder(path.join(attempt.candidateSkills, name))));
   const candidateHash = contentHash(attempt.candidateSkills, touched);
   const versions = {
     current: { baseDirectory: attempt.baseDirectory, skillsDirectory: attempt.baseSkills },

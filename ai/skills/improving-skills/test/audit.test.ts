@@ -58,6 +58,7 @@ process.exitCode = 13;
     fs.mkdirSync(path.dirname(skillFile(skill)), { recursive: true });
     fs.writeFileSync(skillFile(skill), text);
   }
+  fs.writeFileSync(path.join(checkout, "GLOSSARY.md"), "# Glossary\n");
   commitAll("chore: seed");
   git("tag", "skill-loop-start");
   fs.writeFileSync(skillFile("alpha"), ORIGINAL_ALPHA.replace("first rule\n\n", ""));
@@ -144,4 +145,16 @@ test("a loop change that landed without its ticket is still listed and rolled ba
   assert.match(audit("verify").stdout, new RegExp(`UNAUDITED ${commit} without a ticket`));
   assert.equal(audit("rollback", commit).status, 0);
   assert.doesNotMatch(onMainline("gamma"), /sneaked past/);
+});
+
+test("a change that repeats a private case is refused before the auditor is asked", () => {
+  const privateCase = path.join(path.dirname(ledgerPath), "cases", "gamma", "heldout", "lost-orders", "prompt.md");
+  fs.mkdirSync(path.dirname(privateCase), { recursive: true });
+  fs.writeFileSync(privateCase, "Hey, the bakery on Fifth lost nine orders on Monday.\n");
+
+  startAttempt("gamma-6", "gamma");
+  assert.match(audit("change").stderr, /no held-out keep/);
+  fs.appendFileSync(skillFile("gamma"), "\nExample: \"the bakery on Fifth lost nine orders\"\n");
+  git("commit", "-aq", "--amend", "--no-edit");
+  assert.match(audit("change").stderr, /copied from a private case[^]*bakery on fifth lost nine/);
 });

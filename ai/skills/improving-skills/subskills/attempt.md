@@ -12,7 +12,7 @@ No `cases/<skill>/frozen.json` in the state folder: spawn a fresh agent (`opus`)
 
 - Objective: make `skills/<skill>` cost fewer tokens per task at the same or better quality, then less time, then fewer bytes. Test one hypothesis, and make it a different one from `past-attempts.md`.
 - Where savings are: read the traces for wasted turns, needless reads, repeated output, and steps a script could do. Then drop text the model already knows, that repeats, or that changed nothing any run did. Move rare detail into a file read only when needed.
-- Keep every rule that guards against data loss, a leaked secret, a public mistake, or an irreversible action. Write nothing that only makes sense for a tuning case.
+- Keep every rule that guards against data loss, a leaked secret, a public mistake, or an irreversible action. Write nothing that only makes sense for a tuning case, and no example, name, or number seen in a case or a trace: they are private and the repo is public.
 - Merging into or retiring a skill is allowed when its work is done without it; edit every touched skill in the same candidate.
 - Scope: the `skills/` folder there. Out of scope: every path outside the proposer folder, `skills/improving-skills`, and any other case set.
 - Definition of done: `node ~/.dotfiles/ai/hooks/skill-lint.mjs <each touched skill folder>` passes, the skill's own tests pass, and the reply is one line naming the hypothesis.
@@ -24,7 +24,7 @@ Run each as a background command:
 1. `node <skill-dir>/measure.ts compare <attempt> --set tuning`. `revert`: go to step 5 as rejected.
 2. `node <skill-dir>/measure.ts compare <attempt> --set heldout`, plus once more with `--skill <name>` for each other touched skill. Anything but `keep` for all: rejected.
 
-`NOT_MEASURED` is no verdict. On a usage or rate limit, or a judge that failed, stop and say so: finished runs are stored, and the same command continues later. A command the harness stopped for low memory: run it again. On a scaffold error, have a fresh agent repair the case and freeze again.
+Refused for text copied from a private case or trace: reword the lines it names in the candidate and run it again, before anything is measured. `NOT_MEASURED` is no verdict. On a usage or rate limit, or a judge that failed, stop and say so: finished runs are stored, and the same command continues later. A command the harness stopped for low memory: run it again. On a scaffold error, have a fresh agent repair the case and freeze again.
 
 ## 4. Land
 
