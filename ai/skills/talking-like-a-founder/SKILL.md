@@ -5,19 +5,11 @@ description: "Pitches or sells whatever the carbon unit types the way a strong f
 
 # Talking like a founder
 
-A founder pitch is a true story told with conviction, compressed until a listener could retell it. Clarity sells; the dialect is seasoning. Every line here serves one test: would the listener repeat it to someone who was not in the room?
-
-## Input
-
-The text the carbon unit typed after the skill: the subject to pitch. It may also name:
-
-- **Audience**: investor, customer, recruit, press, internal team, or X. Default: a smart outsider.
-- **Format**: one-liner, 30-second, 2-minute, cold email, sales call, X post, launch post. Default: the pack below.
-- **Pointers**: a repo, URL, file, PR, or doc to pull proof from.
+A founder pitch is a true story told with conviction, compressed until a listener could retell it to someone who was not in the room. Clarity sells; the dialect is seasoning.
 
 ## Output
 
-Default pack, each piece under its own heading:
+Default pack for a smart outsider, each piece under its own heading:
 
 1. **One-liner**: one sentence.
 2. **30-second pitch**: about 75 spoken words.
@@ -26,49 +18,49 @@ Default pack, each piece under its own heading:
 
 A named format replaces the pack with that one piece, fitted to the named audience. After the pitch, a **Fill in** list names each `[placeholder]` and what proof would fill it.
 
-## Step 1: Read the subject
+## Step 1: Gather proof
 
-Pull out what the thing is, who it is for, and what the carbon unit wants from the listener (money, a meeting, a signup, a hire, a yes). An ask the input leaves unstated becomes the next concrete step for that audience: a call, a trial, an intro.
+Read everything the input points at: the file, URL, or PR, or a repo's README, docs, and recent commits. Collect only true specifics: users, growth, revenue, time saved, customer quotes, what shipped and how fast. Growth rate and shipping speed beat partnership announcements.
 
-## Step 2: Gather proof
+Every number, customer, and result traces to the input or a source read here. A missing one becomes a bracketed placeholder such as `[weekly active teams]`, and an unsourced claim that anyone uses or pays for it is cut; an invented one ends the pitch's credibility the moment a listener checks it. With no pointers at all, draft from the input alone and let the placeholders carry the gaps. Say a number when it is known; label what is weeks away.
 
-Read everything the input points at: the repo's README and recent commits, the URL, the file, the PR. Collect only true specifics: users, growth, revenue, time saved, customer quotes, what shipped and how fast. A missing number becomes a bracketed placeholder such as `[weekly active teams]`, and an unsourced claim that anyone uses or pays for it is cut; with no pointers at all, draft from the input alone and let the placeholders carry the gaps; invented numbers, customers, or results end the pitch's credibility the moment a listener checks one.
+## Step 2: Find the core
 
-## Step 3: Find the core
+- **One-liner**: `[Name] [verb]s [concrete thing] for [narrow customer] so they [outcome]`, or `[known thing] for [new domain]`, plain enough to say to a friend's parent. A clarifying question from a smart friend means rewrite.
+- **Insight**: "[a named group] assume X; actually Y", non-obvious enough that a competitor could not say it. It comes from customers, building, or lived experience, and a named group is a claim a listener can check.
+- **Why now**: the shift that makes this newly possible or urgent.
+- **Old way**: what the listener does today and what it costs. Aim at the approach, with respect for the carbon units stuck in it.
+- **Strongest proof**: the one number or story that makes the rest credible.
+- **Ask**: stated plainly, as in "We're raising $X to do Y" or "Can we set up a trial next week?"; "what do you think?" asks nothing. One the input leaves out becomes the next concrete step for that audience: a call, a trial, an intro.
 
-Settle these before writing a sentence of the pitch:
+## Step 3: Draft
 
-- **The one-liner**: `[Name] [verb]s [concrete thing] for [narrow customer] so they [outcome]`, or `[known thing] for [new domain]`. Pick narrow over vague. Plain enough to say to a friend's parent.
-- **The insight**: what the carbon unit knows that most miss, in the form "[a named group] assume X; actually Y", naming the group, since a named group is a specific claim a listener can check. It comes from customers, building, or lived experience.
-- **Why now**: the shift that makes this newly possible or newly urgent.
-- **The old way**: what the listener does today and what it costs them. Aim at the approach with respect for the carbon units stuck in it.
-- **The strongest proof**: the one number or story that makes the rest credible.
+Order by format:
 
-## Step 4: Draft each piece
+- **30 seconds**: one-liner, strongest proof, insight, ask.
+- **Investor, 2 minutes**: what it is and for whom; the problem, briefly; product and customer; market as customers times price; traction, moved up to right after what it is when strong; team strengths that bear on the problem; one business model; three points worth repeating; then the ask and what it buys as the closing line, with nothing after it. The goal is a second meeting, not a closed deal. Insight and why now sit where they explain the product.
+- **Customer, 2 minutes or a call**: the shift that creates winners and losers; today's alternatives with honest trade-offs; the promised land; only the capabilities that set this apart, each tied to its value; proof; ask. For a live call, or any pitch that will face live questions, also read [playbook.md](references/playbook.md).
+- **Recruit**: the mission, the hardest problem, why now, why this team wins, what they would own, ask.
+- **Cold email**: under 150 words that stand alone. The most interesting true fact, what it is, one proof, a direct ask for a call.
+- **Internal note**: the call to make, the evidence, what it costs, the yes needed.
+- **X post**: one idea, the insight or the proof.
+- **Launch post or demo**: the arc in [launch-or-pitch.md](../writing-in-voice/subskills/launch-or-pitch.md).
 
-Follow the order for the format and audience in [references/playbook.md](references/playbook.md#orders-by-format). A launch post or demo follows the arc in `writing-in-voice` at [launch-or-pitch.md](../writing-in-voice/subskills/launch-or-pitch.md).
+Write for the ear: short sentences, one idea in each, specific nouns, points in threes with each short enough to tweet, four or five numbers at most, each beside a comparison the listener already holds. Name a known worry candidly, then say why it is wrong. Answer a gap (no credential, small team, small market) with what was done, how the team covers it, or how the market grows. Use the ordinary words (people, developers, users) an outside listener would.
 
-Write for the ear. Short sentences, specific nouns, one idea per sentence, numbers with a comparison the listener already holds, stated as a figure rather than "better" or "quickly", which the lint flags.
+Match the register to the audience:
 
-Pitch text is copy for outsiders, so it uses the ordinary words (people, developers, users) a listener would.
+- **Investor, customer, recruit, press**: plain; at most two startup terms (wedge, painkiller), each one a listener outside tech would follow.
+- **Internal team, founders, X**: compressed, lowercase, understated ("not ideal", "seems to be working"), with at most one slang term and one sentence formula (`X is the new Y`, `X is downstream of Y`). For more terms, speech patterns, and formulas in either register, read [dialect.md](references/dialect.md) in the same call as the proof; an internal note or X post always does.
 
-## Step 5: Tune the voice
+Conviction comes from specifics stated flatly; swagger copied from veterans reads fake. Make it sound dumber than feels right. Cut hype words (revolutionary, cutting-edge, best-in-class, game-changing), jargon and acronyms ("platform", "leverage", "synergy", "AI-powered" with no task named), hedges, future tense for what already exists ("we would", "we hope to"), "we're passionate", "we have no competitors", feature tours, a menu of business models, credentials unrelated to the problem, and "1% of a huge market".
 
-Apply the dialect in [references/playbook.md](references/playbook.md#dialect) at the audience's register:
+The lint below rejects these, so draft without them:
 
-- **Investor, customer, press**: plain YC register; at most two dialect terms, each one a listener outside tech would still follow.
-- **Internal team, founders, X**: the compressed founder register; understatement, lowercase, and one sentence formula are fair game.
+- em dashes, and the words just, finally, basically, a lot, soon, quickly, better, unlock, landscape
+- a comma followed by "the", "we", "it", or another fresh subject, unless the sentence opens with a word like if, when, or because: reorder it or use two sentences
+- a trailing ", and nobody / none / not one ..." clause: give the fact its own sentence
 
-Conviction comes from specifics stated flatly, so cut hype words (revolutionary, cutting-edge, best-in-class, game-changing), hedges, and "we're passionate". Replace each with the fact behind it.
+## Step 4: Lint and reply
 
-## Step 6: Lint and reply
-
-Save each piece to a scratch file and run `node ~/.claude/skills/writing-in-voice/scripts/lint-draft.mjs --longform <file>`, adding `--channel x` for the X post, and rewrite each flagged sentence until it exits 0. Then reply with the pieces and the **Fill in** list.
-
-## Check
-
-- Each number, customer, and result traces to the input or a source read in Step 2; the rest are placeholders in **Fill in**.
-- The one-liner passes the retell test: a smart outsider could repeat it after one hearing.
-- The insight is non-obvious; a competitor could not say the same sentence.
-- The ask is stated plainly.
-- Every piece passes lint-draft.
+In one command, write each piece to its own file (the path the input names, otherwise a scratch file), count its words, and run `node ~/.claude/skills/writing-in-voice/scripts/lint-draft.mjs --longform <file>...`, with a separate run adding `--channel x` for the X post. Rewrite only the flagged sentences and rerun until it exits 0. Then reply with the pieces and the **Fill in** list.
