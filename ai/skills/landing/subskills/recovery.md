@@ -3,9 +3,9 @@
 ## A flagged file that belongs
 
 Unstage, replace, or strip what `next` lists. A `SECRET_STAGED` or `INCIDENT_ID_STAGED` match
-prefixed with a commit hash sits in an unpushed commit: fold that range into the tree with
-`git reset --soft` before stripping it. A secret that reached a remote earlier also needs
-rotating. When a flagged file genuinely belongs in the commit, unstage it anyway, land the
+prefixed with a commit hash sits in an unpushed commit: fold that range into the tree with the
+`git reset --soft` of SKILL.md step 2 before stripping it. A secret that reached a remote
+earlier also needs rotating. When a flagged file genuinely belongs in the commit, unstage it anyway, land the
 rest, and report the file left out; there is no override.
 
 ## Conflict resolution
@@ -15,7 +15,7 @@ A `PROMOTE_CONFLICT` that lists `conflicts` is yours to resolve.
 1. On the feature branch, fetch origin and rebase onto `policy.resolved.mainline`.
 2. Run `node "$HOME/.claude/skills/landing/resolve-changelog.ts"` first: it merges and stages
    each CHANGELOG.md whose only conflicts add Unreleased bullets on both sides, and prints
-   `remainingConflicts`. Resolve each remaining file on its merits, not by blanket
+   `remainingConflicts`. Resolve each of those on its merits, not by blanket
    `--ours`/`--theirs`: read both sides, keep both intents where they are independent, pick the
    semantically correct result where they collide, and retain changes you cannot account for.
 3. Stage the resolutions and continue the rebase.
@@ -37,19 +37,18 @@ A SessionStart `Parked branches:` entry is an unfinished landing: return to that
 `node "$HOME/.claude/skills/landing/preflight.ts"`, recover as its outcome says, then rerun
 `land.ts` with the original flags.
 
-`PUSH_FAILED` and `PROMOTE_FAILED` are yours to resolve. `warnings` names the root cause. Fix
-it, then re-run `land.ts` with the original flags, which retries the push; `NOTHING_TO_COMMIT`
-on the re-run is expected. These git commands are sanctioned only to unblock the run.
+`PUSH_FAILED` and `PROMOTE_FAILED` are yours to resolve: fix the root cause `warnings` names,
+then re-run `land.ts` with the original flags, which retries the push; `NOTHING_TO_COMMIT` is
+expected there. These git commands are sanctioned only to unblock the run.
 
 - Mainline push rejected (non-fast-forward, "stale info", "fetch first"): the remote moved
   after preflight. The feature branch safety push preserves the work. Resolve local
   mainline against origin by hand without force, then re-run from the feature branch.
-- Feature push rejected: fetch and merge `origin/<branch>` into the same local feature
-  branch, then re-run, which pushes it. A conflict resolved by hand requires re-review first.
+- Feature push rejected: run the merge call under Outcomes in SKILL.md. A conflict resolved
+  by hand requires re-review before the re-run.
 - A destination branch checked out in a dirty worktree: if the uncommitted changes are this
   session's, land them by running this whole workflow in that worktree, review
-  included. Commit them only through this workflow to clear the way. Changes you cannot attribute are a
-  stop case.
+  included; commit them only that way.
 - Transient network or remote errors: re-run once before treating the failure as real.
 - Feature push denied on permissions (403, "Permission denied"): the branch is pushing
   somewhere other than its PR head. Read the head with
@@ -60,18 +59,17 @@ on the re-run is expected. These git commands are sanctioned only to unblock the
   `git config branch.<branch>.pushRemote <remote>`, then re-run `land.ts`, which now
   pushes there. The landing gate admits this push while /landing runs.
 
-Stop and report only when the failure is authentication or branch protection; when a
-permissions failure persists because no configured remote holds the PR head, the PR head
-is main, master, develop, or the resolved mainline, or the push there is denied too; when
-the same failure survives two recovery passes; or when fixing would mean touching changes
-you cannot attribute.
+Stop and report only when the failure is authentication or branch protection; when no
+configured remote holds the PR head, its branch is one excluded above, or the push there is
+denied too; when the same failure survives two recovery passes; or when fixing would mean
+touching changes you cannot attribute.
 
 ## Syncing a pull request branch
 
 A repo skill for syncing or stacking (one running `gh stack sync`, say), cleared by the
 `opening-prs` Trust rule, owns the sync and its push. A rebase whose conflicts you resolved by
-hand goes through the `/gating-reviews` `commits` path over that layer before the skill's tool pushes it. Otherwise a pushed pull request branch
-takes mainline by merge, so it needs no force push.
+hand goes through the `/gating-reviews` `commits` path over that layer before the skill's tool
+pushes it. Otherwise a pushed pull request branch takes mainline by merge, with no force push:
 `git merge origin/<base>`, where base is the mainline, or in a stack the branch below once it
 pushed; sync a stack bottom-up, one landing per branch. On conflict, preflight's
 `OPERATION_IN_PROGRESS` names the `unmerged` files: resolve each as
