@@ -5,7 +5,7 @@ import {
   replaceSessionSightings, retroLedgerPath, setProposalStatus, unreviewedSessions,
 } from "./lib/ledger.ts";
 import { validateRetroRun } from "./lib/report.ts";
-import type { ProposalEntry } from "./lib/ledger.ts";
+import type { ProposalEntry, SightingEntry } from "./lib/ledger.ts";
 import type { RetroRun } from "./lib/report.ts";
 
 type Arguments = { command: string; positional: string[]; ledger: string; repo?: string };
@@ -43,14 +43,19 @@ function fail(errors: string[]): void {
   process.stdout.write(`${JSON.stringify({ errors })}\n`);
   process.exitCode = 1;
 }
+function incidentsBehind(proposal: ProposalEntry, lessonSightings: SightingEntry[]): string[] {
+  const ownSightings = lessonSightings.filter((sighting) => proposal.sessionIds.includes(sighting.sessionId));
+  return [...new Set(ownSightings.flatMap((sighting) => sighting.lines.map((line) => `${sighting.sessionId}:${line}`)))];
+}
 function showLedger(options: Arguments): void {
   const ledger = readRetroLedger(options.ledger);
   const readyLessons = [...lessonsReadyToPropose(ledger.sightings)].map(([lessonKey, sightings]) => ({
     lessonKey, sessionIds: [...new Set(sightings.map((sighting) => sighting.sessionId))],
     explicit: sightings.some((sighting) => sighting.explicit), summaries: [...new Set(sightings.map((sighting) => sighting.summary))],
   }));
+  const sightingsByLessonKey = Map.groupBy(ledger.sightings, (sighting) => sighting.lessonKey);
   process.stdout.write(`${JSON.stringify({
-    pendingProposals: pendingProposals(ledger), readyLessons,
+    pendingProposals: pendingProposals(ledger).map((proposal) => ({ ...proposal, incidents: incidentsBehind(proposal, sightingsByLessonKey.get(proposal.lessonKey) ?? []) })), readyLessons,
     knownLessonKeys: [...new Set([...ledger.sightings, ...ledger.proposals].map((entry) => entry.lessonKey))],
     unreviewedSessions: unreviewedSessions(ledger, 1).filter((session) => !options.repo || session.repo === options.repo),
   })}\n`);

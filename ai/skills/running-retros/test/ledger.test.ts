@@ -95,6 +95,7 @@ test("record-run and show persist pending proposals with their paired retirement
     equal(shown.pendingProposals.length, 1);
     equal(shown.pendingProposals[0].id, "proposal-one");
     equal(shown.pendingProposals[0].pairedRetirement, "none: no prose restates the stash denial");
+    deepEqual(shown.pendingProposals[0].incidents, ["session-one:4"]);
     deepEqual(shown.unreviewedSessions, []);
     deepEqual(shown.knownLessonKeys, ["bash-stash-denied"]);
     equal(shown.readyLessons.length, 1);
