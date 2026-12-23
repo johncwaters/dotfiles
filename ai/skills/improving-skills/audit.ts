@@ -88,9 +88,13 @@ function askAuditor(folder: string): Pick<AuditRow, "verdict" | "droppedRules" |
   }
 }
 
+const auditFolder = (attempt: string, commit: string): string => path.join(stateDirectory(), "audits", `${attempt}-${commit.slice(0, 12)}`);
+
 function auditChange(): void {
   const { commit, attempt } = onlyLoopCommitOnBranch();
-  const folder = path.join(stateDirectory(), "audits", `${attempt}-${commit.slice(0, 12)}`);
+  const message = git(["log", "-1", "--format=%B", commit], repoRoot());
+  if (/^Skill-Loop-/m.test(message)) throw new Error("the commit message has a Skill-Loop- line, which only promote writes; take it out");
+  const folder = auditFolder(attempt, commit);
   fs.rmSync(folder, { recursive: true, force: true });
   const trees = fs.mkdtempSync(path.join(os.tmpdir(), "skill-audit-"));
   try {
@@ -100,7 +104,7 @@ function auditChange(): void {
     const touched = touchedSkills(oldSkills, newSkills);
     assertPathsInScope(commit, touched, touched.filter((skill) => !fs.existsSync(path.join(newSkills, skill, "SKILL.md"))));
     const publicTexts = [...textsUnder(path.join(trees, "old")), git(["log", "-200", "--format=%B", MAINLINE], repoRoot())];
-    assertNothingCopied(attempt, touched, publicTexts, [git(["log", "-1", "--format=%B", commit], repoRoot()), addedText(commit)]);
+    assertNothingCopied(attempt, touched, publicTexts, [message, addedText(commit)]);
     const scores = provenScores(touched, contentHash(newSkills, touched));
     for (const skill of touched) {
       fs.cpSync(path.join(oldSkills, skill), path.join(folder, "old", skill), { recursive: true });
@@ -127,7 +131,10 @@ function assertNothingMoved({ commit, skills }: AuditRow): void {
 }
 
 function carryAuditInCommit(audit: AuditRow): void {
-  git(["commit", "--amend", "--no-edit", "--trailer", `${AUDIT_TRAILER}: PASS ${AUDITOR_MODEL}`], repoRoot());
+  const scores = JSON.parse(fs.readFileSync(path.join(auditFolder(audit.attempt, audit.commit), "scores.json"), "utf8")) as ComparisonRow[];
+  const heldOutTrailers = scores.map(({ skill, figures }) => `Skill-Loop-Held-Out: ${skill} ${Object.entries(figures).map(([name, figure]) => `${name} ${figure}`).join("; ")}`);
+  const trailers = [...heldOutTrailers, `${AUDIT_TRAILER}: PASS ${AUDITOR_MODEL}`];
+  git(["commit", "--amend", "--no-edit", ...trailers.flatMap((trailer) => ["--trailer", trailer])], repoRoot());
   const { kind, attempt, skills, verdict, droppedRules, reasons } = audit;
   appendLedger({ kind, attempt, skills, verdict, droppedRules, reasons, commit: git(["rev-parse", "HEAD"], repoRoot()) });
 }

@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { showTraces } from "./lib/case-text.ts";
 import { ensureStartTag, fetchMainline, isHeld, MAINLINE, parseCommits, readHistory, repoRoot, skillFilesOnMainline, TICKET_PREFIX } from "./lib/landed.ts";
 import { appendLedger, EVERY_SKILL, foldSkillStatus, MEASURED_MODEL, nextSkill, readLedger, recordedFailureCounts, stateDirectory, type AttemptRow, type SkillStatus } from "./lib/ledger.ts";
-import { attemptDirectory, contentHash, exportTree, git, OWN_SKILL, readAttempt, SKILLS_PATH, touchedSkills, tracesDirectory, type Attempt } from "./lib/skill-tree.ts";
+import { attemptDirectory, exportTree, git, OWN_SKILL, readAttempt, SKILLS_PATH, touchedSkills, tracesDirectory, type Attempt } from "./lib/skill-tree.ts";
 
 const TRANSCRIPT_INDEX_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const NEWEST_TRANSCRIPTS = 40;
@@ -79,15 +79,12 @@ function start(skill: string): void {
 function apply(attemptName: string): void {
   const attempt = readAttempt(attemptName);
   const touched = touchedSkills(attempt.baseSkills, attempt.candidateSkills);
-  const candidateHash = contentHash(attempt.candidateSkills, touched);
-  const rows = readLedger();
-  const unproven = touched.filter((skill) => !rows.some((row) => row.kind === "comparison" && row.caseSet === "heldout" && row.verdict === "keep" && row.skill === skill && row.contentHash === candidateHash));
-  if (touched.length === 0 || unproven.length > 0) throw new Error(`no held-out keep for: ${unproven.join(", ") || "an unchanged candidate"}`);
+  if (touched.length === 0) throw new Error("the candidate changes no skill");
   const root = repoRoot();
   fetchMainline();
   const movedUnderneath = git(["diff", "--name-only", attempt.baseCommit, MAINLINE, "--", ...touched.map((skill) => `${SKILLS_PATH}/${skill}`)], root);
   if (movedUnderneath !== "") throw new Error(`these files changed on main since the attempt started; leave this attempt unrecorded and start again:\n${movedUnderneath}`);
-  if (parseCommits(["-1", "HEAD"])[0]?.attempt === attemptName) git(["reset", "--soft", "HEAD^"], root);
+  if (parseCommits(["-1", "HEAD"])[0]?.attempt === attemptName) git(["reset", "--keep", "HEAD^"], root);
   for (const skill of touched) {
     const tracked = git(["ls-files", `${SKILLS_PATH}/${skill}`], root).split("\n").filter(Boolean);
     for (const file of tracked) fs.rmSync(path.join(root, file));

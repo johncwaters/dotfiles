@@ -131,3 +131,16 @@ test("wording main published earlier can come back after a later change replaced
   assert.doesNotMatch(compared.output, /copied from a private case/);
   assert.notDeepEqual(compared.asked, []);
 });
+
+test("a skill put back after a blocked commit does not keep the blocked text", () => {
+  const proposerFolder = runScript(["loop.ts", "start", "sorting"]).output.match(/proposer folder: (.+)/)?.[1] ?? "";
+  const candidateFile = (skill: string): string => path.join(proposerFolder, "ai", "skills", skill, "SKILL.md");
+  const publishedNumbering = fs.readFileSync(candidateFile("numbering"), "utf8");
+  for (const skill of ["sorting", "numbering"]) fs.appendFileSync(candidateFile(skill), "\nBlocked text.\n");
+  assert.equal(runScript(["loop.ts", "apply", "sorting-3"]).exitCode, 0);
+  execFileSync("git", ["commit", "-qam", "refactor: slim\n\nTicket: skill-loop/sorting-3"], { cwd: checkout, env });
+
+  fs.writeFileSync(candidateFile("numbering"), publishedNumbering);
+  assert.equal(runScript(["loop.ts", "apply", "sorting-3"]).output.trim(), "M ai/skills/sorting/SKILL.md");
+  assert.equal(fs.readFileSync(path.join(checkout, "ai", "skills", "numbering", "SKILL.md"), "utf8"), publishedNumbering);
+});

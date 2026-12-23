@@ -27,6 +27,9 @@ function commitAll(message: string): void {
 function passAudit(attempt: string, skill: string): void {
   fs.mkdirSync(path.dirname(ledgerPath), { recursive: true });
   fs.appendFileSync(ledgerPath, `${JSON.stringify({ kind: "audit", at: new Date().toISOString(), attempt, skills: [skill], commit: headCommit(), verdict: "PASS", droppedRules: [], reasons: [] })}\n`);
+  const auditFolder = path.join(path.dirname(ledgerPath), "audits", `${attempt}-${headCommit().slice(0, 12)}`);
+  fs.mkdirSync(auditFolder, { recursive: true });
+  fs.writeFileSync(path.join(auditFolder, "scores.json"), JSON.stringify([{ skill, figures: { quality: "1.000 -> 1.000", tokens: "200 -> 100, ratio 0.50" } }]));
 }
 
 function startAttempt(attempt: string, skill: string): void {
@@ -131,6 +134,7 @@ test("only the exact audited commit lands, and only while main still holds the v
   passAudit("gamma-4", "gamma");
   assert.match(audit("promote").stdout, /^PROMOTED gamma-4/);
   assert.match(onMainline("gamma"), /gamma-4/);
+  assert.match(git("log", "-1", "--format=%(trailers)", "origin/main"), /^Skill-Loop-Held-Out: gamma quality 1\.000 -> 1\.000; tokens 200 -> 100, ratio 0\.50\nSkill-Loop-Audit: PASS /m);
   assert.match(audit("verify").stdout, /VERIFIED/);
 });
 
@@ -159,4 +163,6 @@ test("a change that repeats a private case is refused before the auditor is aske
   fs.appendFileSync(skillFile("gamma"), "\nExample: \"the bakery on Fifth lost nine orders\"\n");
   git("commit", "-aq", "--amend", "--no-edit");
   assert.match(audit("change").stderr, /copied from a private case[^]*bakery on fifth lost nine/);
+  git("commit", "-q", "--amend", "-m", "refactor(gamma): slim\n\nSkill-Loop-Audit: PASS by the worker\n\nTicket: skill-loop/gamma-6");
+  assert.match(audit("change").stderr, /which only promote writes/);
 });

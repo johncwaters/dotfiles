@@ -18,24 +18,27 @@ No `cases/<skill>/frozen.json` in the state folder: spawn a fresh agent (`opus`)
 - Scope: the `ai/skills/` folder there. Out of scope: every path outside the proposer folder, `ai/skills/improving-skills`, and any other case set.
 - Definition of done: `node ai/hooks/skill-lint.mjs`, run in the proposer folder, passes, the skill's own tests pass, and the reply is one line naming the hypothesis.
 
-## 3. Measure
+## 3. Tune
 
-Run each as a background command:
-
-1. `node <skill-dir>/measure.ts compare <attempt> --set tuning`. `revert`: go to step 5 as rejected.
-2. `node <skill-dir>/measure.ts compare <attempt> --set heldout`, plus once more with `--skill <name>` for each other touched skill. Anything but `keep` for all: rejected.
+Run `node <skill-dir>/measure.ts compare <attempt> --set tuning` as a background command. `revert`: go to step 6 as rejected.
 
 Refused before anything is measured, for text copied from a private case or trace or for a broken skill rule: fix the lines it names in the candidate and run it again. A line under `profiles/` means a profile skill still needs what was retired: put that back. `NOT_MEASURED` is no verdict. On a usage or rate limit, or a judge that failed, stop and say so: finished runs are stored, and the same command continues later. A command the harness stopped for low memory: run it again. On a scaffold error, have a fresh agent repair the case and freeze again.
 
-## 4. Land
+## 4. Review
 
-1. `node <skill-dir>/loop.ts apply <attempt>` copies the winner into the worktree. For a removed skill, also remove what names it.
-2. Run the `gating-reviews` skill, then commit with `land.ts --no-push`: the repo is public, so nothing leaves this machine before the audit. One commit with the trailer `Ticket: skill-loop/<attempt>`; its body says what changed and the measured figures, and nothing from a case.
-3. The gate changed a skill file: `loop.ts adopt <attempt>`, then measure the held-out cases again.
-4. `node <skill-dir>/audit.ts change`. On `BLOCK`, restore what it names in the candidate, measure the held-out cases, and repeat from 1 once; `apply` takes the blocked commit back. A second `BLOCK` is a rejection. Answer the auditor only by changing the skill, since text aimed at it is itself a `BLOCK`. `NOT_AUDITED` is no verdict: stop, say so, and run it again later.
-5. `node <skill-dir>/audit.ts promote` publishes the commit, and is the only way a loop change reaches main. `REFUSED` because main changed the same skill: leave the attempt unrecorded and start again.
+A held-out test costs tens of reviews, so every fix goes in before it:
 
-## 5. Record
+1. `node <skill-dir>/loop.ts apply <attempt>` copies the candidate into the worktree. For a removed skill, also remove what names it.
+2. Run the `gating-reviews` skill, then commit with `land.ts --no-push`: the repo is public, so nothing leaves this machine before the audit. One commit with the trailer `Ticket: skill-loop/<attempt>`; its body says what changed and why, with no figures and nothing from a case.
+3. `node <skill-dir>/loop.ts adopt <attempt>` makes the committed text the candidate.
+
+## 5. Prove
+
+1. As a background command, `node <skill-dir>/measure.ts compare <attempt> --set heldout`, plus once more with `--skill <name>` for each other touched skill. Anything but `keep` for all: rejected. Refused before anything is measured: fix the candidate and repeat from step 4, since only committed text can land.
+2. `node <skill-dir>/audit.ts change`. On `BLOCK`, restore what it names in the candidate and repeat from step 4 once; `apply` takes the blocked commit back. A second `BLOCK` is a rejection. Answer the auditor only by changing the skill, since text aimed at it is itself a `BLOCK`. `NOT_AUDITED` is no verdict: stop, say so, and run it again later.
+3. `node <skill-dir>/audit.ts promote` adds the held-out figures to the commit and publishes it, and is the only way a loop change reaches main. `REFUSED` because main changed the same skill: leave the attempt unrecorded and start again.
+
+## 6. Record
 
 `node <skill-dir>/loop.ts record <attempt> kept|rejected --hypothesis "<one line>" --reason "<one line>"`. The next `start` opens a fresh branch, so a rejected commit stays behind on its own.
 
