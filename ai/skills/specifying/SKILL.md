@@ -17,7 +17,10 @@ Terms: design spec, sketch, branch, question round, decision, design node, open 
 
 ## Subskills
 
-Read each file under `subskills/` as you reach it.
+Each turn re-reads the whole context, so batch the work:
+
+- **Read in one turn**: every subskill the request spans up to `slice.md` (`challenge.md` and `build.md` wait until you reach them), the repo files and history they need, any outside lookup, and, on a resume, the design spec through your file-read tool, since the edit tool can refuse a file only the shell has shown.
+- **Write and check in one turn**: write the design spec, raising `status` in the last edit, then in the same turn run `node <skill-dir>/render.ts <spec.json> tree`. It validates first and prints the errors in place of the tree, so a printed tree proves the design spec valid and serves the hand off; skip `validate.ts` and a reread.
 
 | Order | Subskill | Status it sets | The graph then holds |
 |-------|----------|----------------|----------------------|
@@ -27,9 +30,15 @@ Read each file under `subskills/` as you reach it.
 | 4 | `slice.md` | `sliced` | vertical units with full contracts, every decision and design node implemented or a constraint |
 | 5 | `challenge.md` | `challenged` | the challenge stamp |
 
-Every question round runs through `subskills/ask.md`.
-
 An existing design spec resumes at the subskill after its status. A `challenged` one resumes in `grill.md` when the carbon unit brings the answer to an open question.
+
+## Questions
+
+Rounds are off unless the carbon unit asks for them ("grill me", "ask me"); ending one early turns them off. With rounds off, ask nothing, the hand off included: research each question, close it on its recommendation as an `assumed` decision whose `evidence` cites the sources, take the named review gate or `gating-reviews`, then cut and build. A question whose sources disagree or whose choice cannot be undone stays open. A `critical` goal stops only where hand off step 2 says.
+
+Recommend the option with the best design: a migration, extra files or a larger edit is a cost listed on that option, and the recommendation still goes to the best design. An interface the repo owns, such as a schema, a contract or a tool's input, sits above every option that copes with what its callers send: changing it is the change-at-the-source option, and the code that option rewrites counts as the thing to change, with its current shape weighing nothing against the change.
+
+With rounds on, every round runs through `subskills/ask.md`. With them off, leave that file closed: where a subskill asks through it, settle the question as above.
 
 ## Design spec graph
 
@@ -76,9 +85,9 @@ The fields and rules below are the whole contract up to `sliced`, so write the g
 - **Citations**: `evidence` and `upstream` hold a `path.ext:line`, the sha of a commit in `repoRoot`, a fetched page's URL, or a backticked command with its arguments. `upstream` may be `none: <reason>` instead, the reason two words or more. The answer of a `read` decision citing a repo line names only identifiers `repoRoot` already contains.
 - **Machine**: at least two distinct `states`, the initial one first, every other reachable from it through `transitions`, and every state a transition names declared.
 - **From `grilled`**: zero branches.
-- **At `sliced`**: every criterion is served and every unit serves one; each unit has an `implements` edge and at least one `changes` path; each decision has a unit implementing it or `isConstraint: true`, and each design node has a unit, a `machine` one a unit whose `changes` lists its `at`. Paths are literal and relative to `repoRoot`, and a `reads` path exists or is in another unit's `changes`. Units whose `changes` overlap are ordered by `dependsOn`. Risk `low` allows one changed path beyond tests, changelogs and lockfiles. Above `low`, the graph holds a design node, and a `machine` one or a `lifecycle: "none"` decision; a changed UI file needs `mockups` or a `mockup: "none"` decision at any risk.
+- **At `sliced`**: every criterion is served and every unit serves one; each unit has an `implements` edge and at least one `changes` path; each decision has a unit implementing it or `isConstraint: true`, and each design node has a unit, a `machine` one a unit whose `changes` lists its `at`. Paths are literal and relative to `repoRoot`, and a `reads` path exists or is in another unit's `changes`. Units whose `changes` overlap are ordered by `dependsOn`. Risk `low` allows one changed path beyond tests, changelogs and lockfiles. Above `low`, the graph holds a design node, and a `machine` one or a `lifecycle: "none"` decision; a changed UI file (the validator goes by markup, component, stylesheet and template extensions) needs `mockups` or a `mockup: "none"` decision at any risk.
 
-The `validate-spec.mjs` write hook runs these checks for the graph's status on each write. Its denial names each rule and the fix; apply them and write again.
+The `validate-spec.mjs` write hook runs these checks for the graph's status on each file-tool write. A denial names each rule and the fix; apply them all and write again.
 
 ## Cut and build
 
@@ -100,8 +109,8 @@ It writes `<slug>.intent.json` beside the design spec, or names what to settle f
 
 ## Scripts
 
-- `validate.ts`: `node <skill-dir>/validate.ts <spec.json>` runs the same graph checks the write hook runs, at any status.
+- `validate.ts`: `node <skill-dir>/validate.ts <spec.json>` runs the graph checks alone.
 - `render.ts`: `node <skill-dir>/render.ts <spec.json> tree|design` draws the graph; `tree` also reads an archive's structure.
-- `cut.ts`: `node <skill-dir>/cut.ts <spec.json>` cuts a `challenged` design spec into its intent file, or names what to settle first.
+- `cut.ts`: cuts a `challenged` design spec, as "Cut and build" shows.
 - `archive.ts`: `node <skill-dir>/archive.ts <spec.json> built|abandoned` archives a design spec and its intent file.
 - `report.ts`: `node <skill-dir>/report.ts` lists archived specs with landed tickets and sweeps specs idle 14 days as abandoned; `--challenge` instead prints, per archive month, each challenge lane's applied rate, the rebuttal rate, and overturns restored, and sweeps nothing.
