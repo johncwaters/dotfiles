@@ -36,19 +36,34 @@ Dropped: <piece> (<why: duplicate of path, conflicts with an invariant, needs a 
 
 The carbon unit answers by number ("drop 2, 3; keep 0 and 4"). Describe each piece by what it does for the carbon unit; an upstream file name goes in only as a pointer after that description.
 
+### Rounds
+
+Every extra turn resends everything read so far, so the steps below run as three rounds. Send each round's calls together in one message, and carry anything a result raises into the next round.
+
+1. **Gather**: Step 1's searches, Step 2's fetch with the source's file list, README, and license printed, both guides (`subskills/find-code.md`, `subskills/probe.md`), and from Step 4 the work in flight, both repos' file lists, and the target repos' AGENTS.md files.
+2. **Read and match**: the rest of the hunt and each artifact it finds, the source files Step 3 names, and Step 4's searches by behavior and synonym.
+3. **Settle**: for every candidate piece at once, the existing code that decides its verdict, the callers and loaders of its landing path, and its probes.
+
+Then reply. Take another round only for a named gap that could change a verdict, a license, a landing path, or a caveat, and close every such gap in that one round. Picks on an earlier reply skip the rounds and start at Step 6.
+
 ## Step 1: Look for earlier visits
 
-Search both repos for the source's name, owner, and repo slug before reading the source:
+Search both repos for the source's name, owner, and repo slug. The slug search is uncapped; the name search prints 20 hits, then the total:
 
 ```
-git -C ~/.dotfiles log --all -i --format='%h %ad %s' --date=short --grep='<name>' | head -20
-grep -in '<name>' ~/.dotfiles/NOTICE.md
-for checkout in ~/projects/glimmervoid ~/Projects/glimmervoid; do [ -d "$checkout" ] && git -C "$checkout" log --all -i --format='%h %ad %s' --date=short --grep='<name>'; done | sort -u | head -20
+for checkout in ~/{Projects,projects}/glimmervoid ~/.dotfiles; do
+  [ -d "$checkout" ] || continue
+  echo "== $checkout"
+  git -C "$checkout" log --all -i --format='%h %ad %s' --date=short --grep='<owner>/<repo>'
+  git -C "$checkout" log --all -i --format='%h %ad %s' --date=short --grep='<name>' --grep='<owner>' | sed -n '1,20p;$='
+done
+grep -inE '<name>|<owner>' ~/.dotfiles/NOTICE.md
 ```
 
 When a session's guardrails deny the local dotfiles checkout, read it through GitHub instead:
 
 ```
+gh search commits --repo johncwaters/dotfiles '<owner>/<repo>' --limit 20
 gh search commits --repo johncwaters/dotfiles '<name>' --limit 20
 gh api repos/johncwaters/dotfiles/contents/NOTICE.md --jq .content | base64 -d | grep -in '<name>'
 ```
