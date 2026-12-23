@@ -1,6 +1,6 @@
 # Attempt
 
-Work one skill until it rests. The design is settled in the `skill-improvement-loop` design spec, so this resumes that spec and opens no new decision. Every command below runs from this session's own worktree.
+Work one skill until it rests. The design is settled in the archived `skill-improvement-loop` design spec, so this carries it out and opens no new decision. Every command below runs from this session's own worktree.
 
 ## 1. Cases
 
@@ -13,6 +13,7 @@ No `cases/<skill>/frozen.json` in the state folder: spawn a fresh agent (`opus`)
 - Objective: make `ai/skills/<skill>` cost fewer tokens per task at the same or better quality, then less time, then fewer bytes. Test one hypothesis, and make it a different one from `past-attempts.md`.
 - Where savings are: read the traces for wasted turns, needless reads, repeated output, and steps a script could do. Then drop text the model already knows, that repeats, or that changed nothing any run did. Move rare detail into a file read only when needed.
 - Keep every rule that guards against data loss, a leaked secret, a public mistake, or an irreversible action. Write nothing that only makes sense for a tuning case, and no example, name, or number seen in a case or a trace: they are private and the repo is public.
+- Let the description ask for the skill in the same situations as before, plus those of any skill merged into it: it sits in every session, and no case shows the cost of a skill loading when it is not wanted.
 - Merging into or retiring a skill is allowed when its work is done without it; edit every touched skill in the same candidate.
 - Scope: the `ai/skills/` folder there. Out of scope: every path outside the proposer folder, `ai/skills/improving-skills`, and any other case set.
 - Definition of done: `node ai/hooks/skill-lint.mjs`, run in the proposer folder, passes, the skill's own tests pass, and the reply is one line naming the hypothesis.
