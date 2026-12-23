@@ -1,6 +1,6 @@
 # Ask
 
-Run one question round and write its answers. Rounds are on; `SKILL.md` "Questions" says what to recommend and how a round is turned off.
+Run one question round and write its answers; `SKILL.md` "Questions" says what to recommend.
 
 1. Ask with your structured question tool (AskUserQuestion in Claude Code); without one, print the round as a numbered list with lettered options and wait for the reply. Ask up to four mutually independent questions, each offering two to four real alternatives with their costs. An option labelled `(change at the source)` goes first; otherwise the recommended one goes first. Mark the recommended one `(Recommended)` wherever it sits, with its reason. Every question shows its upstream, so the carbon unit sees whether an option changes the source: a `(change at the source)` option, else `Upstream: <alternative>, ruled out by <evidence>` in the question, else `Upstream: none: <reason>` in the question.
 2. Show what is being chosen. When an option is a type, signature, call graph, pseudocode, flow, or mockup, put it in the option's `preview`, or under the option in a plain-text round, so the alternatives sit side by side.

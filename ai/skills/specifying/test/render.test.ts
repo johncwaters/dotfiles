@@ -57,6 +57,8 @@ test("plan renders active units in dependency order with exactly one challenge s
       if (planLine.length > 0) assert.match(planLine, /^(?:\d+\. U\d+ | {3}- )/);
     }
     assert.deepEqual(planChallengeStepDetector()(planText), [1, 2]);
+    const treeProcess = spawnSync("node", [path.resolve(import.meta.dirname, "../render.ts"), specPath, "tree"], { encoding: "utf8" });
+    assert.match(treeProcess.stdout, /^Valid at status sliced: .*3 unit/);
     const designProcess = spawnSync("node", [path.resolve(import.meta.dirname, "../render.ts"), specPath, "design"], { encoding: "utf8" });
     assert.equal(designProcess.status, 0, designProcess.stderr ?? "");
     assert.equal(designProcess.stdout, "program\n  I1 Graph types (graph.ts)\n    type Node = Goal | Unit;\n      function validate(spec: Spec): string[];\n    built by U1\n");

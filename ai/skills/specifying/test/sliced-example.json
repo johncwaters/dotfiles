@@ -1,0 +1,23 @@
+{
+  "status": "sliced",
+  "request": "let me export my deck as csv",
+  "repoRoot": "/home/me/Projects/decks",
+  "nodes": [
+    { "id": "G1", "kind": "goal", "text": "A deck exports to a CSV file from the deck page.", "risk": "low", "criteria": ["The exported CSV contains the deck names, sets, and quantities.", "The exported CSV carries a price per row when pricing is licensed."] },
+    { "id": "N1", "kind": "nonGoal", "text": "Importing a CSV." },
+    { "id": "D1", "kind": "decision", "question": "Which columns?", "answer": "Name, set, quantity.", "why": "Matches what trading sites import.", "source": "decided" },
+    { "id": "D2", "kind": "decision", "question": "Where is the CSV built?", "answer": "In the export module.", "why": "It already streams the JSON export.", "source": "read", "evidence": "src/export/index.ts:14" },
+    { "id": "Q1", "kind": "openQuestion", "question": "Is price a column?", "settledBy": "The pricing provider's license terms." },
+    { "id": "I1", "kind": "design", "layer": "program", "title": "CSV writer", "at": "src/export/csv.ts", "code": "type CsvRow = { name: string; set: string; quantity: number };\nexport function writeDeckCsv(deck: Deck, out: Writable): Promise<void>;" },
+    { "id": "U1", "kind": "unit", "title": "Add the CSV writer", "reads": ["src/export/"], "changes": ["src/export/csv.ts"], "checks": [{ "run": "npm test -- export" }], "serves": [1] },
+    { "id": "U2", "kind": "unit", "title": "Add the price column", "reads": ["src/export/csv.ts"], "changes": ["src/export/csv.ts"], "checks": [{ "run": "npm test -- export" }], "serves": [2] }
+  ],
+  "edges": [
+    { "from": "U1", "kind": "implements", "to": "D1" },
+    { "from": "U1", "kind": "implements", "to": "D2" },
+    { "from": "U1", "kind": "implements", "to": "I1" },
+    { "from": "U2", "kind": "implements", "to": "D1" },
+    { "from": "U2", "kind": "dependsOn", "to": "U1" },
+    { "from": "U2", "kind": "deferredBy", "to": "Q1" }
+  ]
+}

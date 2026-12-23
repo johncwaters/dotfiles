@@ -8,9 +8,7 @@ import { validateGraph } from "../lib/graph.ts";
 import type { DesignSpec } from "../lib/graph.ts";
 
 test("cut refuses the deferred example and renders its challenged tickets", () => {
-  const skillText = fs.readFileSync(path.resolve(import.meta.dirname, "../SKILL.md"), "utf8");
-  const example = skillText.match(/^```json\s*\n([\s\S]*?)^```/m)?.[1];
-  assert.ok(example, "SKILL.md must include a fenced json design graph");
+  const example = fs.readFileSync(path.resolve(import.meta.dirname, "sliced-example.json"), "utf8");
   const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "spec-cut-"));
   try {
     const spec = JSON.parse(example) as DesignSpec;

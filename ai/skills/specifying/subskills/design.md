@@ -11,3 +11,12 @@ Settle the design as code before any is written.
    Write code in the repo's language, and pseudocode where that language adds only noise.
 2. Each place the design could go more than one way is a branch; ask it through `ask.md`.
 3. Once those branches close, set status `grilled` and continue to `slice.md`.
+
+## Design node fields
+
+```json
+{ "id": "I1", "kind": "design", "layer": "program", "title": "CSV writer", "at": "src/export/csv.ts", "code": "type CsvRow = { name: string; set: string; quantity: number };\nexport function writeDeckCsv(deck: Deck, out: Writable): Promise<void>;" }
+```
+
+- `title`, `layer`, and `code` (optional on `machine`); `at`, one path, required on `program` and `machine`; `states` and `transitions` on `machine` only; `mockups?` on `behavior` only, existing absolute `.html` paths.
+- A `machine` has at least two distinct `states`, every one after the first reachable from it through `transitions`, and every state a transition names declared.

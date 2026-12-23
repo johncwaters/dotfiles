@@ -14,6 +14,13 @@ function problemLines(spec: DesignSpec): string[] {
   return spec.nodes.flatMap((node) => node.kind === "goal" && node.problem ? [oneLine(`Problem: ${node.problem}`)] : []);
 }
 
+function validityLine(spec: DesignSpec): string {
+  const countByKind = new Map<string, number>();
+  for (const node of spec.nodes) countByKind.set(node.kind, (countByKind.get(node.kind) ?? 0) + 1);
+  const nodeCounts = [...countByKind].map(([kind, count]) => `${count} ${kind}`).join(", ");
+  return `Valid at status ${spec.status}: ${nodeCounts}`;
+}
+
 function render(spec: DesignSpec, mode: string): string {
   if (mode === "goal") {
     return problemLines(spec).concat(spec.nodes.flatMap((node) => {
@@ -89,6 +96,7 @@ function renderSpec(specArgument: string | undefined, mode: string | undefined):
     process.stdout.write(`${JSON.stringify({ outcome: "INVALID", errors: ["Rule 1: render mode: supply tree, plan, goal, or design"] })}\n`);
     return 1;
   }
+  if (mode === "tree" && report.status) process.stdout.write(`${validityLine(spec)}\n`);
   process.stdout.write(`${render(spec, mode)}\n`);
   return 0;
 }
