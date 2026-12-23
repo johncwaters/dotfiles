@@ -191,7 +191,7 @@ function upstreamQuestionReason(unweighedQuestions) {
   const defects = unweighedQuestions.map(({ header, defect }) => `${header} (${defect})`).join("; ");
   return (
     `A /specifying question round must weigh a change at the source, and these questions do not: ${defects}. ` +
-    "Give each one an option whose label carries `(change at the source)` when one is workable, else an `Upstream: <alternative>, ruled out by <evidence>` (or `because`/`since <reason>`) clause in the question, else an `Upstream: none: <reason>` clause when nothing sits above the choice."
+    "Give each one a first option whose label carries `(change at the source)` when one is workable, else an `Upstream: <alternative>, ruled out by <evidence>` (or `because`/`since <reason>`) clause in the question, else an `Upstream: none: <reason>` clause when nothing sits above the choice."
   );
 }
 
