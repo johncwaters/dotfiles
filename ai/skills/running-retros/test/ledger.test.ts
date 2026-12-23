@@ -105,3 +105,24 @@ test("record-run and show persist pending proposals with their paired retirement
   equal(ledger.sessions[0]?.reviewed, true);
   equal(readFileSync(process.env.RETRO_LEDGER as string, "utf8").split("\n").filter((line) => line && JSON.parse(line).kind === "proposal").length, 1);
 }));
+
+test("start-run output is unrecordable until judged, refuses to skip a session with incidents, and keeps the ledger's repo for a gone worktree", () => withLedger((directory) => {
+  const session = { sessionId: "session-one", transcriptPath: "/transcripts/session-one.jsonl", incidentCount: 0, counts: {} };
+  ok(recordSession({ ...session, repo: "/repo", v: 1, kind: "session", at: "2026-10-13T12:00:00Z", reviewed: false }));
+  const digest = { ...session, cwd: join(directory, "gone"), incidents: [] as object[], prompts: [], specPaths: [], editedFiles: [], slowCommands: [] };
+  const digestPath = join(directory, "digest.json");
+  const runPath = join(directory, "run.json");
+  writeFileSync(digestPath, JSON.stringify(digest));
+  writeFileSync(runPath, runCli("start-run.ts", [digestPath]).stdout);
+  equal(runCli("validate-report.ts", [runPath]).status, 1);
+  equal(runCli("ledger.ts", ["record-run", runPath]).status, 1);
+  equal(readRetroLedger().sessions[0]?.reviewed, false);
+  writeFileSync(runPath, runCli("start-run.ts", [digestPath, "--nothing-to-review"]).stdout);
+  equal(runCli("ledger.ts", ["record-run", runPath]).status, 0);
+  equal(readRetroLedger().sessions[0]?.reviewed, true);
+  equal(readRetroLedger().sessions[0]?.repo, "/repo");
+  writeFileSync(digestPath, JSON.stringify({ ...digest, incidents: [{ kind: "interrupt", line: 1, excerpt: "" }] }));
+  const refusedProcess = runCli("start-run.ts", [digestPath, "--nothing-to-review"]);
+  equal(refusedProcess.status, 2);
+  equal(refusedProcess.stdout, "");
+}));

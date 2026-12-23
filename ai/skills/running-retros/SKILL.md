@@ -24,7 +24,7 @@ Write every intermediate file only to the scratchpad directory, keeping repos fr
 1. Resolve the session. With no argument, the newest `*.jsonl` directly under `~/.claude/projects/<cwd with every / and . replaced by ->/` is this session. Repo key for the ledger: the parent of `git rev-parse --path-format=absolute --git-common-dir`.
 2. Run `digest.ts` into a scratch file. Use only the digest as the transcript view in context. Open a transcript line only to settle an ambiguous incident, by line number, with `sed -n '<line>p' <path> | cut -c1-2000`.
 3. Save the carbon unit's PR review comments since the window start (the `--since` date, else the reviewed session transcript's first timestamp) into a second scratch file: `gh search prs --reviewed-by=@me --updated=">=<window start>" --json repository,number`, then for each PR `gh api repos/<owner>/<repo>/pulls/<number>/comments --paginate --jq '.[] | select(.user.login == "<gh login>") | {repo: "<owner>/<repo>", path, body}'`. The owned list (`~/.claude/owned-repos.txt`, else `~/.dotfiles/ai/owned-repos.txt`) decides which comments the judge may turn into checks.
-4. Zero incidents, zero `prompts`, zero `specPaths`, zero `editedFiles`, zero `slowCommands`, and zero review comments: record the session as reviewed with an empty run (`report.outcome` `nothing-durable`), tell the carbon unit there is nothing to review, and stop.
+4. Zero incidents, zero `prompts`, zero `specPaths`, zero `editedFiles`, zero `slowCommands`, and zero review comments: record the session as reviewed with an empty run (`report.outcome` `nothing-durable`), which `start-run.ts <digest.json> --nothing-to-review > <run.json>` writes complete for `ledger.ts record-run`, tell the carbon unit there is nothing to review, and stop.
 
 ## Step 2: Complain in a fresh context
 
@@ -59,6 +59,7 @@ With any pick, follow [subskills/apply.md](subskills/apply.md).
 Run from `~/.claude/skills/running-retros/` with `node`.
 
 - `digest.ts`: `digest.ts <session-id|transcript.jsonl> [--no-git]` or `digest.ts --since <YYYY-MM-DD> [--no-git]` summarizes transcripts in Step 1.
+- `start-run.ts`: `start-run.ts <digest.json> [--nothing-to-review]` prints a run file with its session fields filled. Without the flag its `outcome` is `unjudged`, which no other script accepts until the judge sets it. Pass the flag only after the review-comment fetch succeeded and found none; it refuses a digest with anything to judge.
 - `ledger.ts`: `ledger.ts show [--repo <abs path>]`, `record-run <run.json>`, and `set-status <proposal-id> applied|declined` for judging context, recording, and picks.
 - `validate-report.ts`: `validate-report.ts <report.json>` validates the judge's run file before recording it.
 

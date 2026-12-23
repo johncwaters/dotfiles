@@ -14,4 +14,9 @@
 - An `agents-line` whose target sits at its byte cap (`~/.dotfiles/ai/hooks/validate-file.mjs` denies growth there) carries `pairedRetirement` naming the rule it retires in the same file; without one, drop the proposal. Keep live rules intact rather than trimming their words to fit.
 - Bugs in tools outside the config (Glimmervoid, Claude Code, a CLI) go only in `reported` with an `owner`, outside proposals. Failures in the config repo itself, such as its own failing tests, go only in sightings or proposals, outside `reported`.
 - At most five proposals, ranked by what the incidents cost. Zero is a valid answer: `outcome: "nothing-durable"`.
-- Write the run file: `{ "report": RetroReport, "sightings": { "<sessionId>": [...] }, "sessions": [...] }` per `lib/report.ts`. Summaries are one line of your own words; keep them free of copied transcript text.
+- Write the run file: start it with `node start-run.ts <digest file> > <run file>`, a script in the folder above this brief, then keep the `sessionIds` and `sessions` it filled in and set only these fields. `validate-report.ts` names any field it refuses, so the scripts' source needs no reading.
+  - `report.outcome`: `proposals` or `nothing-durable`, in place of `unjudged`.
+  - `report.proposals[]`: `{ "id", "lessonKey", "target", "changeKind", "summary", "incidents": [{ "sessionId", "line", "kind" }], "pairedRetirement"? }`. `id` is a unique slug; `target` is relative to the session repo or starts `~/.dotfiles/`; `changeKind` is `hook`, `test`, `skill-edit`, `agents-line`, `retirement`, or `code`; `incidents` cites only this run's sessions, `kind` as the digest gives it, `prompt` for a `prompts` entry, or the `review-comment` and `complaint` kinds named above.
+  - `report.reported[]`: `{ "summary", "owner" }`.
+  - `sightings["<sessionId>"][]`: `{ "lessonKey", "summary", "incidentKinds": ["<kind>"], "lines": [<number>], "explicit": <boolean> }`.
+- Each `summary` and `pairedRetirement` is one line of at most 200 characters. Summaries are one line of your own words; keep them free of copied transcript text.
