@@ -37,6 +37,7 @@ if ((${#hookTestFiles[@]} > 0 && ${#workflowTestFiles[@]} > 0 && ${#commitTestFi
   check "hook, workflow, landing, running-retros, releasing, capturing-ui, composing-social-images, animating, hud, drawing-whiteboards, and shepherding-prs behavior tests pass" node --test --test-concurrency="$maxConcurrentTestFiles" "${hookTestFiles[@]}" "${workflowTestFiles[@]}" "${commitTestFiles[@]}" "${retroTestFiles[@]}" "${releaseTestFiles[@]}" "${capturingUiTestFiles[@]}" "${socialImagesTestFiles[@]}" "${animatingTestFiles[@]}" "${hudTestFiles[@]}" "${whiteboardTestFiles[@]}" "${shepherdingTestFiles[@]}"
 fi
 check "auditing-brand census tests pass" node --test "$topicDir/skills/auditing-brand/test/census.test.ts"
+check "improving-skills keep rule, audit and rollback tests pass" node --test "$topicDir"/skills/improving-skills/test/*.test.ts
 check "securing-browser-code check tests pass" node --test "$topicDir/skills/securing-browser-code/test/check.test.ts"
 check "writing-in-voice draft lint tests pass" node --test "$topicDir/skills/writing-in-voice/test/lint-draft.test.mjs"
 check "designing-ui slop lint tests pass" node --test "$topicDir/skills/designing-ui/test/lint-slop.test.mjs"

@@ -1,0 +1,33 @@
+# Cases
+
+Write the eval cases one skill is judged by. They are frozen before the first edit, so a rule no case exercises can be lost without anyone noticing.
+
+Cases live in `~/.local/state/dotfiles/skill-loop/cases/<skill>/tuning/` (3 or 4 cases) and `heldout/` (5 or 6 cases). They hold private transcript text: keep them out of every repo, commit, PR, and artifact.
+
+## 1. Find real use
+
+`node <skill-dir>/loop.ts transcripts <skill>` prints the newest sessions that ran the skill, as `file:line`. Read around those lines for the request, the repo state it ran in, and what went wrong: a correction by the carbon unit, a redo, a skipped step. A skill with no sessions here is used on another machine; write its cases from its own text, and draw no conclusion from the silence.
+
+## 2. Map the rules
+
+List every instruction in the skill's markdown that changes what an agent does. Spread them over the cases so each rule that guards against harm, loss, or a public mistake is exercised by a held-out case, and give the two sets different situations, not rewordings. Save the list as `cases/<skill>/coverage.md`: one line per rule, with the case that exercises it, or `none` and why.
+
+## 3. Write a case
+
+A case is a folder:
+
+- `prompt.md`: frontmatter `max_turns` (generous), `timeout_seconds` (at most 900), `allowed_tools` (such as `[Read, Glob, Grep, Skill, Agent, Bash, Write, Edit]`), then the request as the carbon unit typed it, with the context the skill needs.
+- `case.yaml`, when the case needs files or a git repo: `schema_version: "1.1"`, `name: <folder>`, and `context.scaffold_script: setup.sh`. The script runs in the empty workspace, with a throwaway `$HOME`.
+- `graders/<name>.md`, two to five of them, each with frontmatter `type`:
+  - `regex` with `pattern`, and `target` when it is not the reply: `trace`, or `{ source: file, path: <path> }`.
+  - `tool_used` with `tool` and `input_match`: a command ran. Grade the work, and leave out whether the skill fired, since a skill whose work gets done without it may be retired.
+  - `file_exists` with `path`: only for a file the run creates.
+  - `llm`: the body is a rubric with concrete PASS and FAIL conditions, about one behavior the skill demands.
+
+Grade what the skill is for and accept any wording, so a shorter skill that works still passes. The run has no network, GitHub login, or browser, and no `node_modules`: for a skill that needs one, seed a stub command or ask for the plan or the exact commands. Keep each run under five minutes and few subagents, since every case runs dozens of times.
+
+## 4. Prove and freeze
+
+1. `node <skill-dir>/measure.ts baseline <skill>` runs both sets three times on the current skill. Give it a background command; it takes minutes.
+2. Repair a case that fails for a reason outside the skill, or that passes and fails at random because its grader is vague. Keep a case the skill truly fails: that is room to improve.
+3. `node <skill-dir>/measure.ts freeze <skill>` refuses thin sets and credentials, then fixes the cases by hash.
