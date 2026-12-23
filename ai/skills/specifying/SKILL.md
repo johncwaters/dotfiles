@@ -7,7 +7,7 @@ description: "Turns a feature request into a design spec: a validated JSON graph
 
 Settle a feature's hidden decisions on research, leaving the carbon unit only the contested, irreversible, or critical ones.
 
-Terms: design spec, sketch, branch, question round, decision, design node, open question, unit of work, contract, ticket, intent, challenge stamp. Defined in `~/.dotfiles/GLOSSARY.md`; read it first.
+Terms: design spec, sketch, branch, question round, decision, design node, open question, unit of work, contract, ticket, intent, challenge stamp. Defined in `~/.dotfiles/GLOSSARY.md`; open it only for a term these files leave unclear.
 
 **Input.** The feature in the carbon unit's words and the repo in the working directory.
 
@@ -59,9 +59,26 @@ An existing design spec resumes at the subskill after its status. A `challenged`
 }
 ```
 
-Every other field, and which status requires it, lives in `lib/graph.ts`.
+The fields and rules below are the whole contract up to `sliced`, so write the graph from them, without opening `lib/graph.ts` (55 KB); a denial or `validate.ts` names any rule you miss, with its fix. No text field may be empty, `?` marks an optional one, and an unknown field is refused.
 
-The `validate-spec.mjs` write hook accepts a graph that passes `lib/graph.ts` for its status. Its denial names each rule and the fix; apply them and write again. Run the same checks, or view the graph, at any time with the scripts below.
+| Kind | Id | Fields beside `id` and `kind` |
+|------|----|-------------------------------|
+| `goal` | `G1`, exactly one | `text`, `problem` and `upstream` (both required at `sketch`), `risk?` (`low`, `medium`, `high`, `critical`), `criteria?` (1 to 12 strings) |
+| `nonGoal` | `N1` | `text` |
+| `branch` | `B1` | `question`, `leaning`, `upstream` |
+| `decision` | `D1` | `question`, `answer`, `why`, `source` (`decided` by the carbon unit, `read` from a source, `assumed` on your recommendation), `evidence` (required for `read` and `assumed`), `isConstraint?` (boolean), `lifecycle?: "none"`, `mockup?: "none"` |
+| `openQuestion` | `Q1` | `question`, `settledBy` |
+| `design` | `I1` | `title`, `layer` (`behavior`, `architecture`, `program`, `machine`), `code` (optional on `machine`), `at` (one path, required on `program` and `machine`), `states` and `transitions` (`machine` only), `mockups?` (`behavior` only: existing absolute `.html` paths) |
+| `unit` | `U1` | `title` (at most 120 characters), `reads`, `changes`, `checks` (`[{ "run": "<command>" }]`), `serves`, `checksWaiver?`, `budgetWaiver?`, `splits?`, `bet?` (`{ assumption, signal, rollback }`) |
+
+- **Top level**: `status`, `request`, `repoRoot` (an existing absolute path), `nodes`, `edges`, `reviewGate?` (`gating-reviews`), and, at `challenged` only, `challengeLedger`, `challengeStamp`, `challengedUnitIds`.
+- **Edges**: `blocks` branch to branch, `implements` unit to decision or design, `dependsOn` unit to unit, `deferredBy` unit to open question; no duplicates, and no cycles in `blocks` or `dependsOn`.
+- **Citations**: `evidence` and `upstream` hold a `path.ext:line`, the sha of a commit in `repoRoot`, a fetched page's URL, or a backticked command with its arguments. `upstream` may be `none: <reason>` instead, the reason two words or more. The answer of a `read` decision citing a repo line names only identifiers `repoRoot` already contains.
+- **Machine**: at least two distinct `states`, the initial one first, every other reachable from it through `transitions`, and every state a transition names declared.
+- **From `grilled`**: zero branches.
+- **At `sliced`**: every criterion is served and every unit serves one; each unit has an `implements` edge and at least one `changes` path; each decision has a unit implementing it or `isConstraint: true`, and each design node has a unit, a `machine` one a unit whose `changes` lists its `at`. Paths are literal and relative to `repoRoot`, and a `reads` path exists or is in another unit's `changes`. Units whose `changes` overlap are ordered by `dependsOn`. Risk `low` allows one changed path beyond tests, changelogs and lockfiles. Above `low`, the graph holds a design node, and a `machine` one or a `lifecycle: "none"` decision; a changed UI file needs `mockups` or a `mockup: "none"` decision at any risk.
+
+The `validate-spec.mjs` write hook runs these checks for the graph's status on each write. Its denial names each rule and the fix; apply them and write again.
 
 ## Cut and build
 
