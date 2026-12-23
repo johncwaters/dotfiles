@@ -9,6 +9,14 @@ const FILE_NAME = /[\w./~$-]+\.(?:md|mjs|js|ts|sh|json|yaml)\b/g;
 
 export const textsUnder = (directory: string): string[] => filesUnder(directory).map((file) => fs.readFileSync(file, "utf8"));
 export const versionTextPath = (traceDirectory: string): string => `${traceDirectory}.txt`;
+const shownTraces = (attempt: string): string => path.join(attemptDirectory(attempt), "candidate", "traces");
+const shownVersionTextPath = (attempt: string): string => path.join(attemptDirectory(attempt), "shown-version.txt");
+
+export function showTraces(attempt: string, traceDirectory: string): void {
+  if (!fs.existsSync(traceDirectory)) return;
+  fs.cpSync(traceDirectory, shownTraces(attempt), { recursive: true });
+  if (fs.existsSync(versionTextPath(traceDirectory))) fs.copyFileSync(versionTextPath(traceDirectory), shownVersionTextPath(attempt));
+}
 
 function* wordRuns(text: string): Generator<string> {
   const words = text.replace(/\\[nrt]/g, " ").replace(FILE_NAME, " ").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -31,8 +39,7 @@ function traceDirectoriesOf(skill: string): string[] {
   return fs.readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => path.join(directory, entry.name));
 }
 
-function copiesFromTraces(traceDirectory: string, newRuns: Set<string>): string[] {
-  const versionText = versionTextPath(traceDirectory);
+function copiesFromTraces(traceDirectory: string, versionText: string, newRuns: Set<string>): string[] {
   return repeatedIn([traceDirectory], without(newRuns, fs.existsSync(versionText) ? [fs.readFileSync(versionText, "utf8")] : []));
 }
 
@@ -40,8 +47,12 @@ export function assertNothingCopied(attempt: string, skills: string[], publicTex
   const newRuns = without(new Set(newTexts.flatMap((text) => [...wordRuns(text)])), publicTexts);
   const privateDirectories = [
     ...skills.flatMap((skill) => ["tuning", "heldout"].map((caseSet) => path.join(stateDirectory(), "cases", skill, caseSet))),
-    ...["tuning-cases", "traces"].map((shownToProposer) => path.join(attemptDirectory(attempt), "candidate", shownToProposer)),
+    path.join(attemptDirectory(attempt), "candidate", "tuning-cases"),
   ];
-  const copies = new Set([...repeatedIn(privateDirectories, newRuns), ...skills.flatMap(traceDirectoriesOf).flatMap((directory) => copiesFromTraces(directory, newRuns))]);
+  const copies = new Set([
+    ...repeatedIn(privateDirectories, newRuns),
+    ...copiesFromTraces(shownTraces(attempt), shownVersionTextPath(attempt), newRuns),
+    ...skills.flatMap(traceDirectoriesOf).flatMap((directory) => copiesFromTraces(directory, versionTextPath(directory), newRuns)),
+  ]);
   if (copies.size > 0) throw new Error(`the change repeats text copied from a private case or trace, and the repo is public; say it in other words, then measure again:\n${[...copies].slice(0, COPIES_SHOWN).join("\n")}`);
 }

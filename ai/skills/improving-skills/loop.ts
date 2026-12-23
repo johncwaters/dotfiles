@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { showTraces } from "./lib/case-text.ts";
 import { ensureStartTag, fetchMainline, isHeld, MAINLINE, parseCommits, readHistory, repoRoot, skillFilesOnMainline, TICKET_PREFIX } from "./lib/landed.ts";
 import { appendLedger, EVERY_SKILL, foldSkillStatus, MEASURED_MODEL, nextSkill, readLedger, recordedFailureCounts, stateDirectory, type AttemptRow, type SkillStatus } from "./lib/ledger.ts";
 import { attemptDirectory, contentHash, exportTree, git, OWN_SKILL, readAttempt, SKILLS_PATH, touchedSkills, tracesDirectory, type Attempt } from "./lib/skill-tree.ts";
@@ -69,8 +70,7 @@ function start(skill: string): void {
   exportTree("HEAD", path.join(directory, "base"));
   exportTree("HEAD", path.join(directory, "candidate"));
   fs.cpSync(path.join(stateDirectory(), "cases", skill, "tuning"), path.join(directory, "candidate", "tuning-cases"), { recursive: true });
-  const currentTraces = tracesDirectory(skill, path.join(directory, "base", SKILLS_PATH));
-  if (fs.existsSync(currentTraces)) fs.cpSync(currentTraces, path.join(directory, "candidate", "traces"), { recursive: true });
+  showTraces(attemptName, tracesDirectory(skill, path.join(directory, "base", SKILLS_PATH)));
   fs.writeFileSync(path.join(directory, "candidate", "past-attempts.md"), `${pastAttempts(skill)}\n`);
   fs.writeFileSync(path.join(directory, "attempt.json"), JSON.stringify(attempt));
   console.log(`STARTED ${attempt.attempt}\nproposer folder: ${path.join(directory, "candidate")}`);

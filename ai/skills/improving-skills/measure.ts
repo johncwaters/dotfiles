@@ -160,7 +160,8 @@ async function measureVersion(version: Version, skill: string, caseSet: CaseSet,
       const traceDirectory = tracesDirectory(skill, version.skillsDirectory);
       keepTraces(report, traceDirectory, caseNamesOf(skill, caseSet));
       const ownSkills = touchedSkills(path.join(version.baseDirectory, SKILLS_PATH), version.skillsDirectory);
-      fs.writeFileSync(versionTextPath(traceDirectory), ownSkills.flatMap((name) => textsUnder(path.join(version.skillsDirectory, name))).join("\n"));
+      const ownTexts = ownSkills.flatMap((name) => textsUnder(path.join(version.skillsDirectory, name)));
+      fs.writeFileSync(versionTextPath(traceDirectory), [...textsUnder(version.baseDirectory), ...ownTexts].join("\n"));
     }
     return readRound(report, caseNames, runs);
   } finally {

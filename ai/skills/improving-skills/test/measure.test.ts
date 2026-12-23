@@ -20,7 +20,8 @@ const fs = require("fs"), path = require("path");
 const valueAfter = (flag) => process.argv[process.argv.indexOf(flag) + 1];
 const evals = path.join(process.argv[4], "evals"), runs = Number(valueAfter("--runs")), report = valueAfter("--json");
 const tracePath = path.join(path.dirname(report), "trace.jsonl");
-fs.writeFileSync(tracePath, JSON.stringify({ type: "result", modelUsage: { model: { inputTokens: 10, outputTokens: 5 } } }) + "\\n");
+const skillTexts = ["sorting", "numbering"].map((name) => fs.readFileSync(path.join(process.argv[4], "skills", name, "SKILL.md"), "utf8"));
+fs.writeFileSync(tracePath, JSON.stringify({ type: "result", skillTexts, modelUsage: { model: { inputTokens: 10, outputTokens: 5 } } }) + "\\n");
 const interrupted = JSON.parse(process.env.INTERRUPTED || "{}");
 const names = fs.readdirSync(evals).sort();
 fs.appendFileSync(process.env.RUNNER_LOG, names.map((name) => name + " x" + runs).join(", ") + "\\n");
@@ -41,6 +42,8 @@ description: Sorts the lines of a file the way a reader expects, keeping headers
 
 Keep the header first.
 `;
+
+const OTHER_SKILL = VALID_SKILL.replace("name: sorting", "name: numbering").replace("Keep the header first.", "Number every line from one.");
 
 type ScriptRun = { exitCode: number | null; output: string; asked: string[] };
 
@@ -63,8 +66,9 @@ before(() => {
   fs.chmodSync(path.join(sandbox, "bin", "claude"), 0o755);
   writeFile(env.GIT_CONFIG_GLOBAL, "[user]\n\tname = Test\n\temail = test@example.com\n");
   writeFile(path.join(checkout, "ai", "skills", "sorting", "SKILL.md"), VALID_SKILL);
+  writeFile(path.join(checkout, "ai", "skills", "numbering", "SKILL.md"), OTHER_SKILL);
   writeFile(path.join(checkout, "ai", "hooks", "skill-lint.mjs"), fs.readFileSync(path.join(SKILL_DIRECTORY, "..", "..", "hooks", "skill-lint.mjs"), "utf8"));
-  writeFile(path.join(checkout, "profiles", "work", "skills", "sorting-imports", "SKILL.md"), VALID_SKILL.replace("name: sorting", "name: sorting-imports"));
+  writeFile(path.join(checkout, "profiles", "work", "skills", "sorting-imports", "SKILL.md"), VALID_SKILL.replace("name: sorting", "name: sorting-imports").replace("Keep the header first.", "Group by package."));
   writeFile(path.join(checkout, "GLOSSARY.md"), "# Glossary\n");
   execFileSync("git", ["init", "-q", "--bare", path.join(sandbox, "origin.git")], { env });
   for (const args of [["init", "-q", "-b", "main"], ["remote", "add", "origin", path.join(sandbox, "origin.git")], ["add", "-A"], ["commit", "-qm", "chore: seed"], ["push", "-q", "origin", "main"]]) {
@@ -112,4 +116,18 @@ test("a candidate that breaks a skill rule is refused before any run is paid for
 
   fs.writeFileSync(candidateFile, VALID_SKILL.replace("Keep the header first.", "Header first."));
   assert.deepEqual(runScript(["measure.ts", "compare", "sorting-1", "--set", "tuning"]).asked, ["a x3, b x3, c x3", "a x3, b x3, c x3"]);
+});
+
+test("wording main published earlier can come back after a later change replaced it", () => {
+  const publishedSkills = path.join(checkout, "ai", "skills");
+  fs.writeFileSync(path.join(publishedSkills, "sorting", "SKILL.md"), VALID_SKILL.replace("Keep the header first.", "Header first."));
+  fs.writeFileSync(path.join(publishedSkills, "numbering", "SKILL.md"), OTHER_SKILL.replace("Number every line from one.", "Number lines."));
+  for (const args of [["commit", "-qam", "refactor: slim"], ["push", "-q", "origin", "HEAD:main"]]) execFileSync("git", args, { cwd: checkout, env });
+
+  const proposerFolder = runScript(["loop.ts", "start", "sorting"]).output.match(/proposer folder: (.+)/)?.[1] ?? "";
+  fs.writeFileSync(path.join(proposerFolder, "ai", "skills", "sorting", "SKILL.md"), VALID_SKILL);
+  fs.writeFileSync(path.join(proposerFolder, "ai", "skills", "numbering", "SKILL.md"), OTHER_SKILL);
+  const compared = runScript(["measure.ts", "compare", "sorting-2", "--set", "tuning"]);
+  assert.doesNotMatch(compared.output, /copied from a private case/);
+  assert.notDeepEqual(compared.asked, []);
 });
