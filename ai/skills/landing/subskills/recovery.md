@@ -1,26 +1,21 @@
 # Recovery
 
-Every result carries a typed `next`; do what it names. This file holds only the judgment `next` cannot carry.
-
-## Contents
-
-- [A flagged file that belongs](#a-flagged-file-that-belongs)
-- [Conflict resolution](#conflict-resolution)
-- [Push and promote recovery](#push-and-promote-recovery)
-- [Syncing a pull request branch](#syncing-a-pull-request-branch)
-
 ## A flagged file that belongs
 
-`DENYLISTED_FILE_STAGED`, `HOME_PATH_STAGED`, `SECRET_STAGED` and `INCIDENT_ID_STAGED` name files or lines `next` says to unstage, replace, or strip; a `SECRET_STAGED` or `INCIDENT_ID_STAGED` match prefixed with a commit hash sits in an unpushed commit, so fold that range into the tree with `git reset --soft` before stripping it; a secret that reached a remote earlier also needs rotating. When one genuinely belongs in the commit, unstage it anyway, land the rest, and report the file left out; there is no override.
+Unstage, replace, or strip what `next` lists. A `SECRET_STAGED` or `INCIDENT_ID_STAGED` match
+prefixed with a commit hash sits in an unpushed commit: fold that range into the tree with
+`git reset --soft` before stripping it. A secret that reached a remote earlier also needs
+rotating. When a flagged file genuinely belongs in the commit, unstage it anyway, land the
+rest, and report the file left out; there is no override.
 
 ## Conflict resolution
 
-`PROMOTE_CONFLICT` with files in `conflicts` is yours to resolve; continue through recovery.
+A `PROMOTE_CONFLICT` that lists `conflicts` is yours to resolve.
 
 1. On the feature branch, fetch origin and rebase onto `policy.resolved.mainline`.
 2. Run `node "$HOME/.claude/skills/landing/resolve-changelog.ts"` first: it merges and stages
    each CHANGELOG.md whose only conflicts add Unreleased bullets on both sides, and prints
-   `remainingConflicts`. Resolve each remaining file on its merits rather than blanket
+   `remainingConflicts`. Resolve each remaining file on its merits, not by blanket
    `--ours`/`--theirs`: read both sides, keep both intents where they are independent, pick the
    semantically correct result where they collide, and retain changes you cannot account for.
 3. Stage the resolutions and continue the rebase.
@@ -38,19 +33,19 @@ leave the feature branch pushed and unpromoted, and report the conflicting files
 
 ## Push and promote recovery
 
-A SessionStart `Parked branches:` entry is an unfinished landing from `~/.claude/commit-ledger.jsonl` (or the absolute `CLAUDE_COMMIT_LEDGER` override).
-Return to the listed branch, rerun preflight, follow the outcome's recovery instructions, then rerun `land.ts` with the original flags, which retries a failed push.
+A SessionStart `Parked branches:` entry is an unfinished landing: return to that branch, rerun
+`node "$HOME/.claude/skills/landing/preflight.ts"`, recover as its outcome says, then rerun
+`land.ts` with the original flags.
 
-`PUSH_FAILED` and `PROMOTE_FAILED` are yours to resolve the same way. `warnings` names the
-root cause. Fix it, then re-run `land.ts` with the original flags, which retries the push; a
-`NOTHING_TO_COMMIT` outcome on the re-run is expected. These git commands are sanctioned
-only to unblock the run.
+`PUSH_FAILED` and `PROMOTE_FAILED` are yours to resolve. `warnings` names the root cause. Fix
+it, then re-run `land.ts` with the original flags, which retries the push; `NOTHING_TO_COMMIT`
+on the re-run is expected. These git commands are sanctioned only to unblock the run.
 
 - Mainline push rejected (non-fast-forward, "stale info", "fetch first"): the remote moved
   after preflight. The feature branch safety push preserves the work. Resolve local
   mainline against origin by hand without force, then re-run from the feature branch.
 - Feature push rejected: fetch and merge `origin/<branch>` into the same local feature
-  branch, push it, then re-run. A conflict resolved by hand requires re-review first.
+  branch, then re-run, which pushes it. A conflict resolved by hand requires re-review first.
 - A destination branch checked out in a dirty worktree: if the uncommitted changes are this
   session's, land them by running this whole workflow in that worktree, review
   included. Commit them only through this workflow to clear the way. Changes you cannot attribute are a
