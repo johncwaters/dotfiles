@@ -1,6 +1,6 @@
 ---
 name: landing
-description: "Lands reviewed work: reads the review stamp, runs land.ts to commit exactly the stamped tree and push (or commit locally), then promotes onto mainline or leaves the branch for /opening-prs per machine policy. Use for /landing, \"commit this\", \"commit and push\", \"commit locally\"."
+description: "Lands reviewed work: runs land.ts to commit exactly the stamped tree and push (or commit locally), then promotes onto mainline or leaves the branch for /opening-prs per machine policy. Use for /landing, \"commit this\", \"commit and push\", \"commit locally\". To land, load before any git command."
 ---
 
 # Commit
@@ -86,9 +86,9 @@ Flags:
 
 ## Scripts
 
-- `stamp.ts`: step 1; review gates write the stamp.
+- `stamp.ts`: step 1, reads the stamp.
 - `land.ts`: step 3, after the disclosure check.
-- `preflight.ts`: for review gates and recovery.
+- `preflight.ts`: step 3, gates, and recovery.
 - `resolve-changelog.ts`: first in a rebase or merge conflict.
 
 ## Outcomes
