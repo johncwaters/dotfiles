@@ -418,7 +418,7 @@ configureGlimmervoidRemoteSettings() {
 # Homebrew comes before /usr/local/bin because on a silicon mac it holds the only node, and on an intel mac its prefix IS /usr/local.
 resolveGlimmervoidNodePath() {
   local candidatePath
-  for candidatePath in "$HOME/.npm-global/bin/node" "$HOME/.local/bin/node" \
+  for candidatePath in "$HOME/.local/share/mise/shims/node" "$HOME/.npm-global/bin/node" "$HOME/.local/bin/node" \
     "$(homebrewPrefix)/bin/node" /usr/local/bin/node /usr/bin/node /bin/node; do
     if [[ -x "$candidatePath" ]]; then
       printf '%s\n' "$candidatePath"
@@ -429,7 +429,7 @@ resolveGlimmervoidNodePath() {
 }
 
 describeGlimmervoidNodeSearch() {
-  printf 'no node in ~/.npm-global/bin, ~/.local/bin, %s/bin, /usr/local/bin, /usr/bin or /bin\n' \
+  printf 'no node in ~/.local/share/mise/shims, ~/.npm-global/bin, ~/.local/bin, %s/bin, /usr/local/bin, /usr/bin or /bin\n' \
     "$(homebrewPrefix)"
 }
 

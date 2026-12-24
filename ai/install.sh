@@ -792,17 +792,14 @@ syntaxEngineProbeStatus() {
 
 repairSyntaxEngine() {
   [[ "$(syntaxEngineProbeStatus)" == 1 ]] || return 0
-  declare -F installGlobalNpmPackage > /dev/null || source "$dotfilesRepo/script/lib/packages.sh"
-  local packageSource
-  packageSource="$(listGlobalNpmPackages | awk -F '\t' '$1 == "@biomejs/biome" { print $1 ($2 == "" ? "" : "@" $2) }')" || true
-  if [[ -z "$packageSource" ]]; then
-    noteWarned "syntax engine" "biome cannot start and npm does not list it; the format guard checks JSON only"
+  if ! command -v mise > /dev/null 2>&1; then
+    noteWarned "syntax engine" "biome cannot start and mise is not on PATH; the format guard checks JSON only"
     return 0
   fi
-  noteStarting "syntax engine" "cannot start; npm install -g $packageSource"
-  installGlobalNpmPackage "$packageSource" > /dev/null 2>&1 || true
+  noteStarting "syntax engine" "cannot start; mise install --force npm:@biomejs/biome"
+  (cd -- "$HOME" && MISE_YES=1 mise install --force npm:@biomejs/biome > /dev/null 2>&1) || true
   if [[ "$(syntaxEngineProbeStatus)" == 0 ]]; then
-    noteInstalled "syntax engine" "reinstalled $packageSource"
+    noteInstalled "syntax engine" "reinstalled npm:@biomejs/biome"
     return 0
   fi
   noteWarned "syntax engine" "biome cannot start; the format guard checks JSON only"

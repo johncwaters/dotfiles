@@ -451,26 +451,6 @@ check "a package manager install cannot sit on an ssh prompt either" \
 check "a package manager install never reads the converge's stdin" \
   bash -c '! grep -q "^read stdin" "$1"' _ "$batchEnvironmentLog"
 
-npmOperationsLog="$sandbox/npm-operations.log"
-cat > "$batchProbeBin/npm" <<STUB
-#!/usr/bin/env bash
-printf '%s|%s|%s\n' "\$*" "\${GIT_TERMINAL_PROMPT:-unset}" "\${GIT_SSH_COMMAND:-unset}" >> "$npmOperationsLog"
-if [[ "\${1:-}" == "pack" ]]; then
-  : > package.tgz
-fi
-if IFS= read -r -t 1 promptAnswer; then
-  printf 'read stdin %s\n' "\$promptAnswer" >> "$npmOperationsLog"
-fi
-STUB
-chmod +x "$batchProbeBin/npm"
-PATH="$batchProbeBin:$PATH" installGlobalNpmPackage registry-package
-PATH="$batchProbeBin:$PATH" installGlobalNpmPackage github:owner/package
-check "every global npm network operation uses batch controls" \
-  bash -c 'test "$(grep -c "|0|ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new$" "$1")" -eq 3' \
-    _ "$npmOperationsLog"
-check "no global npm network operation reads the converge stdin" \
-  bash -c '! grep -q "^read stdin" "$1"' _ "$npmOperationsLog"
-
 stateHome="$sandbox/.local/state"
 stateRecordDirectory="$stateHome/dotfiles"
 mkdir -p "$stateRecordDirectory"

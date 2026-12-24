@@ -15,7 +15,7 @@
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>{{BREW}}/bin:{{BREW}}/sbin:{{HOME}}/.npm-global/bin:{{HOME}}/.local/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <string>{{HOME}}/.local/share/mise/shims:{{BREW}}/bin:{{BREW}}/sbin:{{HOME}}/.npm-global/bin:{{HOME}}/.local/bin:/usr/local/bin:/usr/bin:/bin</string>
     <key>DEVBOX_LOG_PATH</key>
     <string>{{STATE}}/devbox-ensure.log</string>
   </dict>

@@ -1,8 +1,0 @@
-@ast-grep/napi
-@biomejs/biome
-@openai/codex>=0.159.0
-oxlint>=1.80.0
-oxlint-tsgolint
-postiz
-typescript
-typescript-language-server

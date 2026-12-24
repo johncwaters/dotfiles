@@ -58,11 +58,13 @@ function hasRuffConfig(root) {
 }
 
 function oxlintInstallation() {
-  const packageRoot = npmGlobalRoots().find((globalRoot) => fs.existsSync(path.join(globalRoot, "oxlint", "bin", "oxlint")));
+  const globalRoots = npmGlobalRoots();
+  const packageRoot = globalRoots.find((globalRoot) => fs.existsSync(path.join(globalRoot, "oxlint", "bin", "oxlint")));
   if (!packageRoot) return null;
+  const typeCheckerRoot = globalRoots.find((globalRoot) => fs.existsSync(path.join(globalRoot, "oxlint-tsgolint", "bin", "tsgolint.js"))) ?? packageRoot;
   return {
     command: [process.execPath, PROCESS_TREE_RUNNER, process.execPath, path.join(packageRoot, "oxlint", "bin", "oxlint")],
-    typeCheckerPath: path.join(packageRoot, "oxlint-tsgolint", "bin", "tsgolint.js"),
+    typeCheckerPath: path.join(typeCheckerRoot, "oxlint-tsgolint", "bin", "tsgolint.js"),
   };
 }
 

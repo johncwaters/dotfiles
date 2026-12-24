@@ -70,7 +70,7 @@ check "the service is a oneshot" grep -qx 'Type=oneshot' "$servicePath"
 check "a stalled converge is not left holding the unit" \
   grep -qx 'TimeoutStartSec=1h' "$servicePath"
 check "the service carries a PATH that finds node without an ambient shell" \
-  grep -q '^Environment=PATH=%h/.npm-global/bin:%h/.local/bin:' "$servicePath"
+  grep -q '^Environment=PATH=%h/.local/share/mise/shims:%h/.npm-global/bin:%h/.local/bin:' "$servicePath"
 check "the service refuses to converge a stale checkout when origin is unreachable" \
   grep -qx 'Environment=DOTFILES_REQUIRE_ORIGIN=1' "$servicePath"
 check "the service enables nightly upgrades" grep -qx 'Environment=DOTFILES_UPGRADE=1' "$servicePath"
@@ -164,7 +164,7 @@ check "the launch agent runs at login because the machine is rarely on at four" 
 check "the launch agent waits ten minutes so the network is up, like the timer's OnBootSec" \
   grep -qF '<string>sleep 600; exec "$0" "$1"</string>' "$launchAgentPath"
 check "the launch agent PATH contains Homebrew and the systemd unit entries" \
-  grep -qF "$darwinHomebrewPrefix/bin:$darwinHomebrewPrefix/sbin:$sandbox/.npm-global/bin:$sandbox/.local/bin:/usr/local/bin:/usr/bin:/bin" \
+  grep -qF "$sandbox/.local/share/mise/shims:$darwinHomebrewPrefix/bin:$darwinHomebrewPrefix/sbin:$sandbox/.npm-global/bin:$sandbox/.local/bin:/usr/local/bin:/usr/bin:/bin" \
     "$launchAgentPath"
 check "the launch agent enables nightly upgrades" \
   bash -c 'grep -A1 "<key>DOTFILES_UPGRADE</key>" "$1" | grep -q "<string>1</string>"' _ "$launchAgentPath"

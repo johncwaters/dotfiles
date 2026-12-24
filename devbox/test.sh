@@ -502,7 +502,7 @@ check "darwin sends launchd output and the job log to one file under converge st
 check "darwin removes the retired per-stream devbox logs" \
   bash -c '! compgen -G "$1/devbox-*.std*.log" >/dev/null' _ "$sandbox/.local/state/dotfiles"
 check "darwin supplies a PATH with Homebrew and Coder" \
-  grep -qF "$darwinHomebrewPrefix/bin:$darwinHomebrewPrefix/sbin:$sandbox/.npm-global/bin:$sandbox/.local/bin:/usr/local/bin:/usr/bin:/bin" "$launchAgentPath"
+  grep -qF "$sandbox/.local/share/mise/shims:$darwinHomebrewPrefix/bin:$darwinHomebrewPrefix/sbin:$sandbox/.npm-global/bin:$sandbox/.local/bin:/usr/local/bin:/usr/bin:/bin" "$launchAgentPath"
 check "darwin protects the rendered plist" test "$(fileModeOf "$launchAgentPath")" = 600
 check "darwin probes the poller" logHas 'launchctl print gui/501/dev.dotfiles.devbox.ensure'
 check "darwin bootstraps the poller" logHas "launchctl bootstrap gui/501 $launchAgentPath"
@@ -932,13 +932,17 @@ printf '{}\n' > node_modules/.package-lock.json
 printf '#!/usr/bin/env bash\nprintf "playwright-core %%s\\n" "$*" >> "$DOTFILES_TEST_LOG"\n' > node_modules/.bin/playwright-core
 chmod +x node_modules/.bin/playwright-core
 STUB
+cat > "$remoteLocalBin/mise" <<'STUB'
+#!/usr/bin/env bash
+printf 'mise %s\n' "$*" >> "$DOTFILES_TEST_LOG"
+STUB
 cat > "$remoteLocalBin/dpkg-query" <<'STUB'
 #!/usr/bin/env bash
 while read -r aptPackageName; do
   printf '%s\tinstall ok installed\n' "$aptPackageName"
 done < "$HOME/.dotfiles/profiles/work-server/apt-packages.txt"
 STUB
-chmod +x "$remoteLocalBin/claude" "$remoteLocalBin/npm" "$remoteLocalBin/dpkg-query"
+chmod +x "$remoteLocalBin/claude" "$remoteLocalBin/npm" "$remoteLocalBin/mise" "$remoteLocalBin/dpkg-query"
 cat > "$remoteHome/.gitconfig" <<'GITCONFIG'
 [user]
 	name = Devbox Author

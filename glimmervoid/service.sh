@@ -11,7 +11,7 @@ glimmervoidUnitSearchPath() {
   local nodeDirectory="$1"
   local candidateDirectory
   local searchPath=""
-  for candidateDirectory in "$HOME/.glimmervoid/bin" "$HOME/.npm-global/bin" "$HOME/.local/bin" "$nodeDirectory" \
+  for candidateDirectory in "$HOME/.glimmervoid/bin" "$HOME/.local/share/mise/shims" "$HOME/.npm-global/bin" "$HOME/.local/bin" "$nodeDirectory" \
     /usr/local/bin /usr/bin /bin; do
     if [[ ":$searchPath:" == *":$candidateDirectory:"* ]]; then
       continue
@@ -168,7 +168,7 @@ installGlimmervoidService() {
     return 0
   fi
   if ! nodePath="$(resolveGlimmervoidNodePath)"; then
-    noteWarned "$label" "no node in ~/.npm-global/bin, ~/.local/bin, /usr/local/bin, /usr/bin or /bin"
+    noteWarned "$label" "no node in ~/.local/share/mise/shims, ~/.npm-global/bin, ~/.local/bin, /usr/local/bin, /usr/bin or /bin"
     return 0
   fi
   mkdir -p -- "$systemdUserDirectory"

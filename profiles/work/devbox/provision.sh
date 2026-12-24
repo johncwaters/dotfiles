@@ -4,7 +4,7 @@ set -euo pipefail
 glimmervoidVersion="latest"
 devboxAction="${1:-provision}"
 devboxWorkspaceDomain="${2:-}"
-export PATH="$HOME/.glimmervoid/bin:$HOME/.local/bin:$PATH"
+export PATH="$HOME/.glimmervoid/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
 glimmervoidDirectory="$HOME/.glimmervoid"
 glimmervoidBinaryPath="$glimmervoidDirectory/bin/glimmervoid"
 glimmervoidReleasesUrl="https://github.com/johncwaters/glimmervoid/releases"
@@ -261,8 +261,6 @@ installDevboxDotfiles() (
   linkDevboxTemplateRepository
   local recordBeforeConverge recordAfterConverge convergeOutcome
   recordBeforeConverge="$(cat "$convergedRecord" 2>/dev/null || true)"
-  mkdir -p -- "$HOME/.local/lib/node_modules"
-  # The server launch PATH carries ~/.local/bin, not ~/.npm-global/bin, so npm globals install there.
   PATH="/tmp/coder-script-data/bin:$HOME/.local/bin:$PATH" DOTFILES_REQUIRE_ORIGIN=1 NPM_CONFIG_PREFIX="$HOME/.local" \
     bash "$clonePath/bin/dot" --profile work-server >> "$bootstrapLog" 2>&1 < /dev/null 9>&-
   recordAfterConverge="$(cat "$convergedRecord" 2>/dev/null || true)"

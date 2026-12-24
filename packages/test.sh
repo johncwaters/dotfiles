@@ -159,128 +159,29 @@ placeInstalledTinyHand() {
 writeStub npm <<'STUB'
 #!/usr/bin/env bash
 printf 'npm %s\n' "$*" >> "$DOTFILES_TEST_LOG"
-prefixFile="$DOTFILES_TEST_STATE/npm-prefix"
+globalPrefix="${npm_config_prefix:-$DOTFILES_TEST_STATE/system-npm-prefix}"
 installedDir="$DOTFILES_TEST_STATE/npm-installed"
-currentPrefix() {
-  if [[ -f "$prefixFile" ]]; then
-    cat "$prefixFile"
-    return 0
-  fi
-  printf '%s\n' "$DOTFILES_TEST_STATE/system-npm-prefix"
-}
-encodeName() {
-  printf '%s\n' "$1" | tr '/' '%'
-}
-case "$1 ${2:-}" in
-  "config get")
-    if [[ "${3:-}" == "prefix" ]]; then
-      currentPrefix
-      exit 0
-    fi
-    exit 1
-    ;;
-  "config set")
-    if [[ "${3:-}" == "prefix" ]]; then
-      printf '%s\n' "${4:-}" > "$prefixFile"
-      exit 0
-    fi
-    exit 1
-    ;;
-  "root -g")
-    printf '%s/lib/node_modules\n' "$(currentPrefix)"
-    exit 0
-    ;;
-  "prefix -g")
-    currentPrefix
-    exit 0
-    ;;
-esac
-if [[ "$1" == "outdated" ]]; then
-  cat "$DOTFILES_TEST_STATE/npm-outdated.json" 2>/dev/null || printf '{}\n'
-  exit 1
-fi
-if [[ "$1" == "view" ]]; then
-  viewedName="${2%@latest}"
-  if [[ -f "$DOTFILES_TEST_STATE/npm-view-fails" ]]; then
-    exit 1
-  fi
-  if [[ -f "$DOTFILES_TEST_STATE/npm-dist-tag-latest" ]]; then
-    cat "$DOTFILES_TEST_STATE/npm-dist-tag-latest"
-    exit 0
-  fi
-  node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]].latest)' \
-    "$DOTFILES_TEST_STATE/npm-outdated.json" "$viewedName"
+[[ -z "${npm_config_prefix:-}" || "$npm_config_prefix" == "$DOTFILES_TEST_STATE/system-npm-prefix" ]] ||
+  installedDir="$npm_config_prefix/npm-installed"
+if [[ "$1 ${2:-}" == "prefix -g" ]]; then
+  mkdir -p "$globalPrefix/lib/node_modules"
+  printf '%s\n' "$globalPrefix"
   exit 0
 fi
 if [[ "$1" == "ls" ]]; then
-  printf '%s/lib/node_modules\n' "$(currentPrefix)"
+  printf '%s/lib/node_modules\n' "$globalPrefix"
   for recordFile in "$installedDir"/*; do
-    if [[ ! -f "$recordFile" ]]; then
-      continue
-    fi
+    [[ -f "$recordFile" ]] || continue
     read -r packageName < "$recordFile"
-    packageVersion="$(sed -n '2p' "$recordFile")"
-    packageDirectory="$(currentPrefix)/lib/node_modules/$packageName"
+    packageDirectory="$globalPrefix/lib/node_modules/$packageName"
     mkdir -p "$packageDirectory"
-    printf '{"version":"%s"}\n' "${packageVersion:-1.0.0}" > "$packageDirectory/package.json"
+    printf '{"version":"%s"}\n' "$(sed -n '2p' "$recordFile")" > "$packageDirectory/package.json"
     printf '%s\n' "$packageDirectory"
   done
   exit 0
 fi
-if [[ "$1" == "pack" ]]; then
-  packageSpec="$2"
-  packageName="${packageSpec##*/}"
-  printf '%s' "" > "$packageName-0.0.0.tgz"
-  printf '%s\n' "$packageName" > "$packageName-0.0.0.tgz.name"
-  printf '%s-0.0.0.tgz\n' "$packageName"
-  exit 0
-fi
-if [[ "$1" == "install" ]]; then
-  packageSpec="$3"
-  packageName="${packageSpec%@latest}"
-  if [[ -f "$DOTFILES_TEST_STATE/npm-upgrade-fails" ]]; then
-    printf 'upgrade unavailable\n' >&2
-    exit 1
-  fi
-  if [[ "$packageSpec" == *.tgz ]]; then
-    packageName="$(cat "$packageSpec.name")"
-  fi
-  packageVersion=1.0.0
-  if [[ "$packageSpec" == *@latest ]]; then
-    packageVersion=999.0.0
-  fi
-  if [[ "$packageSpec" =~ ^(@?[^@]+)@([0-9][^@]*)$ ]]; then
-    packageName="${BASH_REMATCH[1]}"
-    packageVersion="${BASH_REMATCH[2]}"
-  fi
-  if [[ "$packageName" == "@openai/codex" ]]; then
-    packageVersion=0.159.0
-  fi
-  printf '%s\n%s\n' "$packageName" "$packageVersion" > "$installedDir/$(encodeName "$packageName")"
-  remainingCutsFile="$DOTFILES_TEST_STATE/npm-cut-downloads"
-  remainingCuts="$(cat "$remainingCutsFile" 2>/dev/null || printf 0)"
-  for argument in "$@"; do
-    [[ "$argument" == --logs-dir=* ]] || continue
-    optionalPath="$(currentPrefix)/lib/node_modules/$packageName/node_modules/@platform"
-    {
-      printf '100 verbose reify failed optional dependency %s/other-system\n' "$optionalPath"
-      printf '102 silly tarball no local data for @platform/addon@https://registry.npmjs.org/@platform/addon.tgz. Extracting by manifest.\n'
-      printf '103 silly tarball no local data for @platform/binary@https://registry.npmjs.org/@platform/binary.tgz. Extracting by manifest.\n'
-      if ((remainingCuts > 0)); then
-        printf '105 verbose reify failed optional dependency %s/binary\n' "$optionalPath"
-      fi
-      printf '107 info run @platform/addon@1.0.0 install node_modules/@platform/addon node-gyp rebuild\n'
-      printf '109 verbose reify failed optional dependency %s/addon\n' "$optionalPath"
-    } > "${argument#--logs-dir=}/debug-0.log"
-  done
-  if ((remainingCuts > 0)); then
-    printf '%s\n' "$((remainingCuts - 1))" > "$remainingCutsFile"
-  fi
-  exit 0
-fi
 if [[ "$1" == "uninstall" ]]; then
-  rm -f "$installedDir/$(encodeName "$3")"
-  exit 0
+  rm -f "$installedDir/$(printf '%s\n' "$3" | tr '/' '%')"
 fi
 exit 0
 STUB
@@ -494,6 +395,7 @@ printf 'uv\n' > "$stubState/pip-modules/uv"
 
 printf 'glissa\n' > "$stubState/npm-installed/glissa"
 printf '@qwen-code/qwen-code\n0.9.0\n' > "$stubState/npm-installed/@qwen-code%qwen-code"
+printf '@openai/codex\n0.158.0\n' > "$stubState/npm-installed/@openai%codex"
 printf '%s/.local/lib/python3/site-packages\n' "$sandbox" > "$stubState/pip-installed/retired-module"
 : > "$stubState/pip-predates-break-system-packages"
 mkdir -p "$sandbox/.npm-global/lib/node_modules/@xai-official"
@@ -559,7 +461,6 @@ check "a plain converge queries no outdated packages" logLacks 'outdated'
 check "a plain converge runs no brew upgrade" logLacks 'brew upgrade'
 check "a plain converge runs no pip upgrade" logLacks '--upgrade'
 printf '{"formulae":[{"name":"git","installed_versions":["2.1.0"],"current_version":"2.2.0"},{"name":"node","installed_versions":["22.18.0"],"current_version":"22.19.0"},{"name":"python@3.14","installed_versions":["3.14.0"],"current_version":"3.14.1"},{"name":"vale","installed_versions":["3.0.0"],"current_version":"3.1.0"},{"name":"gh","installed_versions":["2.0.0"],"current_version":"2.1.0","pinned":true}],"casks":[{"name":"slack","installed_versions":["4.1.0"],"current_version":"4.2.0"}]}\n' > "$stubState/brew-outdated.json"
-printf '{"typescript":{"current":"1.0.0","latest":"1.2.0"},"npm":{"current":"11.0.0","latest":"11.1.0"}}\n' > "$stubState/npm-outdated.json"
 printf '[{"name":"ruff","version":"0.2.0","latest_version":"0.2.1"}]\n' > "$stubState/pip-outdated.json"
 : > "$commandLog"
 DOTFILES_UPGRADE=1 runUpgradeInstall > /dev/null
@@ -576,11 +477,7 @@ check "every brew upgrade skips auto-update and dependent upgrades" \
   test "$(countLogLines '^brew-upgrade-environment HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1$')" -eq "$(countLogLines '^brew upgrade ')"
 check "pinned formula is never upgraded" logLacks 'brew upgrade gh'
 check "pinned formula is never recorded" bash -c '! grep -qs "formula gh " "$1" "$2"' _ "$upgradeHeldPath" "$upgradeFailedPath"
-check "npm latest is queried once" test "$(countLogLines '^npm outdated -g --json$')" -eq 1
-check "same-major npm applies the version latest resolves to" logHas 'npm install -g typescript@1.2.0'
-check "same-major npm is never held" bash -c '! grep -qs "npm typescript " "$1"' _ "$upgradeHeldPath"
 check "unowned brew packages remain untouched" logLacks 'brew upgrade vale'
-check "unowned npm globals remain untouched" logLacks 'npm install -g npm@'
 check "a 0.x patch pip update applies inside the venv" logHas 'pip install --quiet --no-input --upgrade ruff==0.2.1'
 check "pip outdated is memoized" test "$(countLogLines 'pip list --outdated --format=json$')" -eq 1
 printf '[{"name":"ruff","version":"0.1.0","latest_version":"0.2.0"}]\n' > "$stubState/pip-outdated.json"
@@ -589,7 +486,6 @@ DOTFILES_UPGRADE=1 runUpgradeInstall > /dev/null
 check "a 0.x minor pip update is held" logLacks '--upgrade ruff'
 check "a 0.x minor pip update is recorded" grep -qx 'pip ruff 0.1.0 0.2.0' "$upgradeHeldPath"
 printf '{"formulae":[{"name":"git","installed_versions":["2.1.0"],"current_version":"3.0.0"}],"casks":[{"name":"slack","installed_versions":["4.1.0"],"current_version":"5.0.0"}]}\n' > "$stubState/brew-outdated.json"
-printf '{"typescript":{"current":"1.2.0","latest":"2.0.0"}}\n' > "$stubState/npm-outdated.json"
 printf '[{"name":"ruff","version":"0.2.0","latest_version":"1.0.0"}]\n' > "$stubState/pip-outdated.json"
 : > "$commandLog"
 DOTFILES_UPGRADE=1 runUpgradeInstall > /dev/null
@@ -597,19 +493,15 @@ check "major formula is held" logLacks 'brew upgrade git'
 check "major cask is held" logLacks 'brew upgrade --cask slack'
 check "major cask is recorded" grep -qx 'cask slack 4.1.0 5.0.0' "$upgradeHeldPath"
 check "major formula is recorded" grep -qx 'formula git 2.1.0 3.0.0' "$upgradeHeldPath"
-check "major npm is never installed" logLacks 'npm install -g typescript'
-check "major npm is recorded" grep -qx 'npm typescript 1.2.0 2.0.0' "$upgradeHeldPath"
 check "major pip is held" logLacks '--upgrade ruff'
 check "major pip is recorded" grep -qx 'pip ruff 0.2.0 1.0.0' "$upgradeHeldPath"
 : > "$commandLog"
 DOTFILES_UPGRADE=all runUpgradeInstall > /dev/null
 check "approval applies major formula" logHas 'brew upgrade git'
 check "approval applies major cask" logHas 'brew upgrade --cask slack'
-check "approval applies major npm at the version latest resolves to" logHas 'npm install -g typescript@2.0.0'
 check "approval applies major pip" logHas '--upgrade ruff==1.0.0'
 check "approval clears the held record" test ! -e "$upgradeHeldPath"
 printf '{"formulae":[{"name":"git","installed_versions":["2.1.0"],"current_version":"2.2.0"}],"casks":[]}\n' > "$stubState/brew-outdated.json"
-printf '{}\n' > "$stubState/npm-outdated.json"
 printf '[]\n' > "$stubState/pip-outdated.json"
 touch "$stubState/brew-upgrade-fails"
 failedUpgradeStatus=0
@@ -624,58 +516,6 @@ check "plain converge still queries no outdated packages" logLacks outdated
 rm -f "$stubState/brew-upgrade-fails"
 printf '{"formulae":[],"casks":[]}\n' > "$stubState/brew-outdated.json"
 
-printf '{"typescript":{"current":"1.2.0","latest":"1.3.0"}}\n' > "$stubState/npm-outdated.json"
-printf 'typescript\n1.2.0\n' > "$stubState/npm-installed/typescript"
-touch "$stubState/npm-upgrade-fails"
-failedNpmStatus=0
-failedNpmOutput="$(DOTFILES_UPGRADE=all runUpgradeInstall)" || failedNpmStatus=$?
-check "failed npm update fails the topic" test "$failedNpmStatus" -eq 1
-check "failed npm update warns once" test "$(grep -cE '\[warn\].*typescript' <<< "$failedNpmOutput")" -eq 1
-check "failed npm update is pending" grep -qx 'npm typescript 1.2.0 1.3.0' "$upgradeFailedPath"
-rm -f "$stubState/npm-upgrade-fails"
-printf '1\n' > "$stubState/npm-cut-downloads"
-: > "$commandLog"
-DOTFILES_UPGRADE=all runUpgradeInstall > /dev/null
-check "an npm platform package cut once is installed again" \
-  test "$(countLogLines '^npm install -g typescript@1\.3\.0 ')" -eq 2
-printf 'typescript\n1.2.0\n' > "$stubState/npm-installed/typescript"
-printf '2\n' > "$stubState/npm-cut-downloads"
-cutDownloadOutput="$(DOTFILES_UPGRADE=all runUpgradeInstall)" || true
-check "an npm platform package that stays cut is warned about by name" \
-  outputMatches "$cutDownloadOutput" '\[warn\].*typescript.*failed optional dependency @platform/binary'
-: > "$commandLog"
-runUpgradeInstall > /dev/null
-check "the next plain converge reinstalls the cut npm package at the same version" \
-  test "$(countLogLines '^npm install -g typescript@1\.3\.0 ')" -eq 1
-: > "$commandLog"
-runUpgradeInstall > /dev/null
-check "a repaired npm package is not installed again" logLacks 'npm install -g typescript'
-incompleteTypescriptPath="$upgradeHome/.local/state/dotfiles/npm-typescript-incomplete-pending"
-printf '1.3.0\n' > "$incompleteTypescriptPath"
-printf '2\n' > "$stubState/npm-cut-downloads"
-DOTFILES_UPGRADE=all runUpgradeInstall > /dev/null || true
-check "a repair cut again during an upgrade stays a failed upgrade" grep -q '^npm typescript 1\.3\.0 ' "$upgradeFailedPath"
-check "a repair cut again stays owed" grep -qx '1.3.0' "$incompleteTypescriptPath"
-printf '{"typescript":{"current":"1.3.0","latest":"1.4.0"}}\n' > "$stubState/npm-outdated.json"
-: > "$commandLog"
-DOTFILES_UPGRADE=all runUpgradeInstall > /dev/null
-check "a newer release replaces a cut npm package" logHas 'npm install -g typescript@1.4.0'
-check "a replaced npm package is owed nothing" test ! -e "$incompleteTypescriptPath"
-printf '1.3.0\n' > "$incompleteTypescriptPath"
-: > "$commandLog"
-runUpgradeInstall > /dev/null
-check "a package moved past its cut version is not downgraded" logLacks 'npm install -g typescript'
-check "a package moved past its cut version is owed nothing" test ! -e "$incompleteTypescriptPath"
-printf 'typescript\n1.2.0\n' > "$stubState/npm-installed/typescript"
-printf '{"typescript":{"current":"1.2.0","latest":"1.3.0"}}\n' > "$stubState/npm-outdated.json"
-printf '1.2.0\n' > "$stubState/npm-dist-tag-latest"
-: > "$commandLog"
-staleLatestStatus=0
-DOTFILES_UPGRADE=1 runUpgradeInstall > /dev/null || staleLatestStatus=$?
-check "an outdated version the latest dist-tag does not name installs nothing" logLacks 'npm install -g typescript'
-check "an outdated version the latest dist-tag does not name leaves the topic clean" test "$staleLatestStatus" -eq 0
-rm -f "$stubState/npm-dist-tag-latest"
-printf '{}\n' > "$stubState/npm-outdated.json"
 printf '[{"name":"ruff","version":"0.2.0","latest_version":"0.2.1"}]\n' > "$stubState/pip-outdated.json"
 touch "$stubState/pip-upgrade-fails"
 failedPipStatus=0
@@ -713,7 +553,6 @@ printf '{"formulae":[],"casks":[]}\n' > "$stubState/brew-outdated.json"
 : > "$commandLog"
 DOTFILES_UPGRADE=1 runUpgradeInstall > /dev/null
 check "a clean rerun issues no brew upgrade" logLacks 'brew upgrade'
-check "a clean rerun issues no npm install" logLacks 'npm install -g'
 check "a clean rerun issues no pip upgrade" logLacks '--upgrade'
 check "a clean upgrade clears failed records" test ! -e "$upgradeFailedPath"
 check "a clean upgrade clears held records" test ! -e "$upgradeHeldPath"
@@ -755,15 +594,12 @@ for flatpakAppId in app.zen_browser.zen com.bitwarden.desktop com.discordapp.Dis
 done
 check "the desktop database is refreshed" logHas "update-desktop-database"
 
-check "the npm prefix moves to the per account one" logHas "npm config set prefix $sandbox/.npm-global"
 check "~/.bashrc keeps ~/.local/bin on PATH" grep -q '\.local/bin' "$sandbox/.bashrc"
-check "~/.bashrc keeps the npm prefix on PATH" grep -q '\.npm-global/bin' "$sandbox/.bashrc"
 
-for wantedNpmPackage in @ast-grep/napi @biomejs/biome @openai/codex mcp-remote oxlint oxlint-tsgolint postiz typescript typescript-language-server; do
-  check "$wantedNpmPackage is installed globally" logHas "npm install -g $wantedNpmPackage"
-done
+check "no npm global is installed" logLacks "npm install -g"
 check "the installed glissa runtime is never uninstalled" logLacks "uninstall -g glissa"
 check "a retired npm global is uninstalled" logHas "npm uninstall -g @qwen-code/qwen-code"
+check "an npm global mise now serves is uninstalled from the npm prefix" logHas "npm uninstall -g @openai/codex"
 check "the retired @xai-official scope directory is removed" test ! -e "$sandbox/.npm-global/lib/node_modules/@xai-official"
 
 check "ruff is installed with noninteractive pip" logHas "pip install --quiet --no-input ruff"
@@ -782,7 +618,6 @@ check "the real ~/.bashrc is untouched" test "$realBashrcBefore" = "$(realBashrc
 secondRunOutput="$(runInstall)"
 check "second run reports no changes" reportsNoChanges "$secondRunOutput"
 check "second run installs no system package" logLacks "install -y"
-check "second run installs no npm package" logLacks "npm install -g"
 check "second run uninstalls nothing" logLacks "npm uninstall"
 check "second run installs no flatpak" logLacks "flatpak install"
 : > "$commandLog"
@@ -799,16 +634,11 @@ check "second run downloads no installer" \
   bash -c '! grep "^curl " "$1" | grep -qv githubcli-archive-keyring' _ "$commandLog"
 check "a current Claude Code runs no update" logLacks "claude update"
 
-printf '@openai/codex\n0.158.0\n' > "$stubState/npm-installed/@openai%codex"
 printf '2.1.283\n' > "$stubState/claude-version"
 : > "$commandLog"
 upgradeRunStatus=0
 upgradeRunOutput="$(runInstall)" || upgradeRunStatus=$?
 check "a converge with outdated tools exits clean" test "$upgradeRunStatus" -eq 0
-check "an outdated Codex upgrades to latest" logHas "npm install -g @openai/codex@latest --loglevel=error"
-check "the Codex upgrade reports its old version" outputHas "$upgradeRunOutput" "upgrading from 0.158.0"
-check "the Codex upgrade records the required version" \
-  test "$(sed -n '2p' "$stubState/npm-installed/@openai%codex")" = "0.159.0"
 check "an outdated Claude Code runs its updater" logHas "claude update"
 check "the Claude Code upgrade reports its old version" outputHas "$upgradeRunOutput" "upgrading from 2.1.283"
 check "the Claude Code upgrade rechecks its version" test "$(countLogLines '^claude --version$')" -eq 2
@@ -816,25 +646,16 @@ check "the Claude Code upgrade rechecks its version" test "$(countLogLines '^cla
 : > "$commandLog"
 afterUpgradeOutput="$(runInstall)"
 check "the converge after upgrading reports no changes" reportsNoChanges "$afterUpgradeOutput"
-check "Codex at its floor runs no npm install" logLacks "npm install -g"
 check "the converge after upgrading runs no Claude Code update" logLacks "claude update"
 
-printf '@openai/codex\n0.160.0\n' > "$stubState/npm-installed/@openai%codex"
 printf '2.1.284\n' > "$stubState/claude-version"
 : > "$commandLog"
 currentToolsOutput="$(runInstall)"
 check "tools at or above their floors report no changes" reportsNoChanges "$currentToolsOutput"
-check "Codex above its floor runs no npm install" logLacks "npm install -g"
 check "Claude Code at its floor runs no update" logLacks "claude update"
 check "Claude Code at its floor reports already installed" \
   outputMatches "$currentToolsOutput" 'Claude Code.*already installed'
 
-printf '@openai/codex\n0.158.9\n' > "$stubState/npm-installed/@openai%codex"
-: > "$commandLog"
-workUpgradeStatus=0
-workUpgradeOutput="$(runInstall work)" || workUpgradeStatus=$?
-check "the work profile upgrades outdated Codex cleanly" test "$workUpgradeStatus" -eq 0
-check "the work profile upgrades Codex to latest" logHas "npm install -g @openai/codex@latest --loglevel=error"
 
 printf '2.1.283\n' > "$stubState/claude-version"
 touch "$stubState/claude-update-stays-old"
@@ -855,12 +676,11 @@ check "a failed Claude Code update reports the failure" \
 rm -f "$stubState/claude-update-fails"
 printf '2.1.285\n' > "$stubState/claude-version"
 
-rm -f "$stubState/npm-installed/@biomejs%biome"
+printf 'mcp-remote\n0.14.3\n' > "$stubState/npm-installed/mcp-remote"
 : > "$commandLog"
 workRunStatus=0
 workRunOutput="$(runInstall work)" || workRunStatus=$?
 check "a profile that varies the groups exits clean" test "$workRunStatus" -eq 0
-check "the work profile installs biome through npm-globals" logHas "npm install -g @biomejs/biome"
 check "the work profile installs no system package" logLacks "install -y"
 check "the work profile installs no flatpak" logLacks "flatpak install"
 check "switching to work removes the personal MCP proxy" logHas "npm uninstall -g mcp-remote"
@@ -883,11 +703,11 @@ darwinApplicationsDirectory="$sandbox/Applications"
 mkdir -p "$darwinHomebrewPrefix/bin" "$darwinApplicationsDirectory/Slack.app/Contents/MacOS"
 placeInstalledTinyHand "$darwinApplicationsDirectory" 9.0.0
 provideCommand defaults
-rm -f "$stubState/npm-installed/typescript" "$stubState/npm-installed/@openai%codex" \
-  "$stubState/npm-installed/@earendil-works%pi-coding-agent"
 rm -f "$stubState/python-modules/ruff" "$stubState/python-modules/yaml" \
   "$sandbox/.local/bin/claude"
 rm -rf "$sandbox/.local/share/dotfiles/python-tools"
+mkdir -p "$darwinHomebrewPrefix/lib/node_modules" "$darwinHomebrewPrefix/npm-installed"
+printf '@openai/codex\n0.158.0\n' > "$darwinHomebrewPrefix/npm-installed/@openai%codex"
 : > "$commandLog"
 darwinRunStatus=0
 darwinRunOutput="$(runInStubbedSandbox "$sandbox" TMPDIR="$sandboxTemp" DOTFILES_PLATFORM=darwin \
@@ -902,13 +722,8 @@ done
 check "darwin chooses Homebrew even while apt-get is visible" logLacks 'apt-get '
 check "darwin never runs Homebrew through sudo" logLacks 'sudo '
 check "darwin takes the non-NodeSource Node path" logLacks 'nodesource.com'
-check "darwin installs typescript after Homebrew provides npm" \
-  logHas "npm install -g typescript"
-check "the work profile installs Codex through npm-globals" logHas "npm install -g @openai/codex"
-for forbiddenNpmPackage in @earendil-works/pi-coding-agent; do
-  check "the work profile installs no $forbiddenNpmPackage" \
-    logLacks "npm install -g $forbiddenNpmPackage"
-done
+check "darwin removes a retired npm global from the Homebrew prefix mise's npm cannot see" \
+  test ! -e "$darwinHomebrewPrefix/npm-installed/@openai%codex"
 check "darwin installs Claude Code from the work profile" logHas 'https://claude.ai/install.sh'
 check "darwin reports a cask whose app was installed by hand as present" \
   outputMatches "$darwinRunOutput" '\[ -- \].*slack.*already installed'
@@ -1058,20 +873,6 @@ aptRemovalRefusesDependents() (
 check "NodeSource refuses an npm removal plan that includes dependents" \
   aptRemovalRefusesDependents
 
-check "a scoped floor entry resolves its package name" \
-  test "$(npmPackageName '@openai/codex>=0.159.0')" = '@openai/codex'
-check "a scoped floor entry resolves to latest" \
-  test "$(npmPackageSource '@openai/codex>=0.159.0')" = '@openai/codex@latest'
-check "a scoped floor entry resolves its minimum version" \
-  test "$(npmPackageMinimumVersion '@openai/codex>=0.159.0')" = '0.159.0'
-check "a source entry preserves its package name" \
-  test "$(npmPackageName 'example=github:example/repository#main')" = 'example'
-check "a source entry preserves its source" \
-  test "$(npmPackageSource 'example=github:example/repository#main')" = 'github:example/repository#main'
-check "a source entry has no implicit minimum version" \
-  test -z "$(npmPackageMinimumVersion 'example=github:example/repository#main')"
-check "an unversioned entry preserves its install source" test "$(npmPackageSource typescript)" = 'typescript'
-check "an unversioned entry has no minimum version" test -z "$(npmPackageMinimumVersion typescript)"
 check "version comparison accepts an exact floor" isVersionAtLeast 0.159.0 0.159.0
 check "version comparison accepts a newer major version" isVersionAtLeast 3.0.0 2.1.284
 check "version comparison accepts a newer minor version with a lower patch" isVersionAtLeast 2.2.0 2.1.284

@@ -3,3 +3,11 @@
 @google/gemini-cli
 @moonshot-ai/kimi-code
 @qwen-code/qwen-code
+@ast-grep/napi
+@biomejs/biome
+@openai/codex
+oxlint
+oxlint-tsgolint
+postiz
+typescript
+typescript-language-server

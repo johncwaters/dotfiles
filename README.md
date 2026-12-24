@@ -80,7 +80,7 @@ The [repository invariants and map](AGENTS.md) cover checkout safety and link ow
 
 ## Profiles
 
-Profile inputs live beside `profiles/<name>/profile.json`: `packages.txt`, `apt-packages.txt`, `repos.txt`, `npm-globals.txt`, `AGENTS.md`,
+Profile inputs live beside `profiles/<name>/profile.json`: `packages.txt`, `apt-packages.txt`, `repos.txt`, `mise.toml`, `AGENTS.md`,
 `skills/`, `hooks/`, `lib/`, `ai.json`, `codex-hooks.json`, `agy-hooks.json`, `review-checklist.md`, `mcp-servers.json`,
 `settings.overlay.json`, `npm-globals-remove.txt`, `coder.json`, `devbox/`, `vscodium-mcp.json`,
 `glimmervoid.overlay.json`, `vscodium.json`.
@@ -94,7 +94,7 @@ Profile inputs live beside `profiles/<name>/profile.json`: `packages.txt`, `apt-
 AI inheritance uses `extends` in `ai.json`;
 `ai/test.sh` pins inherited additions, file fallback, confinement, profile isolation,
 foreign-entry preservation, quiet reruns, and no-profile preservation; `test/repo-wiring.sh`
-pins the shared boundary. Shared npm entries apply everywhere; profile lists contain only additions.
+pins the shared boundary. Shared mise tools apply everywhere; a profile `mise.toml` contains only additions.
 
 ## Topics
 
@@ -111,7 +111,7 @@ pins the shared boundary. Shared npm entries apply everywhere; profile lists con
 | `screenshot` | flameshot desktop entry and save path |
 | `terminal` | Ghostty, its config, and COSMIC's default terminal |
 | `mise` | Node and CLI tools through mise, with shims on PATH so each project gets the version it pins |
-| `packages` | system packages, npm globals, python tools, and their removals |
+| `packages` | system packages, python tools, and their removals, retired npm globals included |
 | `repos` | clones the working set |
 | `tailscale` | the tailnet client |
 | `coder` | the Coder CLI |

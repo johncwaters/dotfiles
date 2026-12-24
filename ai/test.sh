@@ -64,14 +64,6 @@ mkdir -p "$skillDependencyStubBin"
 cat > "$skillDependencyStubBin/npm" <<'STUB'
 #!/usr/bin/env bash
 printf 'npm %s in %s\n' "$*" "$PWD" >> "$SKILL_DEPENDENCY_LOG"
-if [[ "$1 $2" == "ls -g" ]]; then
-  printf '%s\n' "$HOME/npm-global/lib" "$HOME/npm-global/lib/node_modules/@biomejs/biome"
-  exit 0
-fi
-if [[ "$1 $2" == "install -g" ]]; then
-  rm -f "$HOME/.syntax-engine-cannot-start"
-  exit 0
-fi
 skillDirectory="$PWD"
 mkdir -p "$skillDirectory/node_modules/.bin"
 printf '{}\n' > "$skillDirectory/node_modules/.package-lock.json"
@@ -82,6 +74,13 @@ PLAYWRIGHT
 chmod +x "$skillDirectory/node_modules/.bin/playwright-core"
 STUB
 chmod +x "$skillDependencyStubBin/npm"
+cat > "$skillDependencyStubBin/mise" <<'STUB'
+#!/usr/bin/env bash
+printf 'mise %s in %s\n' "$*" "$PWD" >> "$SKILL_DEPENDENCY_LOG"
+[[ "$*" == "install --force npm:@biomejs/biome" ]] && rm -f "$HOME/.syntax-engine-cannot-start"
+exit 0
+STUB
+chmod +x "$skillDependencyStubBin/mise"
 printf '#!/usr/bin/env bash\ncat > /dev/null\n[[ ! -e "$HOME/.syntax-engine-cannot-start" ]]\n' > "$skillDependencyStubBin/biome"
 chmod +x "$skillDependencyStubBin/biome"
 export BIOME_BIN="$skillDependencyStubBin/biome"
@@ -223,12 +222,11 @@ trustFailureOutput="$(runTopicInstall "$stagedTopicDir")" || true
 rm -f "$sandbox/.fail-codex-app-server"
 check "a converge that cannot reach the Codex app-server says how to trust the hooks by hand" \
   outputHas "$trustFailureOutput" "review them with /hooks in the Codex TUI"
-mkdir -p "$sandbox/npm-global/lib/node_modules/@biomejs/biome"
-printf '{"version":"2.6.5"}\n' > "$sandbox/npm-global/lib/node_modules/@biomejs/biome/package.json"
 : > "$sandbox/.syntax-engine-cannot-start"
 engineRepairOutput="$(runTopicInstall "$stagedTopicDir")" || true
-check "the converge reinstalls a syntax engine that cannot start, at its installed version, until it starts" \
-  outputHas "$engineRepairOutput" "reinstalled @biomejs/biome@2.6.5"
+check "the converge reinstalls a syntax engine that cannot start through mise, from home, until it starts" \
+  bash -c 'grep -qx "mise install --force npm:@biomejs/biome in $2" "$1" && grep -q "reinstalled npm:@biomejs/biome" <<< "$3"' \
+    _ "$skillDependencyLog" "$sandbox" "$engineRepairOutput"
 check "personal profile leaves every work skill absent" \
   everySkillIsAbsent "$sandbox/.claude/skills" "${workSkillNames[@]}"
 check "personal profile installs no work skill dependencies" \

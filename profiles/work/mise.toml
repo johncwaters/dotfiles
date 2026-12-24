@@ -1,0 +1,3 @@
+[tools]
+"npm:pnpm" = "latest"
+"npm:opencode-ai" = "latest"

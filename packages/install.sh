@@ -419,8 +419,6 @@ npmToolingIsReady() {
     noteWarned "npm" "not on PATH, skipping packages"
     return 1
   fi
-  ensureUserNpmPrefix
-  return 0
 }
 
 refreshInstalledNpmPackages() {
@@ -435,190 +433,6 @@ refreshInstalledNpmPackages() {
 npmPackageIsInstalled() {
   local wantedName="$1"
   [[ -n "${installedNpmPackages[$wantedName]+installed}" ]]
-}
-
-incompleteNpmInstallStateName() {
-  printf 'npm-%s-incomplete-pending\n' "${1//\//%}"
-}
-
-listedNpmPackageVersion() {
-  listGlobalNpmPackages | awk -F '\t' -v wantedName="$1" '$1 == wantedName { print $2 }'
-}
-
-installNpmGlobalEntry() {
-  local packageEntry="$1"
-  local installedVersion="${2:-}"
-  local upgradeSource="${3:-}"
-  local packageName
-  local packageSource
-  local installLog
-  local failureReason
-  local incompleteStateName
-  packageName="$(npmPackageName "$packageEntry")"
-  incompleteStateName="$(incompleteNpmInstallStateName "$packageName")"
-  packageSource="$(npmPackageSource "$packageEntry")"
-  local installDescription="npm install -g $packageSource"
-  if [[ -n "$installedVersion" ]]; then
-    packageSource="${upgradeSource:-$packageName@latest}"
-    installDescription="upgrading from $installedVersion; npm install -g $packageSource"
-  fi
-  noteStarting "$packageName" "$installDescription"
-  installLog="$(mktemp "${TMPDIR:-/tmp}/dotfiles-npm-install.XXXXXX")"
-  if installGlobalNpmPackage "$packageSource" > "$installLog" 2>&1; then
-    rm -f -- "$installLog"
-    noteInstalled "$packageName" "installed"
-    if readDotfilesState "$incompleteStateName" > /dev/null; then
-      clearDotfilesState "$incompleteStateName"
-    fi
-    return 0
-  fi
-  if grep -q '^failed optional dependency ' "$installLog"; then
-    writeDotfilesState "$incompleteStateName" "$(listedNpmPackageVersion "$packageName")"
-  fi
-  # A package published for one platform only is a fact about the package, not a failure.
-  if grep -q "EBADPLATFORM" "$installLog"; then
-    rm -f -- "$installLog"
-    notePresent "$packageName" "not published for this platform"
-    return 0
-  fi
-  failureReason="$(npmFailureReason "$installLog")"
-  rm -f -- "$installLog"
-  noteWarned "$packageName" "npm install failed: $failureReason"
-  return 1
-}
-
-declare -A latestNpmVersions=()
-hasQueriedNpmUpgrades=0
-hasNpmUpgradeQueryFailed=0
-
-queryNpmUpgrades() {
-  ((hasQueriedNpmUpgrades == 0)) || return 0
-  hasQueriedNpmUpgrades=1
-  local outdatedPackages
-  local queryStatus=0
-  local parsedPackages
-  local packageName
-  local availableVersion
-  outdatedPackages="$(npm outdated -g --json 2>/dev/null)" || queryStatus=$?
-  if ((queryStatus > 1)); then
-    hasNpmUpgradeQueryFailed=1
-    return 0
-  fi
-  if ! parsedPackages="$(node -e '
-    const outdatedPackages = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-    if (outdatedPackages.error) process.exit(1);
-    for (const [packageName, entry] of Object.entries(outdatedPackages)) {
-      console.log([packageName, entry.latest].join("\t"));
-    }
-  ' <<< "$outdatedPackages")"; then
-    hasNpmUpgradeQueryFailed=1
-    return 0
-  fi
-  while IFS=$'\t' read -r packageName availableVersion; do
-    [[ -n "$packageName" ]] || continue
-    latestNpmVersions["$packageName"]="$availableVersion"
-  done <<< "$parsedPackages"
-}
-
-upgradeNpmGlobal() {
-  [[ -n "${DOTFILES_UPGRADE:-}" ]] || return 0
-  local packageName="$1"
-  local installedVersion="$2"
-  local availableVersion
-  queryNpmUpgrades
-  if ((hasNpmUpgradeQueryFailed == 1)); then
-    recordFailedUpgrade npm "$packageName" "$installedVersion" unknown
-    return 0
-  fi
-  [[ -n "${latestNpmVersions[$packageName]:-}" ]] || return 0
-  if ! availableVersion="$(npm view "$packageName@latest" version --json=false 2>/dev/null)" || [[ ! "$availableVersion" =~ ^[0-9] ]]; then
-    recordFailedUpgrade npm "$packageName" "$installedVersion" unknown
-    return 0
-  fi
-  versionIsNewer "$installedVersion" "$availableVersion" || return 0
-  if shouldHoldUpgrade "$installedVersion" "$availableVersion"; then
-    recordHeldUpgrade npm "$packageName" "$installedVersion" "$availableVersion"
-    return 0
-  fi
-  if installNpmGlobalEntry "$packageName" "$installedVersion" "$packageName@$availableVersion"; then
-    return 0
-  fi
-  recordFailedUpgradeAlreadyWarned npm "$packageName" "$installedVersion" "$availableVersion"
-}
-
-repairIncompleteNpmInstall() {
-  local packageEntry="$1"
-  local incompleteVersion="$2"
-  local packageName
-  local packageSource
-  local recordedVersion
-  packageName="$(npmPackageName "$packageEntry")"
-  recordedVersion="$(readDotfilesState "$(incompleteNpmInstallStateName "$packageName")")" || return 0
-  [[ "$recordedVersion" == "$incompleteVersion" ]] || return 0
-  if [[ "${installedNpmPackages[$packageName]}" != "$incompleteVersion" ]]; then
-    clearDotfilesState "$(incompleteNpmInstallStateName "$packageName")"
-    return 0
-  fi
-  packageSource="$(npmPackageSource "$packageEntry")"
-  if [[ "$packageSource" == "$packageName"* ]]; then
-    packageSource="$packageName@$incompleteVersion"
-  fi
-  if installNpmGlobalEntry "$packageEntry" "$incompleteVersion" "$packageSource"; then
-    return 0
-  fi
-  [[ -n "${DOTFILES_UPGRADE:-}" ]] || return 0
-  recordFailedUpgradeAlreadyWarned npm "$packageName" "$incompleteVersion" "$incompleteVersion"
-}
-
-ensureNpmGlobals() {
-  local summaryLabel="$1"
-  shift
-  local wantedEntries=("$@")
-  local pendingEntries=()
-  local packageEntry
-  local packageName
-  local minimumVersion
-  local installedVersion
-  local incompleteVersion
-  if ((${#wantedEntries[@]} == 0)); then
-    noteWarned "$summaryLabel" "no packages listed"
-    return 0
-  fi
-  refreshInstalledNpmPackages
-  for packageEntry in "${wantedEntries[@]}"; do
-    packageName="$(npmPackageName "$packageEntry")"
-    if ! npmPackageIsInstalled "$packageName"; then
-      pendingEntries+=("$packageEntry")
-      continue
-    fi
-    minimumVersion="$(npmPackageMinimumVersion "$packageEntry")"
-    if [[ -n "$minimumVersion" ]] && ! isVersionAtLeast "${installedNpmPackages[$packageName]}" "$minimumVersion"; then
-      pendingEntries+=("$packageEntry")
-      continue
-    fi
-    incompleteVersion="$(readDotfilesState "$(incompleteNpmInstallStateName "$packageName")")" || incompleteVersion=""
-    upgradeNpmGlobal "$packageName" "${installedNpmPackages[$packageName]}"
-    if [[ -n "$incompleteVersion" ]]; then
-      repairIncompleteNpmInstall "$packageEntry" "$incompleteVersion"
-    fi
-  done
-  if ((${#pendingEntries[@]} == 0)); then
-    notePresent "$summaryLabel" "all ${#wantedEntries[@]} present"
-    return 0
-  fi
-  for packageEntry in "${pendingEntries[@]}"; do
-    packageName="$(npmPackageName "$packageEntry")"
-    installedVersion=""
-    if npmPackageIsInstalled "$packageName"; then
-      installedVersion="${installedNpmPackages[$packageName]:-unknown}"
-    fi
-    if installNpmGlobalEntry "$packageEntry" "$installedVersion"; then
-      continue
-    fi
-    if [[ -n "${DOTFILES_UPGRADE:-}" && -n "$installedVersion" ]]; then
-      recordFailedUpgradeAlreadyWarned npm "$packageName" "$installedVersion" latest
-    fi
-  done
 }
 
 installProfileAptPackages() {
@@ -664,34 +478,58 @@ readProfilePackageList() {
   readPackageList "$profileListPath"
 }
 
-installWantedNpmGlobals() {
-  local wantedEntries=()
-  mapfile -t wantedEntries < <(readProfilePackageList npm-globals.txt)
-  ensureNpmGlobals "packages" ${wantedEntries[@]+"${wantedEntries[@]}"}
+formerNpmGlobalPrefixes() {
+  local -A seenPrefixes=()
+  local candidatePrefix
+  local candidatePrefixes=("$(npm prefix -g 2>/dev/null)" "$HOME/.npm-global")
+  isDarwin && candidatePrefixes+=("$(homebrewPrefix)")
+  for candidatePrefix in "${candidatePrefixes[@]}"; do
+    [[ -n "$candidatePrefix" && -d "$candidatePrefix/lib/node_modules" ]] || continue
+    [[ -z "${seenPrefixes[$candidatePrefix]:-}" ]] || continue
+    seenPrefixes["$candidatePrefix"]=1
+    printf '%s\n' "$candidatePrefix"
+  done
+}
+
+removeRetiredNpmGlobalsUnder() {
+  local npmPrefix="$1"
+  shift
+  local presentNames=()
+  local packageName
+  export npm_config_prefix="$npmPrefix"
+  refreshInstalledNpmPackages
+  for packageName in "$@"; do
+    npmPackageIsInstalled "$packageName" && presentNames+=("$packageName")
+  done
+  for packageName in ${presentNames[@]+"${presentNames[@]}"}; do
+    noteStarting "$packageName" "npm uninstall -g under $npmPrefix"
+    if npm uninstall -g "$packageName" --loglevel=error >/dev/null 2>&1; then
+      noteApplied "$packageName" "removed from $npmPrefix"
+      continue
+    fi
+    noteWarned "$packageName" "npm uninstall failed under $npmPrefix"
+  done
+  unset npm_config_prefix
+  ((${#presentNames[@]} > 0))
 }
 
 removeRetiredNpmGlobals() {
   local retiredNames=()
-  local presentNames=()
-  local packageName
+  local npmPrefix
+  local hasRemovedAny=0
   mapfile -t retiredNames < <(readProfilePackageList npm-globals-remove.txt)
-  refreshInstalledNpmPackages
-  for packageName in ${retiredNames[@]+"${retiredNames[@]}"}; do
-    if npmPackageIsInstalled "$packageName"; then
-      presentNames+=("$packageName")
-    fi
-  done
-  if ((${#presentNames[@]} == 0)); then
-    notePresent "npm removals" "none present"
-    return 0
-  fi
-  for packageName in "${presentNames[@]}"; do
-    noteStarting "$packageName" "npm uninstall -g"
-    if npm uninstall -g "$packageName" --loglevel=error >/dev/null 2>&1; then
-      noteApplied "$packageName" "removed"
-      continue
-    fi
-    noteWarned "$packageName" "npm uninstall failed"
+  ((${#retiredNames[@]} > 0)) || return 0
+  while read -r npmPrefix; do
+    removeRetiredNpmGlobalsUnder "$npmPrefix" "${retiredNames[@]}" && hasRemovedAny=1
+  done < <(formerNpmGlobalPrefixes)
+  ((hasRemovedAny == 1)) || notePresent "npm removals" "none present"
+}
+
+clearRetiredNpmInstallRecords() {
+  local recordPath
+  for recordPath in "$(dotfilesStateDirectoryLocation)"/npm-*-incomplete-pending; do
+    [[ -e "$recordPath" ]] || continue
+    clearDotfilesState "${recordPath##*/}"
   done
 }
 
@@ -901,10 +739,10 @@ fi
 if packageGroupEnabled "npm-globals"; then
   writeSection "npm globals"
   if npmToolingIsReady; then
-    installWantedNpmGlobals
     removeRetiredNpmGlobals
   fi
   removeRetiredNpmState
+  clearRetiredNpmInstallRecords
 fi
 
 if packageGroupEnabled "python-tools"; then
