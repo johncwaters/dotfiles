@@ -1,5 +1,5 @@
 {
-  "limitRules": ["C901", "PLR0912", "PLR0915", "PLR1702", "BLE001", "S110", "S112", "E722", "RUF006", "ASYNC", "PLW2901", "PLR1704"],
+  "limitRules": ["C901", "PLR0912", "PLR0915", "PLR1702", "BLE001", "S110", "S112", "E722", "RUF006", "ASYNC", "PLW0603", "PLW2901", "PLR1704"],
   "generalRules": ["F", "E4", "E7", "E9", "B", "ANN", "PLR0913"],
   "limits": {
     "lint.mccabe.max-complexity": 15,

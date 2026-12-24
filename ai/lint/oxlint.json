@@ -15,6 +15,8 @@
     "typescript/no-base-to-string": "error",
     "one-var": ["error", { "initialized": "never" }],
     "no-constant-condition": ["error", { "checkLoops": "all" }],
+    "no-var": "error",
+    "block-scoped-var": "error",
     "no-param-reassign": "error",
     "no-shadow": "error",
     "max-depth": ["error", 4],

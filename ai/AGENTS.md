@@ -57,7 +57,6 @@ Skip only for trivial one-liners with no plausible prior art.
 
 <code_style_no_else>
 No `else` statements in any language or context: use early returns, guard clauses, lookup maps, or `switch` with early returns; ternaries and exhaustive pattern-match arms are the only exceptions. Refactor every `else` on lines your change touches.
-`ai/hooks/growth-rules.mjs` denies an edit that adds one.
 </code_style_no_else>
 
 <code_style_no_use_effect>
@@ -79,6 +78,7 @@ At most 500 lines per file, 60 per function, 4 nested blocks, complexity 15; no 
 In owned code `ai/hooks/growth-rules.mjs` and the review stamp refuse these; elsewhere they are strong advice, below the repo's own conventions.
 No `while (true)` or `for (;;)`; give every retry, poll, and paging loop a cap or deadline.
 Narrow a value that may be an object before `String()`.
+No `var` or Python `global`.
 </code_limits>
 
 <ui_button_labels>
