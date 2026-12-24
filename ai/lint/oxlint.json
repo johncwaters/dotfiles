@@ -13,6 +13,7 @@
     ],
     "typescript/no-misused-promises": ["error", { "checksConditionals": false }],
     "one-var": ["error", { "initialized": "never" }],
+    "no-constant-condition": ["error", { "checkLoops": "all" }],
     "max-depth": ["error", 4],
     "complexity": ["error", 15],
     "max-lines-per-function": ["error", { "max": 60, "skipBlankLines": true, "skipComments": true, "IIFEs": true }]
