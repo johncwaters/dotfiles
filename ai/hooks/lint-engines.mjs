@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { isPathOwned } from "./repo-ownership.mjs";
 import { hasGeneratedHeader, isSizeExemptPath, isTestPath, lineCountOf } from "./size-scanner.mjs";
-import { biomeCmd, npmGlobalRoots, pythonToolCommand } from "./validate-file.mjs";
+import { biomeCmd, npmGlobalRoots, pythonBin, pythonToolCommand } from "./validate-file.mjs";
 
-const OXLINT_CONFIG_PATH = path.join(import.meta.dirname, "..", "lint", "oxlint.json");
+const RULE_DIRECTORY = path.join(import.meta.dirname, "..", "lint");
 const PROCESS_TREE_RUNNER = path.join(import.meta.dirname, "run-process-tree.mjs");
 const TYPE_CHECKER_MEMORY_LIMIT = "1GiB";
 const MAX_ENGINE_OUTPUT_BYTES = 512 * 1024 * 1024;
@@ -14,14 +14,13 @@ const COMPONENT_EXTENSIONS = new Set([".astro", ".vue", ".svelte"]);
 const SCRIPT_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ...COMPONENT_EXTENSIONS]);
 const TEMPLATE_BLIND_RULE_PATTERN = /\/(?:noUnusedVariables|noUnusedImports|useConst|useImportType)$/;
 const PYTHON_EXTENSIONS = new Set([".py"]);
+const RECURSION_RULE = "house(no-recursion)";
 const FUNCTION_SIZE_RULES = new Set(["eslint(max-lines-per-function)", "PLR0915"]);
 const MIN_OVERSIZED_FUNCTION_LINES = 51;
 const EDIT_TIMEOUT_MS = 3000;
 export const UNPARSED_RULE = "invalid-syntax";
 const BIOME_CONFIG_NAMES = ["biome.json", "biome.jsonc", ".biome.json", ".biome.jsonc"];
 const RUFF_CONFIG_NAMES = ["ruff.toml", ".ruff.toml"];
-const PYTHON_LIMIT_RULES = "C901,PLR0912,PLR0915,PLR1702,BLE001,S110,S112,E722,RUF006,ASYNC";
-const PYTHON_GENERAL_RULES = "F,E4,E7,E9,B,ANN,PLR0913";
 
 const LINTER_CONFIG_NAMES = new Set([...BIOME_CONFIG_NAMES, ...RUFF_CONFIG_NAMES, "pyproject.toml", "ty.toml"]);
 const TYPE_CONFIG_PATTERN = /^[jt]sconfig.*\.json$/;
@@ -33,6 +32,11 @@ export function isLinterConfigPath(filePath) {
 
 export function isTypeConfigPath(filePath) {
   return TYPE_CONFIG_PATTERN.test(path.basename(filePath));
+}
+
+export function ruleSetIn(directory) {
+  const { limitRules, generalRules, limits } = JSON.parse(fs.readFileSync(path.join(directory, "ruff-rules.json"), "utf8"));
+  return { oxlintConfigPath: path.join(directory, "oxlint.json"), pythonLimitRules: limitRules, pythonGeneralRules: generalRules, pythonLimits: limits };
 }
 
 function hasExtension(filePath, extensions) {
@@ -79,7 +83,7 @@ function runEngine({ engine, command, root, timeoutMs, environment = {}, finding
   }
 }
 
-function oxlintRun({ root, targets, isTypeAware, timeoutMs }) {
+function oxlintRun({ root, targets, isTypeAware, timeoutMs, ruleSet }) {
   const installation = oxlintInstallation();
   if (!installation) return { findings: [], unjudged: [{ engine: "Oxlint", explanation: "not installed" }] };
   const generalRules = hasAnyFile(root, BIOME_CONFIG_NAMES) ? [] : ["-D", "correctness"];
@@ -88,7 +92,7 @@ function oxlintRun({ root, targets, isTypeAware, timeoutMs }) {
     engine: "Oxlint",
     root,
     timeoutMs,
-    command: [...installation.command, ...generalRules, ...typeAware, "-c", OXLINT_CONFIG_PATH, "--disable-nested-config", "--no-error-on-unmatched-pattern", "-f", "json", "--", ...targets],
+    command: [...installation.command, ...generalRules, ...typeAware, "-c", ruleSet.oxlintConfigPath, "--disable-nested-config", "--no-error-on-unmatched-pattern", "-f", "json", "--", ...targets],
     environment: { OXLINT_TSGOLINT_PATH: installation.typeCheckerPath, GOMEMLIMIT: TYPE_CHECKER_MEMORY_LIMIT },
     findingsOf: ({ diagnostics }) => diagnostics.map((diagnostic) => ({
       rule: diagnostic.code ?? UNPARSED_RULE, path: diagnostic.filename, line: diagnostic.labels[0]?.span.line ?? 1,
@@ -120,10 +124,10 @@ function biomeRun({ root, files, timeoutMs }) {
   });
 }
 
-function ruffRun({ root, files, timeoutMs, rules }) {
+function ruffRun({ root, files, timeoutMs, rules, ruleSet }) {
   const ruleArguments = rules === null ? ["--force-exclude"] : [
-    "--isolated", "--preview", "--select", rules,
-    "--config", "lint.mccabe.max-complexity=15", "--config", "lint.pylint.max-nested-blocks=4",
+    "--isolated", "--preview", "--select", rules.join(","),
+    ...Object.entries(ruleSet.pythonLimits).flatMap(([setting, limit]) => ["--config", `${setting}=${limit}`]),
   ];
   return runEngine({
     engine: "Ruff",
@@ -164,8 +168,9 @@ function scriptRuns(request, files) {
 
 function ruffRuns(request, files) {
   if (files.length === 0) return [];
-  if (!hasRuffConfig(request.root)) return [ruffRun({ ...request, files, rules: `${PYTHON_LIMIT_RULES},${PYTHON_GENERAL_RULES}` })];
-  return [ruffRun({ ...request, files, rules: PYTHON_LIMIT_RULES }), ruffRun({ ...request, files, rules: null })];
+  const { pythonLimitRules, pythonGeneralRules } = request.ruleSet;
+  if (!hasRuffConfig(request.root)) return [ruffRun({ ...request, files, rules: [...pythonLimitRules, ...pythonGeneralRules] })];
+  return [ruffRun({ ...request, files, rules: pythonLimitRules }), ruffRun({ ...request, files, rules: null })];
 }
 
 function pythonRuns(request, files) {
@@ -186,13 +191,41 @@ function withWeight(finding) {
   return { ...finding, weight: measured - limit };
 }
 
-export function lintFindings({ root, files, targets, isTypeAware, timeoutMs }) {
-  const request = { root, targets, isTypeAware, timeoutMs };
-  const engineRuns = [
+function recursionRun({ root, timeoutMs }, engine, interpreter, scannerName, files) {
+  if (files.length === 0) return { findings: [], unjudged: [] };
+  const { findings: rows, unjudged } = runEngine({
+    engine, root, timeoutMs, command: [...interpreter, path.join(import.meta.dirname, scannerName), ...files],
+    findingsOf: (scannedRows) => scannedRows.map((row) => ({ ...row, rule: RECURSION_RULE })),
+  });
+  return {
+    findings: rows.filter(({ unread }) => unread === undefined),
+    unjudged: [...unjudged, ...rows.flatMap(({ unread }) => (unread === undefined ? [] : [{ engine, explanation: explanationLineOf(unread).replaceAll(root, "").slice(0, 200) }]))],
+  };
+}
+
+function recursionRuns(request, files) {
+  const scriptFiles = presentPaths(request.root, files.filter((filePath) => hasExtension(filePath, SCRIPT_EXTENSIONS)));
+  const pythonFiles = presentPaths(request.root, files.filter((filePath) => hasExtension(filePath, PYTHON_EXTENSIONS)));
+  return [
+    recursionRun(request, "Recursion scan", [process.execPath], "recursion-scanner.mjs", scriptFiles),
+    recursionRun(request, "Python recursion scan", [pythonBin(), "-I"], "recursion-scanner.py", pythonFiles),
+  ];
+}
+
+function limitRuns(request, files) {
+  return [
     ...scriptRuns(request, files.filter((filePath) => hasExtension(filePath, SCRIPT_EXTENSIONS))),
     ...pythonRuns(request, files.filter((filePath) => hasExtension(filePath, PYTHON_EXTENSIONS))),
   ];
+}
+
+function judgedRuns(root, engineRuns) {
   return { findings: engineRuns.flatMap(({ findings }) => findings).filter((finding) => isCountedFinding(root, finding)).map(withWeight), unjudged: engineRuns.flatMap(({ unjudged }) => unjudged) };
+}
+
+export function lintFindings({ root, files, targets, isTypeAware, timeoutMs, ruleSet = ruleSetIn(RULE_DIRECTORY) }) {
+  const request = { root, targets, isTypeAware, timeoutMs, ruleSet };
+  return judgedRuns(root, [...limitRuns(request, files), ...recursionRuns(request, files)]);
 }
 
 export function functionSizeSyntaxFor(filePath) {
@@ -205,7 +238,7 @@ export function scanExcessFunctionLines(content, { filePath }) {
   try {
     const fileName = path.basename(filePath);
     fs.writeFileSync(path.join(directory, fileName), content);
-    const { findings, unjudged } = lintFindings({ root: directory, files: [fileName], isTypeAware: false, timeoutMs: EDIT_TIMEOUT_MS });
+    const { findings, unjudged } = judgedRuns(directory, limitRuns({ root: directory, isTypeAware: false, timeoutMs: EDIT_TIMEOUT_MS, ruleSet: ruleSetIn(RULE_DIRECTORY) }, [fileName]));
     if (unjudged.length > 0) throw new Error(unjudged[0].explanation);
     if (findings.some(({ rule }) => rule === UNPARSED_RULE)) throw new Error(`${fileName} does not parse, so its functions cannot be measured`);
     return findings.filter(({ rule }) => FUNCTION_SIZE_RULES.has(rule)).flatMap(({ message, weight }) => Array(weight).fill(message));

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
+import { lintFindings } from "../lint-engines.mjs";
 import { makeOwnedRepository, runHook } from "./harness.mjs";
 
 const ownedRepository = makeOwnedRepository("note-lint-");
@@ -38,6 +39,59 @@ test("each agent sees the lint problems on the lines it changed, and only those"
   const agyEdit = { hookEventName: "PostToolUse", cwd: ownedRepository, result: "File updated.", error: "", toolCall: { name: "edit_file", args: { Path: savePath } } };
   assert.match(noteAfter(agyEdit, ["--agent=agy"]).overwriteResult, /^File updated\.\n\nLint notes[^]*save\.ts:3 /);
   assert.deepEqual(noteAfter({ ...agyEdit, result: undefined }, ["--agent=agy"]), {});
+});
+
+function recursionNotesIn(sourceByFileName) {
+  return Object.entries(sourceByFileName).flatMap(([fileName, source]) => {
+    const filePath = path.join(ownedRepository, fileName);
+    fs.writeFileSync(filePath, source);
+    return noteAfter({ ...claudeEdit, tool_input: { file_path: filePath } })?.hookSpecificOutput.additionalContext.match(/\S+:\d+ house\(no-recursion\) [^;,]+/g) ?? [];
+  });
+}
+
+test("each way a function re-enters itself is noted in scripts, components, and Python", () => {
+  const notes = recursionNotesIn({
+    "walk.ts": [
+      "export function walk(depth: number): number { return depth === 0 ? 0 : walk(depth - 1); }",
+      "export class Walker { static step(depth: number): number { return depth === 0 ? 0 : Walker.step(depth - 1); } }",
+      "export const cast = ((depth: number): number => (depth === 0 ? 0 : cast(depth - 1))) as (depth: number) => number;",
+      "export function flat(node: { children: [] }): number[] { return node.children.flatMap(flat); }",
+    ].join("\n"),
+    "Tree.vue": "<template>\n  <p>one</p>\n</template>\n<script setup lang=\"ts\">\nfunction descend(depth: number): number { return depth === 0 ? 0 : descend(depth - 1); }\ndescend(1);\n</script>\n",
+    "parity.py": "\ufeffdef is_even(count: int) -> bool:\n    return count == 0 or is_odd(count - 1)\n\n\ndef is_odd(count: int) -> bool:\n    return count != 0 and is_even(count - 1)\n",
+  });
+  assert.deepEqual(notes.map((note) => note.replace(" house(no-recursion)", "")), [
+    "walk.ts:1 walk calls itself", "walk.ts:2 step calls itself", "walk.ts:3 cast calls itself", "walk.ts:4 flat calls itself",
+    "Tree.vue:5 descend calls itself", "parity.py:2 is_even calls is_odd", "parity.py:6 is_odd calls is_even",
+  ]);
+});
+
+test("delegation, a timer, a listener, and a shadowed name are not noted as recursion", () => {
+  assert.deepEqual(recursionNotesIn({
+    "delegate.ts": [
+      "export class Store { close(): void {} api(): { close: () => void } { return { close: () => this.close() }; } }",
+      "export class Job { static run(job: Job): void { console.log(job); } run(): void { Job.run(this); } }",
+      "export function poll(): void { setTimeout(() => poll(), 1000); }",
+      "export function onEnd(): void { document.removeEventListener(\"end\", onEnd); }",
+      "export function save(api: { save: () => void }): void { const { save } = api; save(); }",
+      "export function start(jobs: (() => void)[]): void { for (const start of jobs) start(); }",
+    ].join("\n"),
+    "launch.py": "def main() -> None:\n    from cli import main\n\n    main()\n",
+  }), []);
+});
+
+test("a file the recursion scan cannot read, or a parser that cannot load, leaves the other findings standing", () => {
+  fs.writeFileSync(path.join(ownedRepository, "generated.py"), "def noop() -> None:\n    pass\n".repeat(2001));
+  fs.writeFileSync(path.join(ownedRepository, "again.py"), "def again() -> None:\n    again()\n");
+  const { findings, unjudged } = lintFindings({ root: ownedRepository, files: ["generated.py", "again.py"], isTypeAware: false, timeoutMs: 20_000 });
+  assert.deepEqual(findings.filter(({ rule }) => rule === "house(no-recursion)").map(({ path: filePath }) => filePath), ["again.py"]);
+  assert.deepEqual(unjudged.map(({ explanation }) => explanation), ["generated.py: more than 2000 functions"]);
+
+  const brokenPrefix = path.join(ownedRepository, "broken-prefix");
+  const brokenParser = path.join(brokenPrefix, "lib", "node_modules", "@ast-grep", "napi");
+  fs.mkdirSync(brokenParser, { recursive: true });
+  fs.writeFileSync(path.join(brokenParser, "index.js"), "throw new Error('Cannot find native binding');\n");
+  assert.match(noteAfter(claudeEdit, [], { npm_config_prefix: brokenPrefix }).hookSpecificOutput.additionalContext, /save\.ts:3 typescript\(no-floating-promises\)/);
 });
 
 test("a foreign repo gets the note as advice, and a clean edit gets none", () => {

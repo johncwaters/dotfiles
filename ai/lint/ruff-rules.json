@@ -1,0 +1,8 @@
+{
+  "limitRules": ["C901", "PLR0912", "PLR0915", "PLR1702", "BLE001", "S110", "S112", "E722", "RUF006", "ASYNC"],
+  "generalRules": ["F", "E4", "E7", "E9", "B", "ANN", "PLR0913"],
+  "limits": {
+    "lint.mccabe.max-complexity": 15,
+    "lint.pylint.max-nested-blocks": 4
+  }
+}

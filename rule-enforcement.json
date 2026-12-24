@@ -179,6 +179,7 @@
         "by": [
           "ai/hooks/growth-rules.mjs",
           "ai/hooks/lint-growth.mjs",
+          "ai/hooks/recursion-scanner.mjs",
           "ai/hooks/test/block-size.test.mjs",
           "ai/hooks/test/diff-growth.test.mjs"
         ]

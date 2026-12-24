@@ -76,7 +76,7 @@ Names read as natural language in domain words: booleans as `is`/`has`/`can`/`sh
 </code_style_naming>
 
 <code_limits>
-At most 500 lines per file, 60 per function, 4 nested blocks, complexity 15; no floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
+At most 500 lines per file, 60 per function, 4 nested blocks, complexity 15; no recursion (use a loop with an explicit stack), floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
 In owned code `ai/hooks/growth-rules.mjs` and the review stamp refuse these; elsewhere they are strong advice, below the repo's own conventions.
 Give every retry, poll, and paging loop a cap or deadline; only the `code` review lane checks that one.
 </code_limits>
