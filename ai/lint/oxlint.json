@@ -15,6 +15,7 @@
     "typescript/no-base-to-string": "error",
     "one-var": ["error", { "initialized": "never" }],
     "no-constant-condition": ["error", { "checkLoops": "all" }],
+    "for-direction": "error",
     "no-var": "error",
     "block-scoped-var": "error",
     "no-param-reassign": "error",

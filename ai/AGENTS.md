@@ -75,8 +75,8 @@ Never shadow a name, reassign a parameter, or overwrite a loop variable in its b
 
 <code_limits>
 At most 500 lines per file, 60 per function, 4 nested blocks, complexity 15; no recursion (use a loop with an explicit stack), floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
-In owned code `ai/hooks/growth-rules.mjs` and the review stamp refuse these; elsewhere they are strong advice, below the repo's own conventions.
-No `while (true)` or `for (;;)`; give every retry, poll, and paging loop a cap or deadline.
+Outside owned code these are strong advice, below the repo's own conventions.
+No `while (true)` or `for (;;)`; give every retry, poll, and paging loop a cap or deadline, and step every `for` counter toward its bound.
 Narrow a value that may be an object before `String()`.
 No `var` or Python `global`.
 </code_limits>
