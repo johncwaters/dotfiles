@@ -62,7 +62,6 @@ No `else` statements in any language or context: use early returns, guard clause
 
 <code_style_no_use_effect>
 Never write `useEffect` or `useLayoutEffect`: derive during render, act in the event handler, fetch through the data layer, subscribe with `useSyncExternalStore`, reset with a `key`.
-`ai/hooks/growth-rules.mjs` denies an edit that adds one.
 </code_style_no_use_effect>
 
 <code_style_comments>
@@ -79,6 +78,7 @@ Never shadow a name, reassign a parameter, or overwrite a loop variable in its b
 At most 500 lines per file, 60 per function, 4 nested blocks, complexity 15; no recursion (use a loop with an explicit stack), floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
 In owned code `ai/hooks/growth-rules.mjs` and the review stamp refuse these; elsewhere they are strong advice, below the repo's own conventions.
 No `while (true)` or `for (;;)`; give every retry, poll, and paging loop a cap or deadline.
+Narrow a value that may be an object before `String()`.
 </code_limits>
 
 <ui_button_labels>

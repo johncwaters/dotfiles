@@ -12,6 +12,7 @@
       }
     ],
     "typescript/no-misused-promises": ["error", { "checksConditionals": false }],
+    "typescript/no-base-to-string": "error",
     "one-var": ["error", { "initialized": "never" }],
     "no-constant-condition": ["error", { "checkLoops": "all" }],
     "no-param-reassign": "error",
