@@ -1,5 +1,4 @@
 system-tools
-node
 claude-code
 agy
 casks

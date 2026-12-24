@@ -62,9 +62,6 @@ while (($# > 0)); do
 done
 emitBody() {
   case "$requestedUrl" in
-    *nodesource.com*)
-      printf ':\n'
-      ;;
     *cli.github.com/packages/githubcli-archive-keyring.gpg)
       printf 'github keyring\n'
       ;;
@@ -109,6 +106,8 @@ if [[ "${1:-}" == upgrade ]]; then
   [[ ! -f "$DOTFILES_TEST_STATE/brew-upgrade-fails" ]]
   exit $?
 fi
+[[ "${1:-} ${2:-}" != "list --formula" ]] || exec test -f "$DOTFILES_TEST_STATE/formula-installed/${3:-}"
+[[ "${1:-}" != uninstall ]] || exec rm -f "$DOTFILES_TEST_STATE/formula-installed/${2:-}"
 if [[ "${1:-} ${2:-}" == "list --cask" ]]; then
   [[ -f "$DOTFILES_TEST_STATE/cask-installed/${3:-}" ]]
   exit $?
@@ -132,10 +131,6 @@ for packageName in "$@"; do
     python3)
       mkdir -p "$DOTFILES_TEST_HOMEBREW_PREFIX/bin"
       cp "$DOTFILES_TEST_STATE/available/python3" "$DOTFILES_TEST_HOMEBREW_PREFIX/bin/python3"
-      ;;
-    node)
-      cp "$DOTFILES_TEST_STATE/available/node" "$DOTFILES_TEST_STUB_BIN/node"
-      cp "$DOTFILES_TEST_STATE/available/npm" "$DOTFILES_TEST_STUB_BIN/npm"
       ;;
   esac
 done
@@ -382,8 +377,6 @@ mapPackageToCommands ffmpeg "ffmpeg"
 mapPackageToCommands bash-completion "bash_completion"
 mapPackageToCommands gh "gh"
 mapPackageToCommands unattended-upgrades "unattended-upgrade"
-mapPackageToCommands nodejs "node npm"
-mapPackageToCommands npm "npm"
 mapPackageToCommands python3 "python3"
 
 mkdir -p "$stubState/pip-modules"
@@ -401,6 +394,7 @@ mkdir -p "$sandbox/.npm-global/lib/node_modules/@xai-official"
 runInstall() {
   runInStubbedSandbox "$sandbox" \
     TMPDIR="$sandboxTemp" \
+    PATH="${shellPathPrefix:-}$stubBin:$coreBin" \
     DOTFILES_APT_SOURCES_PATH="$sandbox/etc/apt/sources.list.d" \
     DOTFILES_APT_PREFERENCES_PATH="$sandbox/etc/apt/preferences.d" \
     DOTFILES_APT_CONF_PATH="$sandbox/etc/apt/apt.conf.d" \
@@ -466,7 +460,6 @@ upgradeHeldPath="$upgradeHome/.local/state/dotfiles/upgrades-held-packages"
 upgradeFailedPath="$upgradeHome/.local/state/dotfiles/upgrades-failed-packages-pending"
 check "same-major formula applies" logHas 'brew upgrade git'
 check "same-major cask applies" logHas 'brew upgrade --cask slack'
-check "the Node presence path applies same-major updates" logHas 'brew upgrade node'
 check "the Python alias resolves the outdated formula" logHas 'brew upgrade python3'
 check "brew outdated is memoized per topic" test "$(countLogLines '^brew outdated --json=v2$')" -eq 1
 check "brew refreshes its index once before the outdated query" \
@@ -560,6 +553,8 @@ rm -rf "$stubBin" "$stubState"
 mv "$sandbox/stubs-before-upgrades" "$stubBin"
 mv "$sandbox/state-before-upgrades" "$stubState"
 
+mkdir -p "$sandbox/.local/share/mise/shims"
+cp "$stubState/available/node" "$stubState/available/npm" "$sandbox/.local/share/mise/shims/"
 firstRunOutput="$(runInstall)" || installStatus=$?
 check "install exits clean" test "$installStatus" -eq 0
 check "install says what it did" test -n "$firstRunOutput"
@@ -576,10 +571,8 @@ check "python arrives with pip" logHas "install -y python3 python3-pip"
 check "every package manager call goes through sudo" \
   test "$(countLogLines '^sudo -n [^ ]*/apt-get ')" -eq "$(countLogLines '^apt-get ')"
 check "the package index is refreshed once per repository change" \
-  test "$(countLogLines '^apt-get .* update$')" -eq 3
-check "a third party installer gets the dpkg lock first" logHas "apt-get -o DPkg::Lock::Timeout=180 check"
-check "node comes from NodeSource" logHas "https://deb.nodesource.com/setup_22.x"
-check "the NodeSource package is installed" logHas "install -y nodejs"
+  test "$(countLogLines '^apt-get .* update$')" -eq 2
+check "no converge installs node outside mise" logLacks "nodesource.com"
 check "Claude Code runs its native installer" logHas "https://claude.ai/install.sh"
 check "Claude Code landed in ~/.local/bin" test -x "$sandbox/.local/bin/claude"
 check "agy runs its native installer" logHas "https://antigravity.google/cli/install.sh"
@@ -704,22 +697,25 @@ provideCommand defaults
 rm -f "$stubState/python-modules/yaml" \
   "$sandbox/.local/bin/claude"
 rm -rf "$sandbox/.local/share/dotfiles/python-tools"
+mkdir -p "$stubState/formula-installed"
+: > "$stubState/formula-installed/node"
 mkdir -p "$darwinHomebrewPrefix/lib/node_modules" "$darwinHomebrewPrefix/npm-installed"
 printf '@openai/codex\n0.158.0\n' > "$darwinHomebrewPrefix/npm-installed/@openai%codex"
 : > "$commandLog"
 darwinRunStatus=0
 darwinRunOutput="$(runInStubbedSandbox "$sandbox" TMPDIR="$sandboxTemp" DOTFILES_PLATFORM=darwin \
+  PATH="$sandbox/.local/share/mise/shims:$stubBin:$coreBin" \
   DOTFILES_PROFILE=work DOTFILES_TEST_HOMEBREW_PREFIX="$darwinHomebrewPrefix" \
   DOTFILES_TEST_APPLICATIONS_DIRECTORY="$darwinApplicationsDirectory" \
   DOTFILES_TEST_BASH_COMPLETION_PATH="$stubBin/bash_completion" NO_COLOR=1 \
   bash "$topicDir/install.sh")" || darwinRunStatus=$?
 check "the work profile converges through Homebrew on darwin" test "$darwinRunStatus" -eq 0
-for brewPackage in git ripgrep bash-completion@2 gh python3 node; do
+for brewPackage in git ripgrep bash-completion@2 gh python3; do
   check "darwin installs $brewPackage through Homebrew" logHas "brew install $brewPackage"
 done
 check "darwin chooses Homebrew even while apt-get is visible" logLacks 'apt-get '
 check "darwin never runs Homebrew through sudo" logLacks 'sudo '
-check "darwin takes the non-NodeSource Node path" logLacks 'nodesource.com'
+check "darwin removes Homebrew node once mise serves node" logHas 'brew uninstall node'
 check "darwin removes a retired npm global from the Homebrew prefix mise's npm cannot see" \
   test ! -e "$darwinHomebrewPrefix/npm-installed/@openai%codex"
 check "darwin installs Claude Code from the work profile" logHas 'https://claude.ai/install.sh'
@@ -842,6 +838,36 @@ rm -f "$stubState/gh-unauthed"
 profilelessRunStatus=0
 profilelessRunOutput="$(runInstall "nosuchprofile")" || profilelessRunStatus=$?
 check "a profile with no package list warns" outputMatches "$profilelessRunOutput" '\[warn\].*package groups'
+writeStub dpkg-query <<'STUB'
+#!/usr/bin/env bash
+[[ "${*: -1}" == nodejs ]] && printf 'install ok installed\t22.24.0-1nodesource1'
+exit 0
+STUB
+provideCommand dpkg-query
+mkdir -p "$sandbox/etc/apt/sources.list.d" "$sandbox/etc/apt/preferences.d" "$sandbox/usr/share/keyrings"
+printf 'Signed-By: %s\n' "$sandbox/usr/share/keyrings/nodesource.gpg" > "$sandbox/etc/apt/sources.list.d/nodesource.sources"
+: > "$sandbox/usr/share/keyrings/nodesource.gpg"
+printf 'Package: nodejs\nPin: origin deb.nodesource.com\n' > "$sandbox/etc/apt/preferences.d/nodejs"
+: > "$commandLog"
+runInstall > /dev/null || true
+check "a converge from a shell whose PATH lacks mise's shims keeps NodeSource node" logLacks 'remove -y nodejs'
+shellPathPrefix="$sandbox/.local/share/mise/shims:"
+mv "$sandbox/.local/share/mise/shims/node" "$sandbox/node-before-mise"
+cp "$stubState/available/false" "$sandbox/.local/share/mise/shims/node" 2>/dev/null || ln -s "$(type -P false)" "$sandbox/.local/share/mise/shims/node"
+: > "$commandLog"
+runInstall > /dev/null || true
+check "a machine whose mise node does not run keeps NodeSource node" logLacks 'remove -y nodejs'
+mv "$sandbox/node-before-mise" "$sandbox/.local/share/mise/shims/node"
+linkCoreUtilities --into "$stubBin" rm
+: > "$commandLog"
+runInstall > /dev/null || true
+withdrawCommand rm
+shellPathPrefix=""
+check "a converge with mise node removes NodeSource nodejs" logHas 'remove -y nodejs'
+check "NodeSource's apt source, signing key and pin go with it" test ! -e "$sandbox/etc/apt/sources.list.d/nodesource.sources" \
+  -a ! -e "$sandbox/usr/share/keyrings/nodesource.gpg" -a ! -e "$sandbox/etc/apt/preferences.d/nodejs"
+withdrawCommand dpkg-query
+
 check "a profile with no package list installs nothing" \
   reportsNoChanges "$profilelessRunOutput"
 check "a profile with no package list exits non-zero" test "$profilelessRunStatus" -eq 1
@@ -886,81 +912,6 @@ check "version comparison rejects an older minor with a higher patch" versionIsB
 check "version comparison rejects an unreadable version" versionIsBelowFloor unknown 2.1.284
 check "version comparison rejects an empty version" versionIsBelowFloor '' 2.1.284
 
-exportRoot="$sandbox/exports"
-mkdir -p "$exportRoot"
-printf 'the launcher the export produced\n' > "$exportRoot/source.desktop"
-printf 'the launcher the export produced\n' > "$exportRoot/outside.desktop"
-ln -s "$exportRoot/outside.desktop" "$exportRoot/destination.desktop"
-
-matchingSymlinkIsRefused() {
-  NO_COLOR=1 copyExportedAsset "probe launcher" "$exportRoot/source.desktop" \
-    "$exportRoot/destination.desktop"
-}
-
-destinationIsNotAPlainFile() {
-  ! pathIsPlainFileOrAbsent "$exportRoot/destination.desktop"
-}
-
-check "a destination symlinked away is never treated as a plain file" destinationIsNotAPlainFile
-symlinkExportOutput="$(matchingSymlinkIsRefused 2>&1)" || true
-check "a symlinked launcher with identical bytes is still refused" \
-  outputHas "$symlinkExportOutput" 'not a regular file, leaving it alone'
-check "the file the symlink pointed at is untouched" \
-  grep -qx 'the launcher the export produced' "$exportRoot/outside.desktop"
-check "the symlink is left where it was" test -L "$exportRoot/destination.desktop"
-
-updateRoot="$sandbox/updates"
-mkdir -p "$updateRoot"
-exportedLauncher="$updateRoot/app.desktop"
-exportSource="$updateRoot/source.desktop"
-
-exportOnce() {
-  printf '%s\n' "$1" > "$exportSource"
-  NO_COLOR=1 copyExportedAsset "probe launcher" "$exportSource" "$exportedLauncher" > /dev/null
-}
-
-countExportBackups() {
-  local backupPath
-  local backupCount=0
-  for backupPath in "$exportedLauncher"*.pre-dotfiles.bak*; do
-    if [[ -e "$backupPath" ]]; then
-      backupCount=$((backupCount + 1))
-    fi
-  done
-  printf '%s\n' "$backupCount"
-}
-
-exportOnce "the launcher the first export produced"
-exportOnce "the launcher the second export produced"
-exportOnce "the launcher the third export produced"
-check "a flatpak update never backs up the engine's own prior copy" \
-  test "$(countExportBackups)" -eq 0
-check "the launcher holds what the last export produced" \
-  grep -qx 'the launcher the third export produced' "$exportedLauncher"
-
-printf 'a launcher line someone added by hand\n' > "$exportedLauncher"
-exportOnce "the launcher a later export produced"
-check "a hand edited launcher is backed up" test "$(countExportBackups)" -eq 1
-check "the backup keeps the hand edit" \
-  bash -c 'grep -qx "a launcher line someone added by hand" "$1".pre-dotfiles.bak' _ "$exportedLauncher"
-
-exportOnce "the launcher an even later export produced"
-check "a later update earns no second backup" test "$(countExportBackups)" -eq 1
-
-fastPathAppId="com.example.FastPath"
-fastPathSource="$sandbox/.local/share/flatpak/exports/share/applications/$fastPathAppId.desktop"
-fastPathDestination="$sandbox/.local/share/applications/$fastPathAppId.desktop"
-mkdir -p "$(dirname -- "$fastPathSource")" "$(dirname -- "$fastPathDestination")"
-printf 'matching exported launcher\n' > "$fastPathSource"
-cp "$fastPathSource" "$fastPathDestination"
-HOME="$sandbox" NO_COLOR=1 exportFlatpakLauncherAssets "fast path" "$fastPathAppId" > /dev/null
-check "an identical exported launcher records its rendered baseline" \
-  test -f "$fastPathDestination.pre-dotfiles.rendered"
-printf 'updated exported launcher\n' > "$fastPathSource"
-HOME="$sandbox" NO_COLOR=1 exportFlatpakLauncherAssets "fast path" "$fastPathAppId" > /dev/null
-check "an update after the identical fast path creates no backup" \
-  bash -c '! compgen -G "$1.pre-dotfiles.bak*" > /dev/null' _ "$fastPathDestination"
-check "the update after the identical fast path reaches the destination" \
-  grep -qx 'updated exported launcher' "$fastPathDestination"
+source "$topicDir/flatpak-exports-test.sh"
 
 reportTopicResults "packages"

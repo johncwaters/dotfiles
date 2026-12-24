@@ -14,15 +14,14 @@ source "$dotfilesRepo/script/lib/apt.sh"
 source "$dotfilesRepo/packages/flatpak.sh"
 
 packagesDirectory="$dotfilesRepo/packages"
-nodeSourceMajor=22
 minimumClaudeCodeVersion=2.1.284
 imageStillMountedStatus=2
 enabledPackageGroups=()
+inheritedNodePath="$(command -v node || true)"
 declare -A installedNpmPackages=()
 # A group this file never asks about installs nothing, so a typo has to be named out loud.
 knownPackageGroups=(
   system-tools
-  node
   claude-code
   agy
   flatpaks
@@ -91,78 +90,79 @@ reportGithubAuthStatus() {
   noteWarned "GitHub auth" "run gh auth login"
 }
 
-nodeSourceSetupUrl() {
-  local manager="$1"
-  if [[ "$manager" == "dnf" ]]; then
-    printf 'https://rpm.nodesource.com/setup_%s.x\n' "$nodeSourceMajor"
-    return 0
-  fi
-  printf 'https://deb.nodesource.com/setup_%s.x\n' "$nodeSourceMajor"
+# The PATH this converge inherited is the one later topics and open sessions use, so system node stays until that PATH already finds mise's.
+miseNodeServesThisPath() {
+  local miseNodeShim="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims/node"
+  [[ "$inheritedNodePath" == "$miseNodeShim" ]] && (cd -- "$HOME" && "$miseNodeShim" -v) >/dev/null 2>&1
 }
 
-# The NodeSource nodejs package conflicts with the distro npm and apt will not resolve it.
-installNodeSourcePackage() {
-  local manager="$1"
-  local logPath="$2"
-  if installSystemPackages "$manager" nodejs; then
+retireHomebrewNode() {
+  local brewCommand
+  local uninstallOutput
+  brewCommand="$(brewCommandPath)" || return 0
+  "$brewCommand" list --formula node >/dev/null 2>&1 || return 0
+  noteStarting "Homebrew node" "brew uninstall node"
+  if uninstallOutput="$("$brewCommand" uninstall node 2>&1)"; then
+    noteApplied "Homebrew node" "removed, mise serves node"
     return 0
   fi
-  if [[ "$manager" != "apt-get" ]]; then
-    return 1
+  if grep -q 'Refusing to uninstall' <<< "$uninstallOutput"; then
+    notePresent "Homebrew node" "kept, other formulas depend on it"
+    return 0
   fi
-  if ! grep -qi 'conflict' "$logPath"; then
-    return 1
-  fi
-  printf 'retrying without the distro npm package\n' >> "$logPath"
-  if ! removeAptPackageWithoutDependents npm "$logPath"; then
-    return 1
-  fi
-  installSystemPackages "$manager" nodejs
+  noteWarned "Homebrew node" "brew uninstall failed: ${uninstallOutput##*$'\n'}"
 }
 
-installNodeJs() {
-  local manager
-  local setupLog
-  refreshSessionPath
-  if nodeIsCurrentEnough; then
-    notePresent "Node.js" "already installed"
-    if [[ -n "${DOTFILES_UPGRADE:-}" ]] && manager="$(detectPackageManager)" && [[ "$manager" == brew ]]; then
-      upgradeBrewPackage formula node
-    fi
-    return 0
-  fi
-  if ! manager="$(detectPackageManager)"; then
-    noteWarned "Node.js" "no supported package manager, install manually"
-    return 0
-  fi
-  if [[ "$manager" != "apt-get" && "$manager" != "dnf" ]]; then
-    installPackageTool "Node.js" "node" "node"
-    return 0
-  fi
+nodeSourceAptFiles() {
+  local candidatePath
+  local signingKeyPath
+  for candidatePath in "$(aptSourcesDirectory)/nodesource.list" "$(aptSourcesDirectory)/nodesource.sources"; do
+    [[ -e "$candidatePath" ]] || continue
+    printf '%s\n' "$candidatePath"
+    signingKeyPath="$(grep -oiE 'signed-by[:=] *[^] ]*nodesource\.gpg' "$candidatePath" | sed -E 's/^[^:=]*[:=] *//' | head -n 1)"
+    [[ -n "$signingKeyPath" && -e "$signingKeyPath" ]] && printf '%s\n' "$signingKeyPath"
+  done
+  for candidatePath in "$(aptKeyringsDirectory)/nodesource.gpg" "$(aptPreferencesDirectory)/nodejs"; do
+    [[ -e "$candidatePath" ]] && printf '%s\n' "$candidatePath"
+  done
+  return 0
+}
+
+retireNodeSourceNode() {
+  local nodejsPackage
+  local leftoverFiles=()
+  local removalLog
+  nodejsPackage="$(dpkg-query -W -f='${Status}\t${Version}' nodejs 2>/dev/null)" || nodejsPackage=""
+  [[ "$nodejsPackage" == "install ok installed"*nodesource* ]] || nodejsPackage=""
+  mapfile -t leftoverFiles < <(nodeSourceAptFiles)
+  [[ -n "$nodejsPackage" || ${#leftoverFiles[@]} -gt 0 ]] || return 0
   if ! canInstallSystemPackages; then
-    noteWarned "Node.js" "$manager needs root or sudo, install manually"
+    noteWarned "NodeSource node" "apt-get needs root or sudo to retire it"
     return 0
   fi
-  noteStarting "Node.js" "installing Node $nodeSourceMajor from NodeSource"
-  setupLog="$(mktemp "${TMPDIR:-/tmp}/dotfiles-nodesource.XXXXXX")"
-  waitForPackageManagerLock
-  if ! installFromVendorScript "Node.js" bash "$(nodeSourceSetupUrl "$manager")" "$setupLog" 1; then
-    rm -f -- "$setupLog"
+  removalLog="$(mktemp "${TMPDIR:-/tmp}/dotfiles-nodesource-removal.XXXXXX")"
+  noteStarting "NodeSource node" "apt-get remove nodejs"
+  if [[ -n "$nodejsPackage" ]] && ! removeAptPackageWithoutDependents nodejs "$removalLog"; then
+    noteWarned "NodeSource node" "kept: $(lastLogLine "$removalLog")"
+    rm -f -- "$removalLog"
+    return 0
+  fi
+  rm -f -- "$removalLog"
+  if ((${#leftoverFiles[@]} > 0)) && ! runPackageManagerCommand rm -f -- "${leftoverFiles[@]}"; then
+    noteWarned "NodeSource node" "could not remove its apt source"
     return 0
   fi
   forgetPackageIndexRefresh
-  if ! withPackageInstallLog "$setupLog" installNodeSourcePackage "$manager" "$setupLog"; then
-    noteWarned "Node.js" "NodeSource install failed: $(lastLogLine "$setupLog")"
-    rm -f -- "$setupLog"
-    return 0
-  fi
-  rm -f -- "$setupLog"
-  refreshSessionPath
-  if nodeIsCurrentEnough; then
-    noteInstalled "Node.js" "Node $(nodeMajorVersion) installed"
-    return 0
-  fi
-  noteWarned "Node.js" "still older than Node $minimumNodeMajor.$minimumNodeMinor, upgrade manually"
+  noteApplied "NodeSource node" "removed with its apt source, mise serves node"
+}
+
+retireSystemNode() {
+  local manager
+  miseNodeServesThisPath || return 0
+  manager="$(detectPackageManager)" || return 0
+  [[ "$manager" == brew ]] && retireHomebrewNode
+  [[ "$manager" == apt-get ]] && retireNodeSourceNode
+  return 0
 }
 
 installClaudeCode() {
@@ -708,9 +708,7 @@ if packageGroupEnabled "system-tools"; then
   reportGithubAuthStatus
 fi
 
-if packageGroupEnabled "node"; then
-  installNodeJs
-fi
+retireSystemNode
 
 if packageGroupEnabled "claude-code"; then
   installClaudeCode

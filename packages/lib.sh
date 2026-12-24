@@ -76,16 +76,3 @@ removeAptPackageWithoutDependents() {
   runPackageManagerCommand apt-get -o DPkg::Lock::Timeout="$dpkgLockWaitSeconds" \
     remove -y "$packageName" >> "$logPath" 2>&1
 }
-
-nodeMajorVersion() {
-  local versionText
-  if ! versionText="$(node -v 2>/dev/null)"; then
-    return 1
-  fi
-  versionText="${versionText#v}"
-  versionText="${versionText%%.*}"
-  if [[ ! "$versionText" =~ ^[0-9]+$ ]]; then
-    return 1
-  fi
-  printf '%s\n' "$versionText"
-}

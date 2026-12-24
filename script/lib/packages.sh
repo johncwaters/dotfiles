@@ -10,8 +10,6 @@ fi
 : "${aptUpdated:=0}"
 : "${packageInstallLog:=}"
 : "${dpkgLockWaitSeconds:=180}"
-: "${minimumNodeMajor:=22}"
-: "${minimumNodeMinor:=18}"
 : "${passwordlessSudoProbe:=unknown}"
 : "${lastPackageInstallFailure:=}"
 
@@ -489,14 +487,6 @@ packageNamesForTool() {
       printf 'bash-completion@2\n'
       return 0
       ;;
-    node:apt-get | node:dnf | node:pacman | node:zypper)
-      printf 'nodejs\nnpm\n'
-      return 0
-      ;;
-    node:brew)
-      printf 'node\n'
-      return 0
-      ;;
     python:apt-get | python:dnf | python:zypper)
       printf 'python3\npython3-pip\n'
       return 0
@@ -643,15 +633,6 @@ isVersionAtLeast() {
   return 0
 }
 
-# The landing skill is TypeScript node runs by stripping types, stable only since 22.18.
-nodeIsCurrentEnough() {
-  local installedNodeVersion
-  if ! installedNodeVersion="$(node -v 2>/dev/null)"; then
-    return 1
-  fi
-  isVersionAtLeast "${installedNodeVersion#v}" "$minimumNodeMajor.$minimumNodeMinor"
-}
-
 # A python without pip cannot install the python tools, so pip counts.
 toolIsPresent() {
   local toolKey="$1"
@@ -678,10 +659,6 @@ toolIsPresent() {
     completionScriptPath="$(sandboxRedirectedPath "${DOTFILES_TEST_BASH_COMPLETION_PATH:-}" \
       /usr/share/bash-completion/bash_completion)"
     [[ -f "$completionScriptPath" ]]
-    return $?
-  fi
-  if [[ "$toolKey" == "node" ]]; then
-    nodeIsCurrentEnough
     return $?
   fi
   if [[ "$toolKey" == "vscodium" ]] && isDarwin; then
