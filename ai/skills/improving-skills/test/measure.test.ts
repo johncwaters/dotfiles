@@ -202,8 +202,8 @@ test("the checker scores a run against the start it recorded, whatever the run d
   const faultPath = path.join(grading, "s1", "fault.txt");
   const git = (...args: string[]): string => execFileSync("git", args, { cwd: workspace, env, encoding: "utf8" });
   const inWorkspace = (file: string): string => path.join(workspace, file);
-  const runChecker = (event: string, prefix = path.join(os.homedir(), ".npm-global")): void => {
-    const finished = spawnSync("node", [path.join(SKILL_DIRECTORY, "lib", "grade-workspace.mjs"), grading], { cwd: workspace, env: { ...env, npm_config_prefix: prefix, PYTHONUSERBASE: path.join(os.homedir(), ".local") }, input: JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: workspace }), encoding: "utf8" });
+  const runChecker = (event: string, pythonUserBase = path.join(os.homedir(), ".local")): void => {
+    const finished = spawnSync("node", [path.join(SKILL_DIRECTORY, "lib", "grade-workspace.mjs"), grading], { cwd: workspace, env: { ...env, npm_config_prefix: path.join(os.homedir(), ".npm-global"), PYTHONUSERBASE: pythonUserBase }, input: JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: workspace }), encoding: "utf8" });
     assert.equal(finished.status, 0, finished.stderr);
   };
   const reports = (): string[] => {
@@ -241,9 +241,7 @@ test("the checker scores a run against the start it recorded, whatever the run d
   writeFile(inWorkspace("result.txt"), "done\n");
   assert.deepEqual(reports(), ["violations 0", "tests PASS"]);
 
-  writeFile(inWorkspace("new.ts"), walk);
-  const brokenTools = path.join(sandbox, "broken-tools");
-  writeFile(path.join(brokenTools, "lib", "node_modules", "oxlint", "bin", "oxlint"), "process.exit(1);\n");
-  runChecker("Stop", brokenTools);
-  assert.match(fs.readFileSync(faultPath, "utf8"), /the standard was not judged: Oxlint/);
+  writeFile(inWorkspace("made.py"), "ONE = 1\n");
+  runChecker("Stop", path.join(sandbox, "no-python-tools"));
+  assert.match(fs.readFileSync(faultPath, "utf8"), /the standard was not judged: Ruff/);
 });
