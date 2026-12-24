@@ -110,6 +110,7 @@ pins the shared boundary. Shared npm entries apply everywhere; profile lists con
 | `dictation` | ydotoold user service |
 | `screenshot` | flameshot desktop entry and save path |
 | `terminal` | Ghostty, its config, and COSMIC's default terminal |
+| `mise` | Node and CLI tools through mise, with shims on PATH so each project gets the version it pins |
 | `packages` | system packages, npm globals, python tools, and their removals |
 | `repos` | clones the working set |
 | `tailscale` | the tailnet client |

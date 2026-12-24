@@ -64,13 +64,13 @@ done
 check "no profile or ai file mandates an /org-* plugin command" \
   bash -c '! grep -rq "/org-" "$1"/profiles/*/AGENTS.md "$1"/ai' _ "$repoRoot"
 
-check "work-server runs only packages, ai and git on Linux, leaving glimmervoid and repos to the devbox provisioner" \
+check "work-server runs only mise, packages, ai and git on Linux, leaving glimmervoid and repos to the devbox provisioner" \
   node - "$repoRoot/profiles/work-server" <<'JS'
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const profileDirectory = process.argv[2];
 const readProfileJson = name => JSON.parse(fs.readFileSync(`${profileDirectory}/${name}`, "utf8"));
-assert.deepEqual(readProfileJson("profile.json"), { platform: "linux", topics: ["packages", "ai", "git"] });
+assert.deepEqual(readProfileJson("profile.json"), { platform: "linux", topics: ["mise", "packages", "ai", "git"] });
 for (const excludedFile of ["glimmervoid.overlay.json", "mcp-servers.json"]) {
   assert.equal(fs.existsSync(`${profileDirectory}/${excludedFile}`), false);
 }

@@ -414,9 +414,7 @@ lastLogLine() {
 refreshSessionPath() {
   local homebrewBin
   local homebrewSbin
-  local userLocalBin="$HOME/.local/bin"
-  local npmGlobalBin
-  npmGlobalBin="$(userNpmPrefixDirectory)/bin"
+  local sessionDirectory
   if isDarwin; then
     homebrewBin="$(homebrewPrefix)/bin"
     homebrewSbin="$(homebrewPrefix)/sbin"
@@ -427,12 +425,11 @@ refreshSessionPath() {
       PATH="$homebrewBin:$PATH"
     fi
   fi
-  if [[ -d "$userLocalBin" && ":$PATH:" != *":$userLocalBin:"* ]]; then
-    PATH="$userLocalBin:$PATH"
-  fi
-  if [[ -d "$npmGlobalBin" && ":$PATH:" != *":$npmGlobalBin:"* ]]; then
-    PATH="$npmGlobalBin:$PATH"
-  fi
+  for sessionDirectory in "$HOME/.local/bin" "$(userNpmPrefixDirectory)/bin" "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"; do
+    if [[ -d "$sessionDirectory" && ":$PATH:" != *":$sessionDirectory:"* ]]; then
+      PATH="$sessionDirectory:$PATH"
+    fi
+  done
   export PATH
   hash -r 2>/dev/null || true
 }
