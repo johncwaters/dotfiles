@@ -66,7 +66,7 @@ Never write `useEffect` or `useLayoutEffect`: derive during render, act in the e
 </code_style_no_use_effect>
 
 <code_style_comments>
-Default to no comments. One earns its single line only when deleting it would invite a wrong future edit and it points at what the code cannot show (an upstream issue, a spec, an incident, a cross-file invariant); never restate code, narrate an edit, add banners, changelogs, commented-out code, or TODO essays. Test intent lives in the test name; doc comments only where repo tooling enforces them.
+Write no comments; put the reason in a name. Sole exception: one line whose deletion would invite a wrong future edit, citing an upstream issue, spec, incident, or cross-file invariant the code cannot show. Never restate code, narrate an edit, add banners, changelogs, commented-out code, or TODO essays. Test intent lives in the test name; doc comments only where repo tooling enforces them.
 `ai/hooks/growth-rules.mjs` judges new comments in owned repos; elsewhere the rule still binds what you write.
 </code_style_comments>
 
