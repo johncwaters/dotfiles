@@ -5,9 +5,7 @@ description: "Reviews finished coding sessions for agent-setup friction and prop
 
 # Retro
 
-Turn a session's friction into a change the setup enforces, or into nothing. Review corrections, interrupts, hook and permission denials, repeated failures, review rework, reverts, compactions, and costly subagents. Fixes take the form of a hook, test, skill edit, AGENTS.md line, or retirement. A complainer also names the friction a dev would grumble about in the code the session worked in, such as slow tests, and a recurring complaint becomes a code change.
-
-Most sessions teach nothing durable, and saying so is a good outcome. A lesson earns a change only when it recurs or when the carbon unit corrected the agent outright; everything else waits in the ledger for a second sighting.
+Turn a session's friction into a change the setup enforces, or into nothing: most sessions teach nothing durable, and saying so is a good outcome. A lesson earns a change only when it recurs or when the carbon unit corrected the agent outright; everything else waits in the ledger for a second sighting.
 
 ## Input
 
@@ -17,9 +15,7 @@ Most sessions teach nothing durable, and saying so is a good outcome. A lesson e
 /running-retros --since <YYYY-MM-DD>      every session since that date
 ```
 
-Write every intermediate file only to the scratchpad directory, keeping repos free of intermediates.
-
-Each extra call pays for the whole context again. Steps 1 and 4 each need one call, given below with absolute paths to fill in; start with it instead of listing folders or reading scripts, since a script names what it was not given.
+Write intermediate files only to the scratchpad directory. Steps 1 and 4 are one call each: fill in absolute paths and run them first, without listing folders or reading scripts.
 
 ## Step 1: Digest
 
@@ -40,21 +36,17 @@ Any status but 0 is a failure to fix, and its empty output proves nothing. A dig
 1. `<session>` is the session id. With no argument, it is the newest `*.jsonl` directly under `~/.claude/projects/<cwd with every / and . replaced by ->/`, which is this session. For a date it is `--since <YYYY-MM-DD>`, and `windowStart` is that date.
 2. Use only the digest as the transcript view in context. Open a transcript line only to settle an ambiguous incident, by line number, with `sed -n '<line>p' <path> | cut -c1-2000`.
 3. Save the carbon unit's PR review comments since the window start (the `--since` date, else the reviewed session transcript's first timestamp) into a second scratch file: `gh search prs --reviewed-by=@me --updated=">=<window start>" --json repository,number`, then for each PR `gh api repos/<owner>/<repo>/pulls/<number>/comments --paginate --jq '.[] | select(.user.login == "<gh login>") | {repo: "<owner>/<repo>", path, body}'`. The owned list (`~/.claude/owned-repos.txt`, else `~/.dotfiles/ai/owned-repos.txt`) decides which comments the judge may turn into checks.
-4. Zero incidents, zero `prompts`, zero `specPaths`, zero `editedFiles`, zero `slowCommands`, and zero review comments: record the session as reviewed with an empty run (`report.outcome` `nothing-durable`), by running `node start-run.ts <digest.json> --nothing-to-review > <run file> && node ledger.ts record-run <run file>`, tell the carbon unit there is nothing to review, and stop. With every one of these zero, leave the transcript and the repo unread.
+4. Zero incidents, zero `prompts`, zero `specPaths`, zero `editedFiles`, zero `slowCommands`, and zero review comments: record the session as reviewed with an empty run (`report.outcome` `nothing-durable`): `node start-run.ts <digest.json> --nothing-to-review > <run file> && node ledger.ts record-run <run file>`, only after the comment search and every fetch succeeded. Its one-line reply is the whole check. Tell the carbon unit there is nothing to review, and stop. Leave the transcript and the repo unread.
 
 ## Step 2: Complain in a fresh context
 
-Spawn one `general-purpose` agent whose prompt carries only the digest file path and this brief, leaving out incidents and conclusions of your own:
-
-- You will maintain this code from now on. Read each digest `editedFiles` entry, its tests, and the scripts that build or test it, and read `slowCommands` for the wall time of the session's slowest commands.
-- Name what would make you or a teammate complain working here: slow tests or builds, a module too large to hold in your head, confusing names, duplicated logic, setup a newcomer trips on, missing or flaky checks. Name only what this code shows, each with the path and the cost it imposes.
-- Write a JSON array to a scratch path: `{ "lessonKey", "summary", "target" }` per complaint, `lessonKey` kebab-case, starting with the repo key's directory name (`dotfiles-slow-digest-tests`) so complaints about different repos stay separate lessons, and stable for the same complaint in a later session, `summary` one line of at most 200 characters, `target` the repo-relative path a fix would change. An empty array is a good answer.
+Spawn one `general-purpose` agent. Its prompt carries only absolute paths: the brief [subskills/complain.md](subskills/complain.md) to follow, the digest file, the repo key, and the complaints file to create in the scratchpad. Leave the brief unread here, and add no incidents or conclusions of your own.
 
 ## Step 3: Judge in a fresh context
 
-Judge the work only in a fresh context outside the session that did it. Spawn one `general-purpose` agent. Its prompt carries only these, as file paths it reads itself: the digest file, the complaints file, the review-comments file, the `ledger.ts show` output file, and the brief [subskills/judge.md](subskills/judge.md), passed by its absolute path under this skill's directory; excluding candidate incidents or conclusions of your own, which anchor the judge. The spawned judge reads the brief, so leave it unread here. It reads those files plus the config named in the brief, edits nothing, and is done when `validate-report.ts` accepts its run file at a scratch path.
+Only a context outside the session that did the work may judge it. Spawn one `general-purpose` agent. Its prompt carries only absolute paths: the brief [subskills/judge.md](subskills/judge.md) to follow, the digest, complaints, review-comments and `ledger.ts show` output files, and the scratch path for its run file. Leave the brief unread here, and add no candidate incidents or conclusions, which anchor the judge. It edits nothing else and is done when `validate-report.ts` accepts its run file.
 
-The first command of Step 4 checks the result; on errors, send the errors back to the same agent once, then stop with the errors if it fails again.
+Step 4 validates again; send any errors back to the same agent once, and if it fails again stop with them.
 
 ## Step 4: Record
 
@@ -65,7 +57,7 @@ node validate-report.ts "$runFile" && node ledger.ts record-run "$runFile" && no
 wc -c "$shown"; head -c 15000 "$shown"
 ```
 
-This prints all that Step 5 shows; when `wc` counts more bytes than were printed, read the rest from that file. Recording replaces any earlier sightings for these sessions, so each sighting counts once across reruns, and marks the sessions reviewed so the SessionStart reminder drops them.
+This prints all that Step 5 shows; when `wc` counts more bytes than were printed, read the rest from that file. Recording replaces these sessions' earlier sightings and marks them reviewed.
 
 ## Step 5: Pick
 
@@ -81,11 +73,11 @@ With any pick, follow [subskills/apply.md](subskills/apply.md).
 
 Run from `~/.claude/skills/running-retros/` with `node`, passing absolute paths.
 
-- `digest.ts`: summarizes transcripts in Step 1; also takes a transcript path, and `--no-git`.
-- `start-run.ts`: `start-run.ts <digest.json> [--nothing-to-review]` prints a run file with its session fields filled. Without the flag its `outcome` is `unjudged`, which no other script accepts until the judge sets it. Pass the flag only after the review-comment fetch succeeded and found none; it refuses a digest with anything to judge.
-- `ledger.ts`: `show` and `record-run` as in Steps 1 and 4, and `set-status <proposal-id> applied|declined` for picks.
-- `validate-report.ts`: validates the judge's run file before Step 4 records it.
+- `digest.ts`: summarizes transcripts; also takes a transcript path, and `--no-git`.
+- `start-run.ts`: prints a run file with its session fields filled, for the judge or an empty run.
+- `ledger.ts`: `show`, `record-run`, and `set-status <proposal-id> applied|declined`.
+- `validate-report.ts`: checks a run file.
 
 ## Hand off
 
-One line per proposal: id, applied, declined or pending, and the commit. Then the `reported` items, and the lessons recorded as single sightings, so the carbon unit knows what is waiting for a second occurrence.
+One line per proposal: id, applied, declined or pending, and the commit. Then the `reported` items, and the lessons recorded as single sightings.
