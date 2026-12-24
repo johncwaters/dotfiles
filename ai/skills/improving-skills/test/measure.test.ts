@@ -180,7 +180,8 @@ test("each version of the coding rules is measured with its own rule text, lint 
   const compare = (): ScriptRun => runScript(["measure.ts", "compare", "coding-rules-1", "--set", "tuning"], measuringEnv);
   fs.writeFileSync(lintConfig, currentConfig.replace('"rules": {', '"rules": {\n    "no-such-rule": "error",'));
   assert.match(compare().output, /Oxlint cannot run these rules: /);
-  fs.writeFileSync(lintConfig, currentConfig.replace('"rules": {', '"rules": {\n    "no-var": "error",'));
+  const candidateConfig = currentConfig.replace('"rules": {', '"rules": {\n    "no-var": "error",');
+  fs.writeFileSync(lintConfig, candidateConfig);
   const rulesPath = path.join(proposerFolder, "ai", "AGENTS.md");
   fs.writeFileSync(rulesPath, fs.readFileSync(rulesPath, "utf8").replace("<code_limits>\n", "<code_limits>\nDeclare with const.\n"));
 
@@ -190,7 +191,7 @@ test("each version of the coding rules is measured with its own rule text, lint 
   const compared = compare();
   assert.deepEqual(compared.asked, ["a x3, b x3, c x3", "a x3, b x3, c x3"], compared.output);
   const bundles = fs.readFileSync(measuringEnv.BUNDLE_LOG, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { rules: string; lint: string; hooks: string[] });
-  assert.deepEqual(new Set(bundles.map(({ rules, lint }) => `${rules.includes("Declare with const.")} ${lint.includes("no-var")}`)), new Set(["false false", "true true"]));
+  assert.deepEqual(new Set(bundles.map(({ rules, lint }) => `${rules.includes("Declare with const.")} ${[currentConfig, candidateConfig].indexOf(lint)}`)), new Set(["false 0", "true 1"]));
   assert.ok(bundles.every(({ rules, hooks }) => rules.includes("<code_limits>") && !rules.includes("<spec_first>") && hooks.join() === "SessionStart,PreToolUse,PostToolUse,Stop"));
   const traceFolder = path.join(env.XDG_STATE_HOME, "dotfiles", "skill-loop", "traces", "coding-rules");
   const versionTexts = fs.readdirSync(traceFolder).filter((file) => file.endsWith(".txt")).map((file) => fs.readFileSync(path.join(traceFolder, file), "utf8"));
