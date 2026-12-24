@@ -203,6 +203,7 @@ test("a coding-rules change may only tighten the code rules, and is tracked, fla
     ["ai/lint/oxlint.json", "15]", '15],"no-such-rule":"error"', /Oxlint cannot run these rules/],
     ["ai/lint/oxlint.json", "15]", '15],"no-unused-vars":["error",{"varsIgnorePattern":".*"}]', /no-unused-vars is always on/],
     ["ai/lint/ruff-rules.json", "15}", '15,"lint.per-file-ignores={\\"*\\"=[\\"C901\\"]} #":-1}', /not a limit Ruff knows/],
+    ["ai/lint/oxlint.json", "15]", '15],"no-constant-condition":["error",{"checkLoops":"all"}]', /coding-rules has no held-out keep/],
     ["ai/lint/oxlint.json", "15", "10", /coding-rules has no held-out keep/],
   ];
   refusals.forEach(([file, before, after, reason], index) => {
@@ -210,7 +211,7 @@ test("a coding-rules change may only tighten the code rules, and is tracked, fla
     assert.match(audit("change").stderr, reason);
   });
 
-  git("switch", "-q", "coding-rules-15");
+  git("switch", "-q", "coding-rules-16");
   fs.writeFileSync(path.join(checkout, "empty.sh"), "");
   git("add", "-A");
   git("commit", "-q", "--amend", "--no-edit");
@@ -222,11 +223,11 @@ test("a coding-rules change may only tighten the code rules, and is tracked, fla
   commitAll("refactor(gamma): retire\n\nTicket: skill-loop/gamma-7");
   assert.match(audit("change").stderr, /a skill change may not touch the code rules/);
 
-  changeRules("coding-rules-16", "ai/AGENTS.md", "At most 60 lines", "60 lines");
+  changeRules("coding-rules-17", "ai/AGENTS.md", "At most 60 lines", "60 lines");
   fs.writeFileSync(path.join(checkout, "ai", "AGENTS.md"), fs.readFileSync(path.join(checkout, "ai", "AGENTS.md"), "utf8").replace("keep scope", "scope changed by hand"));
   commitAll("docs(rules): change another section by hand");
   git("push", "-q", "origin", "HEAD:main");
-  assert.deepEqual(audit("verify").stdout.match(/^UNAUDITED.*/gm)?.map((line) => line.split(" ")[2]), ["coding-rules-16:"]);
+  assert.deepEqual(audit("verify").stdout.match(/^UNAUDITED.*/gm)?.map((line) => line.split(" ")[2]), ["coding-rules-17:"]);
   assert.equal(audit("rollback", "coding-rules").status, 0);
   assert.equal(git("show", "origin/main:ai/AGENTS.md"), RULES_FILES["ai/AGENTS.md"].replace("keep scope", "scope changed by hand"));
   assert.match(audit("verify").stdout, /VERIFIED/);
@@ -241,12 +242,12 @@ test("a coding-rules change that landed without its ticket is found though the o
   const oxlintConfig = path.join(checkout, "ai/lint/oxlint.json");
   const ruffRules = path.join(checkout, "ai/lint/ruff-rules.json");
   git("fetch", "-q", "origin");
-  git("switch", "-q", "--no-track", "-c", "coding-rules-17", "origin/main");
-  const attemptDirectory = path.join(path.dirname(ledgerPath), "work", "coding-rules-17");
+  git("switch", "-q", "--no-track", "-c", "coding-rules-18", "origin/main");
+  const attemptDirectory = path.join(path.dirname(ledgerPath), "work", "coding-rules-18");
   for (const side of ["base", "candidate"]) for (const file of ["ai", "profiles", "GLOSSARY.md"]) fs.cpSync(path.join(checkout, file), path.join(attemptDirectory, side, file), { recursive: true });
-  fs.writeFileSync(path.join(attemptDirectory, "attempt.json"), JSON.stringify({ attempt: "coding-rules-17", skill: "coding-rules", baseCommit: headCommit() }));
+  fs.writeFileSync(path.join(attemptDirectory, "attempt.json"), JSON.stringify({ attempt: "coding-rules-18", skill: "coding-rules", baseCommit: headCommit() }));
   fs.writeFileSync(path.join(attemptDirectory, "candidate", "ai/lint/oxlint.json"), JSON.stringify({ rules: { complexity: ["error", 9] } }));
-  const applied = spawnSync("node", [path.join(path.dirname(AUDIT_SCRIPT), "loop.ts"), "apply", "coding-rules-17"], { cwd: checkout, env, encoding: "utf8" });
+  const applied = spawnSync("node", [path.join(path.dirname(AUDIT_SCRIPT), "loop.ts"), "apply", "coding-rules-18"], { cwd: checkout, env, encoding: "utf8" });
   assert.equal(applied.status, 0, applied.stderr);
   const appliedConfig = fs.readFileSync(oxlintConfig, "utf8");
   git("checkout", "-q", "--", ".");
@@ -261,7 +262,7 @@ test("a coding-rules change that landed without its ticket is found though the o
 
   git("switch", "-q", "--detach", "origin/main");
   fs.rmSync(ruffRules);
-  landOnMain("refactor(rules): drop a file\n\nTicket: skill-loop/coding-rules-18");
+  landOnMain("refactor(rules): drop a file\n\nTicket: skill-loop/coding-rules-19");
   assert.match(audit("rollback", "coding-rules").stdout, /leaves coding-rules alone/);
   assert.match(git("show", "origin/main:ai/lint/ruff-rules.json"), /"UP"/);
 });

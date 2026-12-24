@@ -13,6 +13,7 @@ export const RULES_TARGET = "coding-rules";
 const AGENT_RULES_PATH = "ai/AGENTS.md";
 const OXLINT_CONFIG_PATH = "ai/lint/oxlint.json";
 const RUFF_RULES_PATH = "ai/lint/ruff-rules.json";
+const STANDARD_OXLINT_PATH = path.join(import.meta.dirname, "..", "standard", "oxlint.json");
 export const RULES_SURFACE = [AGENT_RULES_PATH, OXLINT_CONFIG_PATH, RUFF_RULES_PATH];
 
 export const EXPORTED_PATHS = ["ai", "profiles", "GLOSSARY.md"];
@@ -206,10 +207,12 @@ function loosenedOxlintRules(base: OxlintConfig, candidate: OxlintConfig): strin
   const addedRules = Object.keys(candidateRules).filter((rule) => !Object.hasOwn(baseRules, rule));
   const addedWithOptions = addedRules.filter((rule) => optionsOf(candidateRules[rule]).length > 0);
   const alwaysOn = addedWithOptions.length > 0 ? alwaysOnRules() : new Set<string>();
+  const { rules: standardRules = {} } = JSON.parse(fs.readFileSync(STANDARD_OXLINT_PATH, "utf8")) as OxlintConfig;
+  const hasStandardOptions = (rule: string): boolean => JSON.stringify(optionsOf(candidateRules[rule])) === JSON.stringify(optionsOf(standardRules[rule]));
   return [
     ...problems,
     ...addedRules.filter((rule) => knownNames.has(shortName(rule))).map((rule) => `${rule} sets a rule again that is already set`),
-    ...addedWithOptions.filter((rule) => alwaysOn.has(shortName(rule))).map((rule) => `${rule} is always on, so options could only narrow it`),
+    ...addedWithOptions.filter((rule) => alwaysOn.has(shortName(rule)) && !hasStandardOptions(rule)).map((rule) => `${rule} is always on, so options could narrow it; only those in standard/oxlint.json are allowed`),
     ...basePlugins.filter((plugin) => !candidatePlugins.includes(plugin)).map((plugin) => `the ${plugin} plugin was dropped`),
     ...(JSON.stringify(baseSettings) === JSON.stringify(candidateSettings) ? [] : [`${OXLINT_CONFIG_PATH} changed beyond its plugins and rules`]),
   ];
