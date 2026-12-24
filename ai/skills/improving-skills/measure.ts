@@ -166,7 +166,7 @@ async function measureVersion(version: Version, skill: string, caseSet: CaseSet,
     for (const caseName of caseNames) addCaseToBundle(path.join(casesDirectory(skill, caseSet), caseName), path.join(runDirectory, "b", "evals", caseName));
     const report = await runPluginEval(runDirectory, runs);
     if (caseSet === "tuning") {
-      const traceDirectory = tracesDirectory(skill, version.skillsDirectory);
+      const traceDirectory = tracesDirectory(skill, contentHash(version.skillsDirectory, [skill]));
       keepTraces(report, traceDirectory, caseNamesOf(skill, caseSet));
       const ownSkills = touchedSkills(path.join(version.baseDirectory, SKILLS_PATH), version.skillsDirectory);
       const ownTexts = ownSkills.flatMap((name) => textsUnder(path.join(version.skillsDirectory, name)));

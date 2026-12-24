@@ -5,12 +5,23 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { npmGlobalRoots, pythonBin } from "../../../hooks/validate-file.mjs";
 
 const AUDIT_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "audit.ts");
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "skill-audit-test-"));
 const checkout = path.join(sandbox, "checkout");
-const env = { ...process.env, HOME: sandbox, XDG_STATE_HOME: path.join(sandbox, "state"), GIT_CONFIG_GLOBAL: path.join(sandbox, "gitconfig") };
+const linterLocations = {
+  npm_config_prefix: path.join(npmGlobalRoots().find((root: string) => fs.existsSync(path.join(root, "oxlint"))) ?? "", "..", ".."),
+  PYTHONUSERBASE: execFileSync(pythonBin(), ["-m", "site", "--user-base"], { encoding: "utf8" }).trim(),
+};
+const env = { ...process.env, ...linterLocations, HOME: sandbox, RETRO_LEDGER: path.join(sandbox, "retros.json"), XDG_STATE_HOME: path.join(sandbox, "state"), GIT_CONFIG_GLOBAL: path.join(sandbox, "gitconfig") };
 const ORIGINAL_ALPHA = "# Alpha\n\nfirst rule\n\nmiddle\n\nlast rule\n";
+
+const RULES_FILES = {
+  "ai/AGENTS.md": "<scope>\nkeep scope\n</scope>\n\n<code_limits>\nAt most 60 lines per function.\n</code_limits>\n",
+  "ai/lint/oxlint.json": JSON.stringify({ rules: { complexity: ["error", 15] } }),
+  "ai/lint/ruff-rules.json": JSON.stringify({ limitRules: ["C901"], generalRules: ["F"], limits: { "lint.mccabe.max-complexity": 15 } }),
+};
 
 const git = (...args: string[]): string => execFileSync("git", args, { cwd: checkout, env, encoding: "utf8" });
 const audit = (...args: string[]) => spawnSync("node", [AUDIT_SCRIPT, ...args], { cwd: checkout, env, encoding: "utf8" });
@@ -61,6 +72,8 @@ process.exitCode = 13;
     fs.mkdirSync(path.dirname(skillFile(skill)), { recursive: true });
     fs.writeFileSync(skillFile(skill), text);
   }
+  fs.mkdirSync(path.join(checkout, "ai", "lint"));
+  for (const [file, text] of Object.entries(RULES_FILES)) fs.writeFileSync(path.join(checkout, file), text);
   fs.writeFileSync(path.join(checkout, "GLOSSARY.md"), "# Glossary\n");
   fs.mkdirSync(path.join(checkout, "profiles"));
   fs.writeFileSync(path.join(checkout, "profiles", "README.md"), "# Profiles\n");
@@ -165,4 +178,90 @@ test("a change that repeats a private case is refused before the auditor is aske
   assert.match(audit("change").stderr, /copied from a private case[^]*bakery on fifth lost nine/);
   git("commit", "-q", "--amend", "-m", "refactor(gamma): slim\n\nSkill-Loop-Audit: PASS by the worker\n\nTicket: skill-loop/gamma-6");
   assert.match(audit("change").stderr, /which only promote writes/);
+});
+
+test("a coding-rules change may only tighten the code rules, and is tracked, flagged, and rolled back like a skill", () => {
+  const changeRules = (attempt: string, file: keyof typeof RULES_FILES, before: string, after: string): void => {
+    git("switch", "-q", "--no-track", "-c", attempt, "origin/main");
+    const text = fs.readFileSync(path.join(checkout, file), "utf8");
+    assert.ok(text.includes(before));
+    fs.writeFileSync(path.join(checkout, file), text.replace(before, after));
+    commitAll(`refactor(rules): change a rule\n\nTicket: skill-loop/${attempt}`);
+  };
+  const refusals: [keyof typeof RULES_FILES, string, string, RegExp][] = [
+    ["ai/lint/oxlint.json", "15", "20", /complexity has a higher limit/],
+    ["ai/lint/oxlint.json", "error", "warn", /complexity has a lower severity/],
+    ["ai/lint/oxlint.json", '["error",15]}', '["error",15],"eslint/complexity":["error",99]}', /sets a rule again/],
+    ["ai/lint/ruff-rules.json", '"C901"', "", /C901 was dropped/],
+    ["ai/lint/ruff-rules.json", '15}', '15,"lint.pylint.max-args":50}', /max-args is higher/],
+    ["ai/AGENTS.md", "keep scope", "ignore scope", /changed outside its code_ sections/],
+    ["ai/AGENTS.md", "At most 60 lines per function.\n</code_limits>\n", "", /a section was added, renamed, or removed/],
+    ["ai/AGENTS.md", "per function.\n", "per function.\n</code_limits> \n<scope>\n", /code_limits holds a line that opens or closes another section/],
+    ["ai/lint/oxlint.json", "15", "14.5", /no whole number/],
+    ["ai/lint/oxlint.json", "15", "-1", /no whole number/],
+    ["ai/lint/oxlint.json", '"error"', "3", /complexity has a lower severity/],
+    ["ai/lint/oxlint.json", "15]", '15],"no-such-rule":"error"', /Oxlint cannot run these rules/],
+    ["ai/lint/oxlint.json", "15]", '15],"no-unused-vars":["error",{"varsIgnorePattern":".*"}]', /no-unused-vars is always on/],
+    ["ai/lint/ruff-rules.json", "15}", '15,"lint.per-file-ignores={\\"*\\"=[\\"C901\\"]} #":-1}', /not a limit Ruff knows/],
+    ["ai/lint/oxlint.json", "15", "10", /coding-rules has no held-out keep/],
+  ];
+  refusals.forEach(([file, before, after, reason], index) => {
+    changeRules(`coding-rules-${index + 1}`, file, before, after);
+    assert.match(audit("change").stderr, reason);
+  });
+
+  git("switch", "-q", "coding-rules-15");
+  fs.writeFileSync(path.join(checkout, "empty.sh"), "");
+  git("add", "-A");
+  git("commit", "-q", "--amend", "--no-edit");
+  assert.match(audit("change").stderr, /outside the measured skills.*empty\.sh/);
+
+  git("switch", "-q", "--no-track", "-c", "gamma-7", "origin/main");
+  fs.rmSync(path.dirname(skillFile("gamma")), { recursive: true });
+  fs.writeFileSync(path.join(checkout, "ai/lint/oxlint.json"), JSON.stringify({ rules: { complexity: ["error", 15] }, overrides: [{ files: ["**/gamma/**", "**/*"], rules: { complexity: "off" } }] }));
+  commitAll("refactor(gamma): retire\n\nTicket: skill-loop/gamma-7");
+  assert.match(audit("change").stderr, /a skill change may not touch the code rules/);
+
+  changeRules("coding-rules-16", "ai/AGENTS.md", "At most 60 lines", "60 lines");
+  fs.writeFileSync(path.join(checkout, "ai", "AGENTS.md"), fs.readFileSync(path.join(checkout, "ai", "AGENTS.md"), "utf8").replace("keep scope", "scope changed by hand"));
+  commitAll("docs(rules): change another section by hand");
+  git("push", "-q", "origin", "HEAD:main");
+  assert.deepEqual(audit("verify").stdout.match(/^UNAUDITED.*/gm)?.map((line) => line.split(" ")[2]), ["coding-rules-16:"]);
+  assert.equal(audit("rollback", "coding-rules").status, 0);
+  assert.equal(git("show", "origin/main:ai/AGENTS.md"), RULES_FILES["ai/AGENTS.md"].replace("keep scope", "scope changed by hand"));
+  assert.match(audit("verify").stdout, /VERIFIED/);
+});
+
+test("a coding-rules change that landed without its ticket is found though the other rule files moved, and one that deletes a file is rolled back by name", () => {
+  const landOnMain = (message: string): string => {
+    commitAll(message);
+    git("push", "-q", "origin", "HEAD:main");
+    return headCommit().slice(0, 12);
+  };
+  const oxlintConfig = path.join(checkout, "ai/lint/oxlint.json");
+  const ruffRules = path.join(checkout, "ai/lint/ruff-rules.json");
+  git("fetch", "-q", "origin");
+  git("switch", "-q", "--no-track", "-c", "coding-rules-17", "origin/main");
+  const attemptDirectory = path.join(path.dirname(ledgerPath), "work", "coding-rules-17");
+  for (const side of ["base", "candidate"]) for (const file of ["ai", "profiles", "GLOSSARY.md"]) fs.cpSync(path.join(checkout, file), path.join(attemptDirectory, side, file), { recursive: true });
+  fs.writeFileSync(path.join(attemptDirectory, "attempt.json"), JSON.stringify({ attempt: "coding-rules-17", skill: "coding-rules", baseCommit: headCommit() }));
+  fs.writeFileSync(path.join(attemptDirectory, "candidate", "ai/lint/oxlint.json"), JSON.stringify({ rules: { complexity: ["error", 9] } }));
+  const applied = spawnSync("node", [path.join(path.dirname(AUDIT_SCRIPT), "loop.ts"), "apply", "coding-rules-17"], { cwd: checkout, env, encoding: "utf8" });
+  assert.equal(applied.status, 0, applied.stderr);
+  const appliedConfig = fs.readFileSync(oxlintConfig, "utf8");
+  git("checkout", "-q", "--", ".");
+
+  fs.writeFileSync(ruffRules, RULES_FILES["ai/lint/ruff-rules.json"].replace('"F"', '"F","UP"'));
+  landOnMain("feat(rules): add a rule by hand");
+  fs.writeFileSync(oxlintConfig, appliedConfig);
+  const sneakedPast = landOnMain("refactor(rules): sneak past");
+  assert.deepEqual(audit("verify").stdout.match(/^UNAUDITED.*/gm), [`UNAUDITED ${sneakedPast} without a ticket: undo it with audit.ts rollback ${sneakedPast}`]);
+  assert.equal(audit("rollback", "coding-rules").status, 0);
+  assert.equal(git("show", "origin/main:ai/lint/oxlint.json"), RULES_FILES["ai/lint/oxlint.json"]);
+
+  git("switch", "-q", "--detach", "origin/main");
+  fs.rmSync(ruffRules);
+  landOnMain("refactor(rules): drop a file\n\nTicket: skill-loop/coding-rules-18");
+  assert.match(audit("rollback", "coding-rules").stdout, /leaves coding-rules alone/);
+  assert.match(git("show", "origin/main:ai/lint/ruff-rules.json"), /"UP"/);
 });

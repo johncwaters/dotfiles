@@ -1,6 +1,7 @@
 import path from "node:path";
 import { EVERY_SKILL, readLedger, type LedgerRow } from "./ledger.ts";
 import { git, SKILLS_PATH } from "./skill-tree.ts";
+import { RULES_SURFACE, RULES_TARGET, rulesAt, rulesChangesAt, rulesPartsAt, treeKeys } from "./target.ts";
 
 export const MAINLINE = "origin/main";
 export const START_TAG = "skill-loop-start";
@@ -18,17 +19,21 @@ export const repoRoot = (): string => git(["rev-parse", "--show-toplevel"]);
 
 export function parseCommits(revisionArguments: string[]): LandedCommit[] {
   const format = `--format=${RECORD_SEPARATOR}%H${FIELD_SEPARATOR}%cI${FIELD_SEPARATOR}%B${FIELD_SEPARATOR}`;
-  const log = git(["log", "-t", "--raw", "--no-abbrev", "--no-renames", format, ...revisionArguments, "--", SKILLS_PATH], repoRoot());
-  return log.split(RECORD_SEPARATOR).slice(1).map((record) => {
-    const [commit = "", committedAt = "", message = "", changes = ""] = record.split(FIELD_SEPARATOR);
+  const log = git(["log", "-t", "--raw", "--no-abbrev", "--no-renames", format, ...revisionArguments, "--", SKILLS_PATH, ...RULES_SURFACE], repoRoot());
+  const records = log.split(RECORD_SEPARATOR).slice(1).map((record) => record.split(FIELD_SEPARATOR));
+  const rulesCommits = records.filter(([, , , changes = ""]) => RULES_SURFACE.some((file) => changes.includes(`\t${file}\n`) || changes.endsWith(`\t${file}`))).map(([commit = ""]) => commit);
+  const rulesChanges = rulesChangesAt(rulesCommits);
+  return records.map(([commit = "", committedAt = "", message = "", changes = ""]) => {
     const skillTrees = Array.from(changes.matchAll(/^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) [AMD]\tai\/skills\/([^/\n]+)$/gm), (match) => [match[2], match[1]] as [string, string]);
+    const rulesChange = rulesChanges.get(commit) ?? "";
+    const rulesTree: [string, string][] = rulesChange === "" ? [] : [[RULES_TARGET, rulesChange]];
     return {
       commit,
       committedAt: new Date(committedAt).toISOString(),
       attempt: message.match(TICKET_PATTERN)?.[1] ?? null,
       isAudited: new RegExp(`^${AUDIT_TRAILER}: PASS `, "m").test(message),
       revertedCommits: Array.from(message.matchAll(/^This reverts commit ([0-9a-f]{40})/gm), (match) => match[1] as string),
-      treeIdBySkill: new Map(skillTrees),
+      treeIdBySkill: new Map([...skillTrees, ...rulesTree]),
     };
   });
 }
@@ -73,11 +78,17 @@ export function isHeld(skill: string, history: History, rows: LedgerRow[] = read
 }
 
 export function appliedTreeIds(rows: LedgerRow[]): Set<string> {
-  return new Set(rows.flatMap((row) => (row.kind === "applied" ? Object.entries(row.treeIdBySkill).map(([skill, treeId]) => `${skill} ${treeId}`) : [])));
+  return new Set(rows.flatMap((row) => (row.kind === "applied" ? Object.entries(row.treeIdBySkill).flatMap(([skill, treeId]) => treeKeys(skill, treeId)) : [])));
 }
 
 export function isFromLoop({ attempt, treeIdBySkill }: LandedCommit, appliedTrees: Set<string>): boolean {
-  return attempt !== null || [...treeIdBySkill].some(([skill, treeId]) => appliedTrees.has(`${skill} ${treeId}`));
+  return attempt !== null || [...treeIdBySkill].some(([skill, treeId]) => treeKeys(skill, treeId).some((key) => appliedTrees.has(key)));
+}
+
+export function movedOnMainline(since: string, targets: string[]): string {
+  if (!targets.includes(RULES_TARGET)) return git(["diff", "--name-only", since, MAINLINE, "--", ...targets.map((skill) => `${SKILLS_PATH}/${skill}`)], repoRoot());
+  const partsByRevision = rulesPartsAt([since, MAINLINE]);
+  return partsByRevision.get(since)?.join() === partsByRevision.get(MAINLINE)?.join() ? "" : `the code rules in ${RULES_SURFACE.join(", ")}`;
 }
 
 export function skillFilesOnMainline(): { treeIdBySkill: Map<string, string>; markdownBytesBySkill: Map<string, number> } {
@@ -90,6 +101,11 @@ export function skillFilesOnMainline(): { treeIdBySkill: Map<string, string>; ma
   for (const line of git(["ls-tree", "-r", "-l", MAINLINE, `${SKILLS_PATH}/`], repoRoot()).split("\n")) {
     const [, size = "0", skill = "", file = ""] = line.match(/^\S+ \S+ \S+\s+(\S+)\tai\/skills\/([^/]+)\/(.+)$/) ?? [];
     if (file.endsWith(".md")) markdownBytesBySkill.set(skill, (markdownBytesBySkill.get(skill) ?? 0) + Number(size));
+  }
+  const rules = rulesAt(MAINLINE);
+  if (rules) {
+    treeIdBySkill.set(RULES_TARGET, rules.treeId);
+    markdownBytesBySkill.set(RULES_TARGET, rules.bytes);
   }
   return { treeIdBySkill, markdownBytesBySkill };
 }

@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readRetroLedger } from "../../running-retros/lib/ledger.ts";
 
 export const MEASURED_MODEL = process.env.SKILL_LOOP_MODEL ?? "claude-opus-5-6";
 export const EVERY_SKILL = "*";
@@ -46,11 +45,6 @@ export function appendLedger(row: Unstamped<LedgerRow>): void {
   const lastCharacter = fs.existsSync(ledgerPath()) ? fs.readFileSync(ledgerPath(), "utf8").slice(-1) : "";
   const isCutOff = lastCharacter !== "" && lastCharacter !== "\n";
   fs.appendFileSync(ledgerPath(), `${isCutOff ? "\n" : ""}${JSON.stringify({ ...row, at: new Date().toISOString() })}\n`);
-}
-
-export function recordedFailureCounts(skills: string[]): Map<string, number> {
-  const { proposals } = readRetroLedger();
-  return new Map(skills.map((skill) => [skill, proposals.filter((proposal) => `${proposal.target}/`.includes(`skills/${skill}/`)).length]));
 }
 
 export function foldSkillStatus(facts: SkillFacts, rows: LedgerRow[]): SkillStatus {

@@ -69,8 +69,8 @@ export function attemptDirectory(attempt: string): string {
   return path.join(stateDirectory(), "work", attempt);
 }
 
-export function tracesDirectory(skill: string, skillsDirectory: string): string {
-  return path.join(stateDirectory(), "traces", skill, contentHash(skillsDirectory, [skill]).slice(0, 16));
+export function tracesDirectory(target: string, hash: string): string {
+  return path.join(stateDirectory(), "traces", target, hash.slice(0, 16));
 }
 
 export function readAttempt(attempt: string): Attempt & { directory: string; baseDirectory: string; baseSkills: string; candidateDirectory: string; candidateSkills: string } {

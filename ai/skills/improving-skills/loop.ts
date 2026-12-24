@@ -4,9 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { showTraces } from "./lib/case-text.ts";
-import { ensureStartTag, fetchMainline, isHeld, MAINLINE, parseCommits, readHistory, repoRoot, skillFilesOnMainline, TICKET_PREFIX } from "./lib/landed.ts";
-import { appendLedger, EVERY_SKILL, foldSkillStatus, MEASURED_MODEL, nextSkill, readLedger, recordedFailureCounts, stateDirectory, type AttemptRow, type SkillStatus } from "./lib/ledger.ts";
-import { attemptDirectory, exportTree, git, OWN_SKILL, readAttempt, SKILLS_PATH, touchedSkills, tracesDirectory, type Attempt } from "./lib/skill-tree.ts";
+import { ensureStartTag, fetchMainline, isHeld, MAINLINE, movedOnMainline, parseCommits, readHistory, repoRoot, skillFilesOnMainline, TICKET_PREFIX } from "./lib/landed.ts";
+import { appendLedger, EVERY_SKILL, foldSkillStatus, MEASURED_MODEL, nextSkill, readLedger, stateDirectory, type AttemptRow, type SkillStatus } from "./lib/ledger.ts";
+import { attemptDirectory, exportTree, git, OWN_SKILL, readAttempt, SKILLS_PATH, tracesDirectory, type Attempt } from "./lib/skill-tree.ts";
+import { recordedFailureCounts, RULES_SURFACE, RULES_TARGET, rulesChangeBetween, targetHash, touchedTargets } from "./lib/target.ts";
 
 const TRANSCRIPT_INDEX_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const NEWEST_TRANSCRIPTS = 40;
@@ -55,7 +56,7 @@ function start(skill: string): void {
   fetchMainline();
   ensureStartTag();
   const status = skillStatuses().find((candidate) => candidate.skill === skill);
-  if (!status) throw new Error(`${skill} is not a shared skill the loop may edit`);
+  if (!status) throw new Error(`${skill} is not a shared skill or rule set the loop may edit`);
   if (status.state !== "ready") throw new Error(`${skill} is ${status.state}`);
   const workDirectory = path.join(stateDirectory(), "work");
   fs.mkdirSync(workDirectory, { recursive: true });
@@ -70,7 +71,7 @@ function start(skill: string): void {
   exportTree("HEAD", path.join(directory, "base"));
   exportTree("HEAD", path.join(directory, "candidate"));
   fs.cpSync(path.join(stateDirectory(), "cases", skill, "tuning"), path.join(directory, "candidate", "tuning-cases"), { recursive: true });
-  showTraces(attemptName, tracesDirectory(skill, path.join(directory, "base", SKILLS_PATH)));
+  showTraces(attemptName, tracesDirectory(skill, targetHash(path.join(directory, "base"), [skill])));
   fs.writeFileSync(path.join(directory, "candidate", "past-attempts.md"), `${pastAttempts(skill)}\n`);
   fs.writeFileSync(path.join(directory, "attempt.json"), JSON.stringify(attempt));
   console.log(`STARTED ${attempt.attempt}\nproposer folder: ${path.join(directory, "candidate")}`);
@@ -78,14 +79,15 @@ function start(skill: string): void {
 
 function apply(attemptName: string): void {
   const attempt = readAttempt(attemptName);
-  const touched = touchedSkills(attempt.baseSkills, attempt.candidateSkills);
-  if (touched.length === 0) throw new Error("the candidate changes no skill");
+  const touched = touchedTargets(attempt.skill, attempt.baseDirectory, attempt.candidateDirectory);
+  if (touched.length === 0) throw new Error(`the candidate changes ${attempt.skill === RULES_TARGET ? "no code rule" : "no skill"}`);
   const root = repoRoot();
   fetchMainline();
-  const movedUnderneath = git(["diff", "--name-only", attempt.baseCommit, MAINLINE, "--", ...touched.map((skill) => `${SKILLS_PATH}/${skill}`)], root);
+  const movedUnderneath = movedOnMainline(attempt.baseCommit, touched);
   if (movedUnderneath !== "") throw new Error(`these files changed on main since the attempt started; leave this attempt unrecorded and start again:\n${movedUnderneath}`);
   if (parseCommits(["-1", "HEAD"])[0]?.attempt === attemptName) git(["reset", "--keep", "HEAD^"], root);
-  for (const skill of touched) {
+  if (attempt.skill === RULES_TARGET) for (const file of RULES_SURFACE) fs.copyFileSync(path.join(attempt.candidateDirectory, file), path.join(root, file));
+  for (const skill of touched.filter((target) => target !== RULES_TARGET)) {
     const tracked = git(["ls-files", `${SKILLS_PATH}/${skill}`], root).split("\n").filter(Boolean);
     for (const file of tracked) fs.rmSync(path.join(root, file));
     const candidateSkill = path.join(attempt.candidateSkills, skill);
@@ -93,7 +95,7 @@ function apply(attemptName: string): void {
     if (isRetired) fs.rmSync(path.join(root, SKILLS_PATH, skill), { recursive: true, force: true });
     if (!isRetired) fs.cpSync(candidateSkill, path.join(root, SKILLS_PATH, skill), { recursive: true });
   }
-  appendLedger({ kind: "applied", attempt: attemptName, treeIdBySkill: workingTreeIds(touched) });
+  appendLedger({ kind: "applied", attempt: attemptName, treeIdBySkill: touched.includes(RULES_TARGET) ? { [RULES_TARGET]: rulesChangeBetween(attempt.baseDirectory, root) } : workingTreeIds(touched) });
   console.log(git(["status", "--short"], root));
 }
 
@@ -117,7 +119,7 @@ function adopt(attemptName: string): void {
   fs.writeFileSync(path.join(directory, "attempt.json"), JSON.stringify({ attempt, skill, baseCommit: git(["rev-parse", "HEAD^"]) }));
   for (const exportedFolder of ["ai", "profiles"]) fs.rmSync(path.join(candidateDirectory, exportedFolder), { recursive: true, force: true });
   exportTree("HEAD", candidateDirectory);
-  console.log(`ADOPTED the committed skills as the candidate of ${attemptName}; measure it again`);
+  console.log(`ADOPTED the committed text as the candidate of ${attemptName}; measure it again`);
 }
 
 function record(attemptName: string, outcome: string, hypothesis: string, reason: string): void {
