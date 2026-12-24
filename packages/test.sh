@@ -264,9 +264,8 @@ if [[ "${1:-}" == "-m" && "${2:-}" == "pip" && "${3:-}" == "install" ]]; then
     if [[ -f "$mappingFile" ]]; then
       touch "$moduleDir/$(cat "$mappingFile")"
     fi
-    if [[ "$argument" == "ruff" ]]; then
-      printf '#!/usr/bin/env bash\nexit 0\n' > "${0%/*}/ruff"
-      chmod +x "${0%/*}/ruff"
+    if [[ "$argument" == "pyyaml" ]]; then
+      : > "${0%/*}/pyyaml-installed-here"
     fi
   done
   exit 0
@@ -388,7 +387,6 @@ mapPackageToCommands npm "npm"
 mapPackageToCommands python3 "python3"
 
 mkdir -p "$stubState/pip-modules"
-printf 'ruff\n' > "$stubState/pip-modules/ruff"
 printf 'yaml\n' > "$stubState/pip-modules/pyyaml"
 printf 'ty\n' > "$stubState/pip-modules/ty"
 printf 'uv\n' > "$stubState/pip-modules/uv"
@@ -461,7 +459,7 @@ check "a plain converge queries no outdated packages" logLacks 'outdated'
 check "a plain converge runs no brew upgrade" logLacks 'brew upgrade'
 check "a plain converge runs no pip upgrade" logLacks '--upgrade'
 printf '{"formulae":[{"name":"git","installed_versions":["2.1.0"],"current_version":"2.2.0"},{"name":"node","installed_versions":["22.18.0"],"current_version":"22.19.0"},{"name":"python@3.14","installed_versions":["3.14.0"],"current_version":"3.14.1"},{"name":"vale","installed_versions":["3.0.0"],"current_version":"3.1.0"},{"name":"gh","installed_versions":["2.0.0"],"current_version":"2.1.0","pinned":true}],"casks":[{"name":"slack","installed_versions":["4.1.0"],"current_version":"4.2.0"}]}\n' > "$stubState/brew-outdated.json"
-printf '[{"name":"ruff","version":"0.2.0","latest_version":"0.2.1"}]\n' > "$stubState/pip-outdated.json"
+printf '[{"name":"pyyaml","version":"0.2.0","latest_version":"0.2.1"}]\n' > "$stubState/pip-outdated.json"
 : > "$commandLog"
 DOTFILES_UPGRADE=1 runUpgradeInstall > /dev/null
 upgradeHeldPath="$upgradeHome/.local/state/dotfiles/upgrades-held-packages"
@@ -478,28 +476,28 @@ check "every brew upgrade skips auto-update and dependent upgrades" \
 check "pinned formula is never upgraded" logLacks 'brew upgrade gh'
 check "pinned formula is never recorded" bash -c '! grep -qs "formula gh " "$1" "$2"' _ "$upgradeHeldPath" "$upgradeFailedPath"
 check "unowned brew packages remain untouched" logLacks 'brew upgrade vale'
-check "a 0.x patch pip update applies inside the venv" logHas 'pip install --quiet --no-input --upgrade ruff==0.2.1'
+check "a 0.x patch pip update applies inside the venv" logHas 'pip install --quiet --no-input --upgrade pyyaml==0.2.1'
 check "pip outdated is memoized" test "$(countLogLines 'pip list --outdated --format=json$')" -eq 1
-printf '[{"name":"ruff","version":"0.1.0","latest_version":"0.2.0"}]\n' > "$stubState/pip-outdated.json"
+printf '[{"name":"pyyaml","version":"0.1.0","latest_version":"0.2.0"}]\n' > "$stubState/pip-outdated.json"
 : > "$commandLog"
 DOTFILES_UPGRADE=1 runUpgradeInstall > /dev/null
-check "a 0.x minor pip update is held" logLacks '--upgrade ruff'
-check "a 0.x minor pip update is recorded" grep -qx 'pip ruff 0.1.0 0.2.0' "$upgradeHeldPath"
+check "a 0.x minor pip update is held" logLacks '--upgrade pyyaml'
+check "a 0.x minor pip update is recorded" grep -qx 'pip pyyaml 0.1.0 0.2.0' "$upgradeHeldPath"
 printf '{"formulae":[{"name":"git","installed_versions":["2.1.0"],"current_version":"3.0.0"}],"casks":[{"name":"slack","installed_versions":["4.1.0"],"current_version":"5.0.0"}]}\n' > "$stubState/brew-outdated.json"
-printf '[{"name":"ruff","version":"0.2.0","latest_version":"1.0.0"}]\n' > "$stubState/pip-outdated.json"
+printf '[{"name":"pyyaml","version":"0.2.0","latest_version":"1.0.0"}]\n' > "$stubState/pip-outdated.json"
 : > "$commandLog"
 DOTFILES_UPGRADE=1 runUpgradeInstall > /dev/null
 check "major formula is held" logLacks 'brew upgrade git'
 check "major cask is held" logLacks 'brew upgrade --cask slack'
 check "major cask is recorded" grep -qx 'cask slack 4.1.0 5.0.0' "$upgradeHeldPath"
 check "major formula is recorded" grep -qx 'formula git 2.1.0 3.0.0' "$upgradeHeldPath"
-check "major pip is held" logLacks '--upgrade ruff'
-check "major pip is recorded" grep -qx 'pip ruff 0.2.0 1.0.0' "$upgradeHeldPath"
+check "major pip is held" logLacks '--upgrade pyyaml'
+check "major pip is recorded" grep -qx 'pip pyyaml 0.2.0 1.0.0' "$upgradeHeldPath"
 : > "$commandLog"
 DOTFILES_UPGRADE=all runUpgradeInstall > /dev/null
 check "approval applies major formula" logHas 'brew upgrade git'
 check "approval applies major cask" logHas 'brew upgrade --cask slack'
-check "approval applies major pip" logHas '--upgrade ruff==1.0.0'
+check "approval applies major pip" logHas '--upgrade pyyaml==1.0.0'
 check "approval clears the held record" test ! -e "$upgradeHeldPath"
 printf '{"formulae":[{"name":"git","installed_versions":["2.1.0"],"current_version":"2.2.0"}],"casks":[]}\n' > "$stubState/brew-outdated.json"
 printf '[]\n' > "$stubState/pip-outdated.json"
@@ -516,18 +514,18 @@ check "plain converge still queries no outdated packages" logLacks outdated
 rm -f "$stubState/brew-upgrade-fails"
 printf '{"formulae":[],"casks":[]}\n' > "$stubState/brew-outdated.json"
 
-printf '[{"name":"ruff","version":"0.2.0","latest_version":"0.2.1"}]\n' > "$stubState/pip-outdated.json"
+printf '[{"name":"pyyaml","version":"0.2.0","latest_version":"0.2.1"}]\n' > "$stubState/pip-outdated.json"
 touch "$stubState/pip-upgrade-fails"
 failedPipStatus=0
 DOTFILES_UPGRADE=1 runUpgradeInstall > /dev/null || failedPipStatus=$?
 check "failed pip update fails the topic" test "$failedPipStatus" -eq 1
-check "failed pip update is pending" grep -qx 'pip ruff 0.2.0 0.2.1' "$upgradeFailedPath"
+check "failed pip update is pending" grep -qx 'pip pyyaml 0.2.0 0.2.1' "$upgradeFailedPath"
 rm -f "$stubState/pip-upgrade-fails"
 : > "$commandLog"
 runInStubbedSandbox "$upgradeHome" DOTFILES_PLATFORM=linux DOTFILES_UPGRADE=1 DOTFILES_UPGRADE_TOPIC=packages \
-  NO_COLOR=1 bash -c 'source "$1/script/lib/packages.sh"; source "$1/packages/lib.sh"; upgradePythonPackage python3 ruff; finishPackageUpgrades' _ "$repoRoot" > /dev/null
+  NO_COLOR=1 bash -c 'source "$1/script/lib/packages.sh"; source "$1/packages/lib.sh"; upgradePythonPackage python3 pyyaml; finishPackageUpgrades' _ "$repoRoot" > /dev/null
 check "Linux pip upgrades only the user site" logHas 'pip list --outdated --format=json --user'
-check "Linux pip applies through the user install path" logHas 'pip install --quiet --no-input --upgrade --user --break-system-packages ruff==0.2.1'
+check "Linux pip applies through the user install path" logHas 'pip install --quiet --no-input --upgrade --user --break-system-packages pyyaml==0.2.1'
 printf '[]\n' > "$stubState/pip-outdated.json"
 printf '{"formulae":[{"name":"git","installed_versions":["2.1.0"],"current_version":"2.2.0"}],"casks":[]}\n' > "$stubState/brew-outdated.json"
 touch "$stubState/brew-update-fails"
@@ -602,8 +600,8 @@ check "a retired npm global is uninstalled" logHas "npm uninstall -g @qwen-code/
 check "an npm global mise now serves is uninstalled from the npm prefix" logHas "npm uninstall -g @openai/codex"
 check "the retired @xai-official scope directory is removed" test ! -e "$sandbox/.npm-global/lib/node_modules/@xai-official"
 
-check "ruff is installed with noninteractive pip" logHas "pip install --quiet --no-input ruff"
-check "ty is installed with noninteractive pip" logHas "pip install --quiet --no-input ty"
+check "ruff, uv and ty no longer install through pip" \
+  bash -c '! grep -E "pip install .*( ruff| uv| ty)$" "$1"' _ "$commandLog"
 check "pyyaml first uses noninteractive pip" logHas "pip install --quiet --no-input pyyaml"
 check "pyyaml retry uses noninteractive pip" \
   logHas "pip install --quiet --no-input --user --break-system-packages pyyaml"
@@ -686,7 +684,7 @@ check "the work profile installs no flatpak" logLacks "flatpak install"
 check "switching to work removes the personal MCP proxy" logHas "npm uninstall -g mcp-remote"
 check "the work profile skips casks without warning on linux" \
   outputMatches "$workRunOutput" '\[ -- \].*casks.*skipped, requires macOS'
-check "the work profile still installs its python tools" outputHas "$workRunOutput" "ruff"
+check "the work profile still installs its python tools" outputHas "$workRunOutput" "pyyaml"
 
 writeStub dscl <<STUB
 #!/usr/bin/env bash
@@ -703,7 +701,7 @@ darwinApplicationsDirectory="$sandbox/Applications"
 mkdir -p "$darwinHomebrewPrefix/bin" "$darwinApplicationsDirectory/Slack.app/Contents/MacOS"
 placeInstalledTinyHand "$darwinApplicationsDirectory" 9.0.0
 provideCommand defaults
-rm -f "$stubState/python-modules/ruff" "$stubState/python-modules/yaml" \
+rm -f "$stubState/python-modules/yaml" \
   "$sandbox/.local/bin/claude"
 rm -rf "$sandbox/.local/share/dotfiles/python-tools"
 mkdir -p "$darwinHomebrewPrefix/lib/node_modules" "$darwinHomebrewPrefix/npm-installed"
@@ -733,9 +731,8 @@ check "darwin never downgrades a DMG app its own updater moved past the pin" \
   logLacks 'TinyHand-1.0.2.dmg'
 check "darwin creates Python tools with Homebrew Python" \
   logHas "python3 -m venv --clear $sandbox/.local/share/dotfiles/python-tools"
-check "darwin installs ruff inside the Python tools environment" \
-  test -x "$sandbox/.local/share/dotfiles/python-tools/bin/ruff"
-check "darwin installs the work profile's Python tools" outputHas "$darwinRunOutput" 'ruff'
+check "darwin installs pyyaml inside the Python tools environment" \
+  test -e "$sandbox/.local/share/dotfiles/python-tools/bin/pyyaml-installed-here"
 check "darwin never breaks Homebrew's externally managed Python" logLacks '--break-system-packages'
 check "darwin builds the Python tools on the Homebrew interpreter" \
   grep -qx "$darwinHomebrewPrefix/Cellar/python/3.14" \
@@ -778,7 +775,7 @@ mkdir -p "$pythonToolsEnvironment/bin"
 cp "$stubBin/python3" "$pythonToolsEnvironment/bin/python3"
 printf '/usr\n' > "$pythonToolsEnvironment/bin/base-prefix"
 : > "$pythonToolsEnvironment/bin/left-by-the-apple-python"
-rm -f "$stubState/python-modules/ruff" "$stubState/python-modules/yaml"
+rm -f "$stubState/python-modules/yaml"
 : > "$commandLog"
 appleVenvRunStatus=0
 runInStubbedSandbox "$sandbox" TMPDIR="$sandboxTemp" DOTFILES_PLATFORM=darwin \
@@ -792,7 +789,7 @@ check "an Apple-built Python environment is rebuilt on the Homebrew interpreter"
 check "the rebuild clears what the Apple-built environment left behind" \
   test ! -e "$pythonToolsEnvironment/bin/left-by-the-apple-python"
 check "the rebuilt environment gets the profile's Python tools back" \
-  test -x "$pythonToolsEnvironment/bin/ruff"
+  test -e "$pythonToolsEnvironment/bin/pyyaml-installed-here"
 
 : > "$commandLog"
 runInStubbedSandbox "$sandbox" TMPDIR="$sandboxTemp" DOTFILES_PLATFORM=darwin \

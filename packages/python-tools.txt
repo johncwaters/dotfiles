@@ -1,4 +1,1 @@
-ruff ruff
 yaml pyyaml
-uv uv
-ty ty

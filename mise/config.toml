@@ -8,6 +8,10 @@ node = "24"
 "npm:postiz" = "latest"
 "npm:typescript" = "latest"
 "npm:typescript-language-server" = "latest"
+ruff = "latest"
+ty = "latest"
+uv = "latest"
 
 [settings]
 idiomatic_version_file_enable_tools = ["node"]
+shims.untrusted_config = "skip"

@@ -586,7 +586,7 @@ removeRetiredPythonTools() {
   local installedLocation
   local uninstallCommand
   while read -r packageName; do
-    installedLocation="$("$pythonCommand" -m pip show "$packageName" 2>/dev/null | sed -n 's/^Location: //p')"
+    installedLocation="$("$pythonCommand" -m pip show "$packageName" 2>/dev/null | sed -n 's/^Location: //p')" || continue
     [[ "$installedLocation" == "$HOME"/* ]] || continue
     noteStarting "$packageName" "pip uninstall"
     uninstallCommand=("$pythonCommand" -m pip uninstall --yes --quiet "$packageName")

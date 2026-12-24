@@ -224,15 +224,15 @@ function exists(p) {
   }
 }
 
+const miseDataDirectory = () => process.env.MISE_DATA_DIR || path.join(process.env.XDG_DATA_HOME || path.join(process.env.HOME || os.homedir(), ".local", "share"), "mise");
 export function npmGlobalRoots() {
-  const home = process.env.HOME || os.homedir();
-  const miseInstalls = path.join(process.env.MISE_DATA_DIR || path.join(process.env.XDG_DATA_HOME || path.join(home, ".local", "share"), "mise"), "installs");
+  const miseInstalls = path.join(miseDataDirectory(), "installs");
   const miseRoots = exists(miseInstalls) ? fs.readdirSync(miseInstalls).filter((name) => name.startsWith("npm-")).flatMap((name) => [path.join(miseInstalls, name, "latest", "node_modules"), path.join(miseInstalls, name, "latest", "lib", "node_modules")]) : [];
   return [
     ...miseRoots,
     path.resolve(path.dirname(process.execPath), "..", "lib", "node_modules"),
     ...(process.env.npm_config_prefix ? [path.join(process.env.npm_config_prefix, "lib", "node_modules")] : []),
-    path.join(home, ".npm-global", "lib", "node_modules"),
+    path.join(process.env.HOME || os.homedir(), ".npm-global", "lib", "node_modules"),
     "/usr/local/lib/node_modules",
     "/usr/lib/node_modules",
   ];
@@ -403,7 +403,8 @@ export function pythonBin() {
 }
 
 export function pythonToolCommand(toolName) {
-  return [pythonBin(), "-c", `import sys; sys.path = [entry for entry in sys.path if entry]; import runpy; runpy.run_module("${toolName}", run_name="__main__")`];
+  const miseBinary = path.join(miseDataDirectory(), "installs", toolName, "latest", ".mise-bins", toolName);
+  return exists(miseBinary) ? [miseBinary] : [pythonBin(), "-c", `import sys; sys.path = [entry for entry in sys.path if entry]; import runpy; runpy.run_module("${toolName}", run_name="__main__")`];
 }
 
 function validatePython(content) {

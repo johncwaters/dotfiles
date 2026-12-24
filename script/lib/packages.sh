@@ -652,7 +652,7 @@ nodeIsCurrentEnough() {
   isVersionAtLeast "${installedNodeVersion#v}" "$minimumNodeMajor.$minimumNodeMinor"
 }
 
-# A python without pip cannot install ruff, which the validate-file hook needs, so pip counts.
+# A python without pip cannot install the python tools, so pip counts.
 toolIsPresent() {
   local toolKey="$1"
   local commandName="$2"
