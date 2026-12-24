@@ -72,7 +72,7 @@ Write no comments; put the reason in a name. Sole exception: one line whose dele
 
 <code_style_naming>
 Names read as natural language in domain words: booleans as `is`/`has`/`can`/`should` assertions, functions as verb phrases, collections plural or `xById`, units in the name (`timeoutMs`); no abbreviations beyond `id`, `url`, `max`, `min`, and loop `i`/`j`, and no `tmp`/`data`/`info`/`result` where a specific name exists. A name that needs a comment is wrong: rename it.
-`ai/hooks/name-scanner.mjs` flags vague names in owned repos; elsewhere the rule still binds what you write.
+Never shadow a name, reassign a parameter, or overwrite a loop variable in its body. All bind everywhere.
 </code_style_naming>
 
 <code_limits>
