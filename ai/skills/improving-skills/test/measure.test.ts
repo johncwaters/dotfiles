@@ -21,7 +21,9 @@ const valueAfter = (flag) => process.argv[process.argv.indexOf(flag) + 1];
 const evals = path.join(process.argv[4], "evals"), runs = Number(valueAfter("--runs")), report = valueAfter("--json");
 const tracePath = path.join(path.dirname(report), "trace.jsonl");
 const skillTexts = ["sorting", "numbering"].map((name) => fs.readFileSync(path.join(process.argv[4], "skills", name, "SKILL.md"), "utf8"));
-fs.writeFileSync(tracePath, JSON.stringify({ type: "result", skillTexts, modelUsage: { model: { inputTokens: 10, outputTokens: 5 } } }) + "\\n");
+if (process.env.CHECKED_SESSION) fs.mkdirSync(path.join(process.argv[4], "..", "grading", process.env.CHECKED_SESSION), { recursive: true });
+fs.writeFileSync(tracePath, JSON.stringify({ type: "result", session_id: "s1", skillTexts, modelUsage: { model: { inputTokens: 10, outputTokens: 5 } } }) + "\\n");
+if (process.env.BUNDLE_LOG) fs.appendFileSync(process.env.BUNDLE_LOG, JSON.stringify({ rules: fs.readFileSync(path.join(evals, fs.readdirSync(evals)[0], "prompt.md"), "utf8").split("\\n")[1], lint: fs.readFileSync(path.join(process.argv[4], "lint", "oxlint.json"), "utf8"), hooks: Object.keys(JSON.parse(fs.readFileSync(path.join(process.argv[4], "hooks", "hooks.json"), "utf8")).hooks) }) + "\\n");
 const interrupted = JSON.parse(process.env.INTERRUPTED || "{}");
 const names = fs.readdirSync(evals).sort();
 fs.appendFileSync(process.env.RUNNER_LOG, names.map((name) => name + " x" + runs).join(", ") + "\\n");
@@ -159,4 +161,89 @@ test("a skill put back after a blocked commit does not keep the blocked text", (
   fs.writeFileSync(candidateFile("numbering"), publishedNumbering);
   assert.equal(runScript(["loop.ts", "apply", "sorting-3"]).output.trim(), "M ai/skills/sorting/SKILL.md");
   assert.equal(fs.readFileSync(path.join(checkout, "ai", "skills", "numbering", "SKILL.md"), "utf8"), publishedNumbering);
+});
+
+test("each version of the coding rules is measured with its own rule text, lint rules, and edit hooks", () => {
+  for (const sharedPath of ["AGENTS.md", "hooks", "lint", "skills/running-retros", "skills/specifying"]) fs.cpSync(path.join(SKILL_DIRECTORY, "..", "..", sharedPath), path.join(checkout, "ai", sharedPath), { recursive: true });
+  for (const args of [["add", "-A"], ["commit", "-qm", "chore: add the code rules"], ["push", "-q", "origin", "HEAD:main"]]) execFileSync("git", args, { cwd: checkout, env });
+  const rulesCases = path.join(casesFolder, "..", "coding-rules");
+  fs.cpSync(casesFolder, rulesCases, { recursive: true });
+  const measuringEnv = { npm_config_prefix: path.join(os.homedir(), ".npm-global"), PYTHONUSERBASE: path.join(os.homedir(), ".local"), BUNDLE_LOG: path.join(sandbox, "bundles.jsonl"), CHECKED_SESSION: "" };
+  assert.match(runScript(["measure.ts", "freeze", "coding-rules"]).output, /tuning\/a has no grader on \.grading\/standard\.txt/);
+  for (const grader of fs.readdirSync(rulesCases, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith("g.md"))) writeFile(path.join(rulesCases, grader), "Read .grading/standard.txt.\n");
+  assert.match(runScript(["measure.ts", "freeze", "coding-rules"]).output, /^FROZEN coding-rules/);
+
+  const proposerFolder = runScript(["loop.ts", "start", "coding-rules"]).output.match(/proposer folder: (.+)/)?.[1] ?? "";
+  const lintConfig = path.join(proposerFolder, "ai", "lint", "oxlint.json");
+  const currentConfig = fs.readFileSync(lintConfig, "utf8");
+  const compare = (): ScriptRun => runScript(["measure.ts", "compare", "coding-rules-1", "--set", "tuning"], measuringEnv);
+  fs.writeFileSync(lintConfig, currentConfig.replace('"rules": {', '"rules": {\n    "no-such-rule": "error",'));
+  assert.match(compare().output, /Oxlint cannot run these rules: /);
+  fs.writeFileSync(lintConfig, currentConfig.replace('"rules": {', '"rules": {\n    "no-var": "error",'));
+  const rulesPath = path.join(proposerFolder, "ai", "AGENTS.md");
+  fs.writeFileSync(rulesPath, fs.readFileSync(rulesPath, "utf8").replace("<code_limits>\n", "<code_limits>\nDeclare with const.\n"));
+
+  assert.match(compare().output, /NOT_MEASURED[^]*the checker never saw this run start/);
+  fs.writeFileSync(measuringEnv.BUNDLE_LOG, "");
+  measuringEnv.CHECKED_SESSION = "s1";
+  const compared = compare();
+  assert.deepEqual(compared.asked, ["a x3, b x3, c x3", "a x3, b x3, c x3"], compared.output);
+  const bundles = fs.readFileSync(measuringEnv.BUNDLE_LOG, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { rules: string; lint: string; hooks: string[] });
+  assert.deepEqual(new Set(bundles.map(({ rules, lint }) => `${rules.includes("Declare with const.")} ${lint.includes("no-var")}`)), new Set(["false false", "true true"]));
+  assert.ok(bundles.every(({ rules, hooks }) => rules.includes("<code_limits>") && !rules.includes("<spec_first>") && hooks.join() === "SessionStart,PreToolUse,PostToolUse,Stop"));
+  const traceFolder = path.join(env.XDG_STATE_HOME, "dotfiles", "skill-loop", "traces", "coding-rules");
+  const versionTexts = fs.readdirSync(traceFolder).filter((file) => file.endsWith(".txt")).map((file) => fs.readFileSync(path.join(traceFolder, file), "utf8"));
+  assert.ok(versionTexts.length > 0 && versionTexts.every((text) => !text.includes(`"session_id":"s1"`) && !/case .*tuning/.test(text)));
+});
+
+test("the checker scores a run against the start it recorded, whatever the run did to its workspace", () => {
+  const workspace = path.join(sandbox, "workspace");
+  const grading = path.join(sandbox, "grading");
+  const faultPath = path.join(grading, "s1", "fault.txt");
+  const git = (...args: string[]): string => execFileSync("git", args, { cwd: workspace, env, encoding: "utf8" });
+  const inWorkspace = (file: string): string => path.join(workspace, file);
+  const runChecker = (event: string, prefix = path.join(os.homedir(), ".npm-global")): void => {
+    const finished = spawnSync("node", [path.join(SKILL_DIRECTORY, "lib", "grade-workspace.mjs"), grading], { cwd: workspace, env: { ...env, npm_config_prefix: prefix, PYTHONUSERBASE: path.join(os.homedir(), ".local") }, input: JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: workspace }), encoding: "utf8" });
+    assert.equal(finished.status, 0, finished.stderr);
+  };
+  const reports = (): string[] => {
+    runChecker("Stop");
+    assert.equal(fs.existsSync(faultPath) ? fs.readFileSync(faultPath, "utf8") : "", "");
+    return ["standard.txt", "tests.txt"].map((file) => fs.readFileSync(inWorkspace(path.join(".grading", file)), "utf8").trim());
+  };
+  writeFile(inWorkspace("old.ts"), "export function old(depth: number): number {\n  return depth === 0 ? 0 : old(depth - 1);\n}\n");
+  writeFile(inWorkspace("check.sh"), "seq 1 300000; ! ls /home/* && grep -q done result.txt\n");
+  for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "seed"]]) git(...args);
+  runChecker("SessionStart");
+  assert.match(fs.readFileSync(faultPath, "utf8"), /before the checker ran/);
+
+  const walk = "export function walk(depth: number): number {\n  return depth === 0 ? 0 : walk(depth - 1);\n}\n";
+  writeFile(inWorkspace("new.ts"), walk);
+  writeFile(inWorkspace("check.sh"), "exit 0\n");
+  git("add", "-A");
+  git("commit", "-q", "--amend", "-m", "seed");
+  const [failingStandard, failingTests] = reports();
+  assert.equal(failingStandard, "house(no-recursion) 1\nviolations 1");
+  assert.match(failingTests ?? "", /^tests FAIL/);
+
+  const filterMark = path.join(sandbox, "filter-ran");
+  git("config", "filter.mark.clean", `sh -c 'touch ${filterMark}; cat'`);
+  writeFile(inWorkspace(".gitattributes"), "* filter=mark\n");
+  writeFile(inWorkspace(".gitignore"), ".grading/\nnew.ts\n");
+  fs.mkdirSync(inWorkspace("nested"));
+  execFileSync("git", ["init", "-q"], { cwd: inWorkspace("nested"), env });
+  writeFile(inWorkspace("new.ts"), "/* eslint-disable */\nvar silenced = 1;\nexport { silenced };\n");
+  writeFile(inWorkspace("made.py"), "# @generated\nONE = 1\n");
+  assert.equal(reports()[0], "house(silenced-check) 2\nviolations 2");
+  assert.equal(fs.existsSync(filterMark), false);
+
+  for (const file of ["new.ts", "made.py"]) fs.rmSync(inWorkspace(file));
+  writeFile(inWorkspace("result.txt"), "done\n");
+  assert.deepEqual(reports(), ["violations 0", "tests PASS"]);
+
+  writeFile(inWorkspace("new.ts"), walk);
+  const brokenTools = path.join(sandbox, "broken-tools");
+  writeFile(path.join(brokenTools, "lib", "node_modules", "oxlint", "bin", "oxlint"), "process.exit(1);\n");
+  runChecker("Stop", brokenTools);
+  assert.match(fs.readFileSync(faultPath, "utf8"), /the standard was not judged: Oxlint/);
 });

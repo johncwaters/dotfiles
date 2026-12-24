@@ -6,7 +6,8 @@ import path from "node:path";
 import { lintFindings, ruleSetIn } from "../../../hooks/lint-engines.mjs";
 import { npmGlobalRoots } from "../../../hooks/validate-file.mjs";
 import { readRetroLedger } from "../../running-retros/lib/ledger.ts";
-import { contentHash, filesUnder, git, hashFiles, SKILLS_PATH, touchedSkills } from "./skill-tree.ts";
+import { textsUnder } from "./case-text.ts";
+import { contentHash, filesUnder, git, hashFiles, markdownBytes, SKILLS_PATH, touchedSkills } from "./skill-tree.ts";
 
 export const RULES_TARGET = "coding-rules";
 const AGENT_RULES_PATH = "ai/AGENTS.md";
@@ -14,7 +15,7 @@ const OXLINT_CONFIG_PATH = "ai/lint/oxlint.json";
 const RUFF_RULES_PATH = "ai/lint/ruff-rules.json";
 export const RULES_SURFACE = [AGENT_RULES_PATH, OXLINT_CONFIG_PATH, RUFF_RULES_PATH];
 
-const EXPORTED_PATHS = ["ai", "profiles", "GLOSSARY.md"];
+export const EXPORTED_PATHS = ["ai", "profiles", "GLOSSARY.md"];
 const CODE_SECTION = /^<(code_[a-z_]+)>\n([\s\S]*?)^<\/\1>$/gm;
 const TAG_LINE = /^\s*<\/?[a-z_]+>/m;
 const MISSING_PART = "missing";
@@ -125,7 +126,7 @@ export function touchedTargets(target: string, baseTree: string, candidateTree: 
 
 function changesOutsideRules(baseTree: string, candidateTree: string, base: FileTexts, candidate: FileTexts): string[] {
   const hashesByFile = (tree: string): Map<string, string> => {
-    const files = EXPORTED_PATHS.flatMap((exportedPath) => fs.statSync(path.join(tree, exportedPath)).isDirectory() ? filesUnder(path.join(tree, exportedPath)) : [path.join(tree, exportedPath)]);
+    const files = EXPORTED_PATHS.flatMap((exportedPath) => filesUnder(path.join(tree, exportedPath)));
     return new Map(files.map((file) => [path.relative(tree, file), hashFiles(tree, [file])]));
   };
   const [baseHashes, candidateHashes] = [hashesByFile(baseTree), hashesByFile(candidateTree)];
@@ -140,7 +141,7 @@ function changedSectionLayout(baseText: string, candidateText: string): string[]
   return [...(isLayoutChanged ? [`${AGENT_RULES_PATH} changed outside its code_ sections, or a section was added, renamed, or removed`] : []), ...nestedTags];
 }
 
-function rulesThatDoNotRun(tree: string): string[] {
+export function rulesThatDoNotRun(tree: string): string[] {
   const sampleDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rules-sample-")));
   try {
     for (const [fileName, text] of Object.entries(LINT_SAMPLES)) fs.writeFileSync(path.join(sampleDirectory, fileName), text);
@@ -225,4 +226,19 @@ function loosenedRuffRules(base: RuffRules, candidate: RuffRules): string[] {
     ...Object.entries(limits).filter(([name, limit]) => !isLimit(limit) || limit > highestLimit(name)).map(([name]) => `${name} is higher than now, no whole number, or not a limit Ruff knows`),
     ...Object.keys(unknownSettings).map((name) => `${RUFF_RULES_PATH} has an unknown setting ${name}`),
   ];
+}
+
+export const codeSectionsIn = (tree: string): string => codeSections(fs.readFileSync(path.join(tree, AGENT_RULES_PATH), "utf8")).join("\n");
+
+export function targetBytes(tree: string, targets: string[]): number {
+  return targets.includes(RULES_TARGET) ? rulesBytes(surfaceTexts(tree)) : markdownBytes(path.join(tree, SKILLS_PATH), targets);
+}
+
+export function targetTexts(tree: string, targets: string[]): string[] {
+  return targets.includes(RULES_TARGET) ? [...surfaceTexts(tree).values()] : targets.flatMap((skill) => textsUnder(path.join(tree, SKILLS_PATH, skill)));
+}
+
+export function isTargetIn(tree: string, target: string): boolean {
+  if (target === RULES_TARGET) return RULES_SURFACE.every((file) => fs.existsSync(path.join(tree, file)));
+  return fs.existsSync(path.join(tree, SKILLS_PATH, target, "SKILL.md"));
 }

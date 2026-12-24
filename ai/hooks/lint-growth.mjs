@@ -96,23 +96,27 @@ function grownFindings(beforeFindings, afterFindings) {
     .map(({ finding }) => finding);
 }
 
-function ruleReasons(beforeFindings, afterFindings) {
+function netNewRules(beforeFindings, afterFindings) {
   const beforeByRule = findingsByRule(beforeFindings);
-  const reasons = [...findingsByRule(afterFindings)].flatMap(([rule, ruleFindings]) => {
+  return [...findingsByRule(afterFindings)].flatMap(([rule, ruleFindings]) => {
     const earlierFindings = beforeByRule.get(rule) ?? [];
     const addedCount = totalWeightOf(ruleFindings) - totalWeightOf(earlierFindings);
     if (addedCount <= 0) return [];
     const shownFindings = grownFindings(earlierFindings, ruleFindings).slice(0, MAX_SHOWN_FINDINGS);
-    return [[`Lint guard: ${addedCount} net-new ${rule}`, ...shownFindings.map((finding) => `  ${finding.path}:${finding.line} ${finding.message}`)].join("\n")];
+    return [{ rule, addedCount, reason: [`Lint guard: ${addedCount} net-new ${rule}`, ...shownFindings.map((finding) => `  ${finding.path}:${finding.line} ${finding.message}`)].join("\n") }];
   });
+}
+
+function shownReasons(netNew) {
+  const reasons = netNew.map(({ reason }) => reason);
   if (reasons.length <= MAX_SHOWN_RULES) return reasons;
   return [...reasons.slice(0, MAX_SHOWN_RULES), `Lint guard: ${reasons.length - MAX_SHOWN_RULES} more rules grew`];
 }
 
-function comparePass({ files, targets, isBlocking }, beforeDirectory, afterDirectory) {
-  const lintTree = (root) => lintFindings({ root, files, targets, isTypeAware: true, timeoutMs: ENGINE_TIMEOUT_MS });
+function comparePass({ files, targets, isBlocking, ruleSet }, beforeDirectory, afterDirectory) {
+  const lintTree = (root) => lintFindings({ root, files, targets, isTypeAware: true, timeoutMs: ENGINE_TIMEOUT_MS, ruleSet });
   const after = lintTree(afterDirectory);
-  if (after.findings.length === 0) return { isBlocking, reasons: [], unjudged: after.unjudged };
+  if (after.findings.length === 0) return { isBlocking, netNew: [], unjudged: after.unjudged };
   const before = lintTree(beforeDirectory);
   const isUnjudgedAfter = ({ engine, explanation }) => after.unjudged.some((failure) => failure.engine === engine && failure.explanation === explanation);
   const failedEngines = new Set(before.unjudged.filter((failure) => !isUnjudgedAfter(failure)).map(({ engine }) => engine));
@@ -121,38 +125,39 @@ function comparePass({ files, targets, isBlocking }, beforeDirectory, afterDirec
   const unparsedNotes = [...unparsedPaths].map((unparsedPath) => ({ engine: "comparison", explanation: `${unparsedPath} did not parse before this change` }));
   return {
     isBlocking,
-    reasons: ruleReasons(before.findings, after.findings.filter(isComparable)),
+    netNew: netNewRules(before.findings, after.findings.filter(isComparable)),
     unjudged: [...after.unjudged, ...before.unjudged, ...unparsedNotes],
   };
 }
 
 function reasonsOf(comparisons) {
-  return comparisons.flatMap(({ reasons }) => reasons);
+  return comparisons.flatMap(({ netNew }) => shownReasons(netNew));
 }
 
-function compareTrees(repositoryTop, trees, changedPaths, workDirectory) {
+function compareTrees(repositoryTop, trees, changedPaths, workDirectory, ruleSet) {
   const ignoredEntries = listed(readGitOutput(repositoryTop, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])).map((entry) => entry.replace(/\/$/, ""));
   const beforeDirectory = checkOutTree(repositoryTop, trees.before, path.join(workDirectory, "before"));
   const afterDirectory = checkOutTree(repositoryTop, trees.after, path.join(workDirectory, "after"));
   copyConfigs(beforeDirectory, afterDirectory, changedPaths.filter(isLinterConfigPath));
   copyConfigs(afterDirectory, beforeDirectory, changedPaths.filter(isTypeConfigPath));
   for (const directory of [beforeDirectory, afterDirectory]) linkIgnoredEntries(repositoryTop, directory, ignoredEntries);
-  const comparisons = lintPasses(repositoryTop, changedPaths.filter(isLintablePath)).map((pass) => comparePass(pass, beforeDirectory, afterDirectory));
+  const comparisons = lintPasses(repositoryTop, changedPaths.filter(isLintablePath)).map((pass) => comparePass({ ...pass, ruleSet }, beforeDirectory, afterDirectory));
   return {
+    netNew: comparisons.flatMap(({ netNew }) => netNew),
     refusals: reasonsOf(comparisons.filter(({ isBlocking }) => isBlocking)),
     advice: reasonsOf(comparisons.filter(({ isBlocking }) => !isBlocking)),
     unjudged: [...new Set(comparisons.flatMap(({ unjudged }) => unjudged).map(({ engine, explanation }) => `${engine}: ${explanation}`))],
   };
 }
 
-export function lintGrowth(repositoryTop, beforeTree, afterTree) {
+export function lintGrowth(repositoryTop, beforeTree, afterTree, ruleSet) {
   const changedPaths = changedPathsBetween(repositoryTop, beforeTree, afterTree);
-  if (!changedPaths.some(isLintablePath)) return { refusals: [], advice: [], unjudged: [] };
+  if (!changedPaths.some(isLintablePath)) return { netNew: [], refusals: [], advice: [], unjudged: [] };
   const workDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lint-growth-")));
   try {
-    return compareTrees(repositoryTop, { before: beforeTree, after: afterTree }, changedPaths, workDirectory);
+    return compareTrees(repositoryTop, { before: beforeTree, after: afterTree }, changedPaths, workDirectory, ruleSet);
   } catch (comparisonError) {
-    return { refusals: [], advice: [], unjudged: [`tree comparison: ${comparisonError.message.split("\n")[0]}`] };
+    return { netNew: [], refusals: [], advice: [], unjudged: [`tree comparison: ${comparisonError.message.split("\n")[0]}`] };
   } finally {
     fs.rmSync(workDirectory, { recursive: true, force: true });
   }

@@ -22,6 +22,7 @@ export function exportTree(revision: string, destination: string): void {
 
 export function filesUnder(directory: string): string[] {
   if (!fs.existsSync(directory)) return [];
+  if (fs.statSync(directory).isFile()) return [directory];
   return fs.readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.name !== "node_modules").flatMap((entry) => {
     const entryPath = path.join(directory, entry.name);
     return entry.isDirectory() ? filesUnder(entryPath) : [entryPath];

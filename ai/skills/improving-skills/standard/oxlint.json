@@ -1,0 +1,75 @@
+{
+  "plugins": [
+    "typescript"
+  ],
+  "categories": {
+    "correctness": "off"
+  },
+  "rules": {
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "ignoreVoid": false,
+        "allowForKnownSafeCalls": [
+          {
+            "from": "package",
+            "package": "node:test",
+            "name": [
+              "test",
+              "it",
+              "describe",
+              "suite"
+            ]
+          }
+        ]
+      }
+    ],
+    "typescript/no-misused-promises": [
+      "error",
+      {
+        "checksConditionals": false
+      }
+    ],
+    "one-var": [
+      "error",
+      {
+        "initialized": "never"
+      }
+    ],
+    "max-depth": [
+      "error",
+      4
+    ],
+    "complexity": [
+      "error",
+      15
+    ],
+    "max-lines-per-function": [
+      "error",
+      {
+        "max": 60,
+        "skipBlankLines": true,
+        "skipComments": true,
+        "IIFEs": true
+      }
+    ],
+    "no-constant-condition": [
+      "error",
+      {
+        "checkLoops": "all"
+      }
+    ],
+    "no-unmodified-loop-condition": "error",
+    "for-direction": "error",
+    "no-eval": "error",
+    "typescript/no-implied-eval": "error",
+    "no-var": "error",
+    "prefer-const": "error",
+    "block-scoped-var": "error",
+    "no-param-reassign": "error",
+    "no-shadow": "error",
+    "no-useless-assignment": "error",
+    "no-unused-expressions": "error",
+    "array-callback-return": "error"
+  }
+}
