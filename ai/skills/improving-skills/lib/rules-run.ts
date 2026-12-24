@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { npmGlobalRoots, pythonBin, pythonToolCommand } from "../../../hooks/validate-file.mjs";
+import { miseDataDirectory, npmGlobalRoots, pythonBin, pythonToolCommand } from "../../../hooks/validate-file.mjs";
 import { runInSandbox } from "./case-sandbox.ts";
 import { filesUnder, hashFiles } from "./skill-tree.ts";
 import { codeSectionsIn, rulesThatDoNotRun } from "./target.ts";
@@ -23,11 +23,11 @@ function checkerFiles(): string[] {
   return [...files, ...filesUnder(STANDARD_DIRECTORY)].sort();
 }
 
-const npmToolRoot = (): string => npmGlobalRoots().find((root: string) => fs.existsSync(path.join(root, "oxlint"))) ?? "";
+const npmRootOf = (packageName: string): string => npmGlobalRoots().find((root: string) => fs.existsSync(path.join(root, packageName))) ?? "";
 
 function engineVersions(): string[] {
   const packages = ["oxlint", "oxlint-tsgolint"].map((name) => {
-    const { version } = JSON.parse(fs.readFileSync(path.join(npmToolRoot(), name, "package.json"), "utf8")) as { version: string };
+    const { version } = JSON.parse(fs.readFileSync(path.join(npmRootOf(name), name, "package.json"), "utf8")) as { version: string };
     return `${name} ${version}`;
   });
   const pythonTools = ["ruff", "ty"].map((name) => {
@@ -50,15 +50,16 @@ export function assertRulesCanBeMeasured(tree: string): void {
   if (problems.length > 0) throw new Error(problems.join("\n"));
 }
 
-function toolLocations(): string {
-  const pythonUserBase = execFileSync(pythonBin(), ["-m", "site", "--user-base"], { encoding: "utf8" }).trim();
-  return `npm_config_prefix=${JSON.stringify(path.join(npmToolRoot(), "..", ".."))} PYTHONUSERBASE=${JSON.stringify(pythonUserBase)}`;
-}
+export const linterLocations = (): Record<string, string> => ({
+  MISE_DATA_DIR: miseDataDirectory(),
+  npm_config_prefix: path.join(npmRootOf("oxlint"), "..", ".."),
+  PYTHONUSERBASE: execFileSync(pythonBin(), ["-m", "site", "--user-base"], { encoding: "utf8" }).trim(),
+});
 
 const gradingDirectory = (bundleDirectory: string): string => path.join(bundleDirectory, "..", "grading");
 
 export function addRuleHooks(bundleDirectory: string): void {
-  const locations = toolLocations();
+  const locations = Object.entries(linterLocations()).map(([name, location]) => `${name}=${JSON.stringify(location)}`).join(" ");
   const hookRunning = (scriptPath: string, timeout: number, argument = ""): { hooks: object[] } => ({ hooks: [{ type: "command", command: `${locations} node ${JSON.stringify(scriptPath)} ${argument}`.trim(), timeout }] });
   const editHook = (scriptName: string): object => ({ matcher: "Write|Edit|MultiEdit", ...hookRunning(path.join(bundleDirectory, "hooks", scriptName), 30) });
   const checkerHook = hookRunning(CHECKER_PATH, CHECKER_SECONDS, JSON.stringify(gradingDirectory(bundleDirectory)));

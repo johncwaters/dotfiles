@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { linterLocations } from "../lib/rules-run.ts";
 
 const SKILL_DIRECTORY = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "skill-measure-test-"));
@@ -168,7 +169,7 @@ test("each version of the coding rules is measured with its own rule text, lint 
   for (const args of [["add", "-A"], ["commit", "-qm", "chore: add the code rules"], ["push", "-q", "origin", "HEAD:main"]]) execFileSync("git", args, { cwd: checkout, env });
   const rulesCases = path.join(casesFolder, "..", "coding-rules");
   fs.cpSync(casesFolder, rulesCases, { recursive: true });
-  const measuringEnv = { npm_config_prefix: path.join(os.homedir(), ".npm-global"), PYTHONUSERBASE: path.join(os.homedir(), ".local"), BUNDLE_LOG: path.join(sandbox, "bundles.jsonl"), CHECKED_SESSION: "" };
+  const measuringEnv = { ...linterLocations(), BUNDLE_LOG: path.join(sandbox, "bundles.jsonl"), CHECKED_SESSION: "" };
   assert.match(runScript(["measure.ts", "freeze", "coding-rules"]).output, /tuning\/a has no grader on \.grading\/standard\.txt/);
   for (const grader of fs.readdirSync(rulesCases, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith("g.md"))) writeFile(path.join(rulesCases, grader), "Read .grading/standard.txt.\n");
   assert.match(runScript(["measure.ts", "freeze", "coding-rules"]).output, /^FROZEN coding-rules/);
@@ -202,8 +203,8 @@ test("the checker scores a run against the start it recorded, whatever the run d
   const faultPath = path.join(grading, "s1", "fault.txt");
   const git = (...args: string[]): string => execFileSync("git", args, { cwd: workspace, env, encoding: "utf8" });
   const inWorkspace = (file: string): string => path.join(workspace, file);
-  const runChecker = (event: string, pythonUserBase = path.join(os.homedir(), ".local")): void => {
-    const finished = spawnSync("node", [path.join(SKILL_DIRECTORY, "lib", "grade-workspace.mjs"), grading], { cwd: workspace, env: { ...env, npm_config_prefix: path.join(os.homedir(), ".npm-global"), PYTHONUSERBASE: pythonUserBase }, input: JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: workspace }), encoding: "utf8" });
+  const runChecker = (event: string, changedLocations: Record<string, string> = {}): void => {
+    const finished = spawnSync("node", [path.join(SKILL_DIRECTORY, "lib", "grade-workspace.mjs"), grading], { cwd: workspace, env: { ...env, ...linterLocations(), ...changedLocations }, input: JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: workspace }), encoding: "utf8" });
     assert.equal(finished.status, 0, finished.stderr);
   };
   const reports = (): string[] => {
@@ -242,6 +243,7 @@ test("the checker scores a run against the start it recorded, whatever the run d
   assert.deepEqual(reports(), ["violations 0", "tests PASS"]);
 
   writeFile(inWorkspace("made.py"), "ONE = 1\n");
-  runChecker("Stop", path.join(sandbox, "no-python-tools"));
+  const emptyFolder = path.join(sandbox, "no-python-tools");
+  runChecker("Stop", { PYTHONUSERBASE: emptyFolder, MISE_DATA_DIR: emptyFolder });
   assert.match(fs.readFileSync(faultPath, "utf8"), /the standard was not judged: Ruff/);
 });

@@ -20,7 +20,7 @@ type EvalRun = { score: number; durationSeconds: number; error: string | null; t
 export type EvalReport = { cases: { name: string; arms: { with: EvalRun[] } }[]; errorText: string };
 
 const claudeBinary = fs.realpathSync(execFileSync("which", ["claude"], { encoding: "utf8" }).trim());
-export const RUNNER_SETUP = [MEASURED_MODEL, JUDGE_MODEL, EFFORT, path.basename(claudeBinary)];
+export const RUNNER_SETUP = [MEASURED_MODEL, JUDGE_MODEL, EFFORT, path.basename(claudeBinary), process.version];
 
 const unfinishedWork = new Set<() => void>();
 for (const [signal, exitCode] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
@@ -62,13 +62,20 @@ function tokensInTrace(tracePath: string): number {
     sum + (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) + (usage.cacheReadInputTokens ?? 0) + (usage.cacheCreationInputTokens ?? 0), 0);
 }
 
+function pathOfFoldersTheEvalSandboxShows(): string {
+  const folders = (process.env.PATH ?? "").split(path.delimiter);
+  const nodeFolder = path.dirname(process.execPath);
+  const folderAboveNpmLibrary = path.dirname(nodeFolder);
+  return [...[nodeFolder, folderAboveNpmLibrary].filter((folder) => !folders.includes(folder)), ...folders].join(path.delimiter);
+}
+
 function runPluginEval(runDirectory: string, runs: number): Promise<EvalReport> {
   const reportPath = path.join(runDirectory, "o.json");
   const child = spawn(claudeBinary, [
     "plugin", "eval", path.join(runDirectory, "b"), "--ablation", "none", "--runs", String(runs), "-j", String(runsAtOnce()),
     "--model", MEASURED_MODEL, "--judge-model", JUDGE_MODEL, "--threshold", "0", "--trust-plugin", "--scaffold", "--keep-temp", "--no-publish",
     "--output-dir", path.join(runDirectory, "o"), "--json", reportPath, "--allow-tools", "Bash", "Write", "Edit",
-  ], { env: { ...process.env, TMPDIR: path.join(runDirectory, "t"), CLAUDE_CODE_EFFORT_LEVEL: EFFORT, DISABLE_AUTOUPDATER: "1" }, stdio: ["ignore", "ignore", "pipe"], timeout: EVAL_DEADLINE_MS });
+  ], { env: { ...process.env, PATH: pathOfFoldersTheEvalSandboxShows(), TMPDIR: path.join(runDirectory, "t"), CLAUDE_CODE_EFFORT_LEVEL: EFFORT, DISABLE_AUTOUPDATER: "1" }, stdio: ["ignore", "ignore", "pipe"], timeout: EVAL_DEADLINE_MS });
   const stopChild = (): void => { child.kill("SIGTERM"); };
   unfinishedWork.add(stopChild);
   let errorText = "";

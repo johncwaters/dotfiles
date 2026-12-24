@@ -224,7 +224,7 @@ function exists(p) {
   }
 }
 
-const miseDataDirectory = () => process.env.MISE_DATA_DIR || path.join(process.env.XDG_DATA_HOME || path.join(process.env.HOME || os.homedir(), ".local", "share"), "mise");
+export const miseDataDirectory = () => process.env.MISE_DATA_DIR || path.join(process.env.XDG_DATA_HOME || path.join(process.env.HOME || os.homedir(), ".local", "share"), "mise");
 export function npmGlobalRoots() {
   const miseInstalls = path.join(miseDataDirectory(), "installs");
   const miseRoots = exists(miseInstalls) ? fs.readdirSync(miseInstalls).filter((name) => name.startsWith("npm-")).flatMap((name) => [path.join(miseInstalls, name, "latest", "node_modules"), path.join(miseInstalls, name, "latest", "lib", "node_modules")]) : [];

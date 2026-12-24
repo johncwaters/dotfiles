@@ -5,16 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { npmGlobalRoots, pythonBin } from "../../../hooks/validate-file.mjs";
+import { linterLocations } from "../lib/rules-run.ts";
 
 const AUDIT_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "audit.ts");
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "skill-audit-test-"));
 const checkout = path.join(sandbox, "checkout");
-const linterLocations = {
-  npm_config_prefix: path.join(npmGlobalRoots().find((root: string) => fs.existsSync(path.join(root, "oxlint"))) ?? "", "..", ".."),
-  PYTHONUSERBASE: execFileSync(pythonBin(), ["-m", "site", "--user-base"], { encoding: "utf8" }).trim(),
-};
-const env = { ...process.env, ...linterLocations, HOME: sandbox, RETRO_LEDGER: path.join(sandbox, "retros.json"), XDG_STATE_HOME: path.join(sandbox, "state"), GIT_CONFIG_GLOBAL: path.join(sandbox, "gitconfig") };
+const env = { ...process.env, ...linterLocations(), HOME: sandbox, RETRO_LEDGER: path.join(sandbox, "retros.json"), XDG_STATE_HOME: path.join(sandbox, "state"), GIT_CONFIG_GLOBAL: path.join(sandbox, "gitconfig") };
 const ORIGINAL_ALPHA = "# Alpha\n\nfirst rule\n\nmiddle\n\nlast rule\n";
 
 const RULES_FILES = {
