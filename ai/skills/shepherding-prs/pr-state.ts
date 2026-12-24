@@ -49,6 +49,7 @@ const REPO_MERGE_SKILL_PATHS = [".agents/skills/merging-prs/SKILL.md", ".claude/
 const REPO_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md"];
 const MERGE_QUEUE_MENTION = /merge queue|trunk merge|gh pr merge|merging-prs/i;
 const UNREADABLE_EXIT_CODE = 2;
+const MAX_EXCERPT_CHARACTERS = 300;
 
 export function chooseNextAction(facts: PullRequestFacts): { next: NextAction; reason: string } {
   if (facts.state === "MERGED") return { next: "done", reason: "merged" };
@@ -227,6 +228,11 @@ export function isThumbedUpSinceLastEdit(comment: Pick<CommentNode, "lastEditedA
   return (comment.reactions?.nodes ?? []).some((reaction) => reaction.user?.login === viewerLogin && reaction.createdAt >= lastEditedAt);
 }
 
+function excerptBody(body: string): string {
+  if (body.length <= MAX_EXCERPT_CHARACTERS) return body;
+  return `${body.slice(0, MAX_EXCERPT_CHARACTERS)} [cut: ${body.length - MAX_EXCERPT_CHARACTERS} more characters on GitHub]`;
+}
+
 function listUnansweredComments(commentNodes: CommentNode[], kind: UnansweredComment["kind"], viewerLogin: string): UnansweredComment[] {
   return commentNodes
     .filter((comment) => comment.body.trim().length > 0)
@@ -238,7 +244,7 @@ function listUnansweredComments(commentNodes: CommentNode[], kind: UnansweredCom
       author: comment.author?.login ?? "ghost",
       isBot: comment.author?.__typename === "Bot",
       url: comment.url,
-      body: comment.body.slice(0, 300),
+      body: excerptBody(comment.body),
     }));
 }
 
@@ -256,7 +262,7 @@ function readPullRequest(reference: PullRequestReference, viewerLogin: string): 
         author: firstComment?.author?.login ?? "ghost",
         isBot: firstComment?.author?.__typename === "Bot",
         path: thread.path,
-        firstComment: (firstComment?.body ?? "").slice(0, 300),
+        firstComment: excerptBody(firstComment?.body ?? ""),
       };
     });
   const unansweredComments = [
@@ -314,7 +320,7 @@ function runCommandLine(references: string[]): void {
       return { reference, error: error instanceof Error ? error.message : String(error) };
     }
   });
-  process.stdout.write(`${JSON.stringify(states, null, 2)}\n`);
+  process.stdout.write(`[\n${states.map((state) => JSON.stringify(state)).join(",\n")}\n]\n`);
   if (states.some((state) => "error" in state)) process.exit(UNREADABLE_EXIT_CODE);
 }
 
