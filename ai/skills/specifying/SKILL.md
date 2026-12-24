@@ -5,7 +5,7 @@ description: "Turns a feature request into a design spec: a validated JSON graph
 
 # Spec
 
-Settle a feature's hidden decisions on research, leaving the carbon unit only the contested, irreversible, or critical ones.
+Settle a feature's hidden decisions on research, leaving the carbon unit only the contested or irreversible ones.
 
 **Input.** The feature in the carbon unit's words and the repo in the working directory.
 
@@ -35,7 +35,7 @@ Each turn re-reads the whole context, so batch the work:
 
 ## Questions
 
-Rounds are off unless the carbon unit asks for them ("grill me", "ask me"); ending one early turns them off. With rounds off, leave `ask.md` closed and ask nothing, the hand off included: wherever a subskill asks through it, research the question and close it on its recommendation as an `assumed` decision whose `evidence` cites the sources, take the named review gate or `gating-reviews`, then cut and build. A question whose sources disagree or whose choice cannot be undone stays open. A `critical` goal stops only where `hand-off.md` step 2 says. With rounds on, every round runs through `subskills/ask.md`.
+Rounds are off unless the carbon unit asks for them ("grill me", "ask me"); ending one early turns them off. With rounds off, leave `ask.md` closed and ask nothing, the hand off included: wherever a subskill asks through it, research the question and close it on its recommendation as an `assumed` decision whose `evidence` cites the sources, take the named review gate or `gating-reviews`, then cut and build. A question whose sources disagree or whose choice cannot be undone stays open. With rounds on, every round runs through `subskills/ask.md`.
 
 Recommend the option with the best design: a migration, extra files or a larger edit is a cost listed on that option, and the recommendation still goes to the best design. An interface the repo owns, such as a schema, a contract or a tool's input, sits above every option that copes with what its callers send: changing it is the change-at-the-source option, and the code that option rewrites counts as the thing to change, with its current shape weighing nothing against the change.
 
@@ -77,8 +77,6 @@ The `validate-spec.mjs` write hook runs the checks for the graph's status on eac
 ## Reply
 
 Whether the run stops early or reaches the hand off, show the `tree` rendering, then the path, the goal's problem, criteria, and risk with the signal that set it, every open question with the units it defers, every `assumed` decision, and every budget waiver.
-
-A `critical` goal that touches secrets, auth, or irreversible data or machine operations is cut and built only after the carbon unit's reply approves it.
 
 ## Scripts
 
