@@ -32,6 +32,15 @@ unsetSessionGitRedirectsSoSandboxHomeOwnsGitConfig() {
 }
 unsetSessionGitRedirectsSoSandboxHomeOwnsGitConfig
 
+putRealNodeAheadOfMiseShimsSinceTheyRefuseConfigUnderSandboxHome() {
+  local realNodePath
+  realNodePath="$(node -p process.execPath 2>/dev/null)" || return 0
+  [[ -x "$realNodePath" ]] || return 0
+  PATH="$(dirname -- "$realNodePath"):$PATH"
+  export PATH
+}
+putRealNodeAheadOfMiseShimsSinceTheyRefuseConfigUnderSandboxHome
+
 failures=0
 sandbox=""
 stubBin=""
