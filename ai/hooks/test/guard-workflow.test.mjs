@@ -587,6 +587,7 @@ test("the first repo edit of a session without /specifying is denied once", () =
   ]) {
     assert.equal(decisionFor(bashCall(command, fresh, { cwd })).decision, "deny", command);
   }
+  assert.match(decisionFor(bashCall("for i in 1 2; do echo x > ~/home-repo/run$i.log; done", fresh, { cwd: outsideRepository })).reason, /could not resolve `~\/home-repo\/run\$i\.log`/);
   for (const command of ["sed -n 1p a.txt", "grep -o 'x>y' a.txt", "ls 2>&1 >/dev/null", 'grep -rn "a > b" .', `sed -i s/one/two/ ${path.join(sandboxHome, "scratch.txt")}`, `sed -i '' 's#one#two#' ${path.join(sandboxHome, "scratch.txt")}`, `sed -i 's/one/two/g;s/three/four/g' ${path.join(sandboxHome, "scratch.txt")}`, `sed -i -E -e 's/[0-9]+/x/;s/[[:alpha:]]/y/' ${path.join(sandboxHome, "scratch.txt")} 2>&1`, `S=${sandboxHome}; sed -i '' 's/hands source creds/x/' $S/scratch.txt`, `sed -i 's/one two/three/' ${path.join(sandboxHome, "scratch.txt")}`, "git diff | tee", `export S=${sandboxHome}; D="$S/notes"; cat > "$D/scratch.txt"`, `S=${sandboxHome}; cat > $S/tl.py <<'EOF'\nfor row in rows:  # (each)\n    print(row)\nEOF`, `S=${sandboxHome}; mkdir -p $S/libs && cd $S/libs && echo x > gbm.c`, `S=${sandboxHome}; cd $S && cat > a.md <<'EOF'\nx\nEOF\nfor f in $S/*.md; do echo $f; done`, `S=${sandboxHome}\nfor f in a; do :; done\necho x > $S/a.txt`]) {
     assert.equal(decisionFor(bashCall(command, fresh, { cwd: repository })).decision, "allow", command);
   }
@@ -664,7 +665,8 @@ test("a repo edit is denied while the design spec this session's /specifying run
   assert.equal(decisionFor(editCall(path.join(repository, ".glimmervoid/harness.html"), specWritten)).decision, "allow");
   assert.equal(fs.existsSync(markerPath), false, "the repo's own commands stay unrun");
   fs.mkdirSync(path.join(repository, ".glimmervoid"), { recursive: true });
-  assert.equal(decisionFor(bashCall('echo x > "$(printf ../a.txt)"', specWritten, { cwd: path.join(repository, ".glimmervoid") })).decision, "deny");
+  assert.match(decisionFor(bashCall('echo x > "$(printf ../a.txt)"', specWritten, { cwd: path.join(repository, ".glimmervoid") })).reason, /could not resolve\.$/);
+  assert.match(decisionFor(bashCall("echo x > ../$NAME.txt", specWritten, { cwd: path.join(repository, ".glimmervoid") })).reason, /fired only on a write target the gate could not resolve: `\.\.\/\$NAME\.txt`\./);
   assert.equal(decisionFor(editCall(repoFile, writeTranscript([prompt("add an export button"), ...skillRun("specifying")]))).decision, "allow");
   assert.equal(decisionFor(editCall(repoFile, writeTranscript([prompt("add an export button"), ...skillRun("specifying"), toolUse("Write", { file_path: specPath }), ...skillRun("gating-reviews")]))).decision, "allow");
 

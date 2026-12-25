@@ -8,7 +8,7 @@ import { allow, COMMAND_START, COMMAND_WRAPPERS, denyPreToolUse, isAttendedMainL
 import { guardIrreversibleActions } from "./irreversible-actions.mjs";
 import { importOrReport } from "./lazy-import.mjs";
 import { declaredAgent, fileChangesOf } from "./agent-payload.mjs";
-import { maskLiteralHeredocBodies } from "./shell-commands.mjs";
+import { closingQuoteIndex, maskLiteralHeredocBodies, maskQuotedTextForWriteScan, SHELL_RUNS_NEXT_WORD, withoutShellComments } from "./shell-commands.mjs";
 import { editedFileWords, simpleInPlaceSedFiles } from "./edited-file-words.mjs";
 import { childTemplateHandOffDenial, hasSkillRunInSession, isSkillRun } from "./skill-run.mjs";
 import { NO_UPSTREAM, specsDirectory } from "../skills/specifying/lib/spec-location.mjs";
@@ -140,7 +140,6 @@ const CONDITIONAL_OR_SUBSHELL_CODE = /(?:^|[\s;&|])(?:if|then|elif|else|fi|for|w
 const RUNTIME_REBINDING = /(?:^|[\s;&|(])(?:source|\.|eval|(?:declare|typeset|local)\s+-\w*n\w*)(?=\s)|<\(/;
 const TEXT_TOOL_PATTERN_ARGUMENT = /(?<=(?:^|[\s;&|(])(?:sed|grep|egrep|awk)(?:\s+(?:-[^\s']*|'[^'\n"]*'))*\s+)'[^'\n"]*'/g;
 const STATEMENT_SEPARATOR =/^(?:&&|\|\||;;|[;\n|&])/;
-const SHELL_RUNS_NEXT_WORD = /(?:\b(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-[A-Za-z]*c|\beval)\s*$/;
 const UNRESOLVABLE_PATH_CHARACTERS = /[$`*?[{]/;
 const UNRESOLVED_TARGET_NAME = "unresolved-write-target";
 const LITERAL_WORD = /^[\w.:/@+=-]+$/;
@@ -879,12 +878,19 @@ function unchallengedSpecReason({ specPath, status, subskill }) {
     `Run subskills/${subskill} of /specifying next, or archive the spec abandoned with archive.ts. Git-ignored files, such as a mockup harness, stay editable.`;
 }
 
-async function denyUnlessSpecGateCleared(transcriptPath, editedPaths, sessionDirectory, hasUnresolvableTarget = false) {
+function unresolvedTargetsNote(unresolvedWords, isOnlyUnresolved) {
+  const quotedWords = [...new Set(unresolvedWords)].map((word) => `\`${word}\``).join(", ");
+  if (isOnlyUnresolved) return ` It fired only on a write target the gate could not resolve${quotedWords ? `: ${quotedWords}` : ""}.`;
+  return quotedWords ? ` The gate could not resolve ${quotedWords}.` : "";
+}
+
+async function denyUnlessSpecGateCleared(transcriptPath, editedPaths, sessionDirectory, unresolved = { hasUnresolvableTarget: false, unresolvedWords: [] }) {
   const specGateReason = await specGateDenialReason(transcriptPath, specsDirectory());
-  if (specGateReason) denyPreToolUse(specGateReason);
-  if (!hasUnresolvableTarget && editedPaths.every((editedPath) => path.basename(editedPath) !== UNRESOLVED_TARGET_NAME && isGitIgnored(editedPath))) return;
+  if (specGateReason) denyPreToolUse(specGateReason + unresolvedTargetsNote(unresolved.unresolvedWords, false));
+  const isEveryEditIgnored = editedPaths.every((editedPath) => path.basename(editedPath) !== UNRESOLVED_TARGET_NAME && isGitIgnored(editedPath));
+  if (!unresolved.hasUnresolvableTarget && isEveryEditIgnored) return;
   const pendingSpec = unchallengedSpec(await specPathsWrittenInOpenSpecifyingRun(transcriptPath, sessionDirectory));
-  if (pendingSpec) denyPreToolUse(unchallengedSpecReason(pendingSpec));
+  if (pendingSpec) denyPreToolUse(unchallengedSpecReason(pendingSpec) + unresolvedTargetsNote(unresolved.unresolvedWords, isEveryEditIgnored));
 }
 
 function resolveShellPath(word, baseDirectory) {
@@ -893,91 +899,6 @@ function resolveShellPath(word, baseDirectory) {
   if (unquotedWord === "~" || unquotedWord.startsWith("~/")) return path.join(os.homedir(), unquotedWord.slice(1));
   if (unquotedWord.startsWith("~")) return null;
   return path.resolve(baseDirectory, unquotedWord);
-}
-
-function closingQuoteIndex(command, openingIndex) {
-  const quote = command[openingIndex];
-  for (let index = openingIndex + 1; index < command.length; index += 1) {
-    if (quote === '"' && command[index] === "\\") {
-      index += 1;
-      continue;
-    }
-    if (command[index] === quote) return index;
-  }
-  return -1;
-}
-
-function maskedQuotedWord(quotedText, quotedWord, isRunByShell) {
-  if (isRunByShell) return `;${maskQuotedTextForWriteScan(quotedText)};`;
-  if (/\s/.test(quotedText)) return '""';
-  const isLiteralText = quotedWord.startsWith("'") || !/\$\(|`/.test(quotedText);
-  return isLiteralText ? quotedWord.replace(/[<>]/g, "_") : quotedWord;
-}
-
-function ansiCQuoteClosingIndex(command, openingIndex) {
-  for (let index = openingIndex + 1; index < command.length; index += 1) {
-    if (command[index] === "\\") {
-      index += 1;
-      continue;
-    }
-    if (command[index] === "'") return index;
-  }
-  return -1;
-}
-
-function withoutShellComments(command) {
-  let uncommentedCommand = "";
-  let index = 0;
-  while (index < command.length) {
-    const character = command[index];
-    if (character === "\\") {
-      uncommentedCommand += command.slice(index, index + 2);
-      index += 2;
-      continue;
-    }
-    if (character === "'" || character === '"') {
-      const isAnsiCQuote = character === "'" && command[index - 1] === "$";
-      const closingIndex = isAnsiCQuote ? ansiCQuoteClosingIndex(command, index) : closingQuoteIndex(command, index);
-      if (closingIndex === -1) return uncommentedCommand + command.slice(index);
-      uncommentedCommand += command.slice(index, closingIndex + 1);
-      index = closingIndex + 1;
-      continue;
-    }
-    const isWordStart = index === 0 || /[\s;&|(]/.test(command[index - 1]);
-    if (character === "#" && isWordStart) {
-      const lineEndIndex = command.indexOf("\n", index);
-      index = lineEndIndex === -1 ? command.length : lineEndIndex;
-      continue;
-    }
-    uncommentedCommand += character;
-    index += 1;
-  }
-  return uncommentedCommand;
-}
-
-function maskQuotedTextForWriteScan(rawCommand) {
-  const command = withoutShellComments(rawCommand);
-  let maskedCommand = "";
-  let index = 0;
-  while (index < command.length) {
-    const character = command[index];
-    if (character === "\\") {
-      maskedCommand += command.slice(index, index + 2);
-      index += 2;
-      continue;
-    }
-    if (character !== "'" && character !== '"') {
-      maskedCommand += character;
-      index += 1;
-      continue;
-    }
-    const closingIndex = closingQuoteIndex(command, index);
-    if (closingIndex === -1) return maskedCommand + command.slice(index);
-    const quotedText = command.slice(index + 1, closingIndex);
-    maskedCommand += maskedQuotedWord(quotedText, command.slice(index, closingIndex + 1), SHELL_RUNS_NEXT_WORD.test(maskedCommand));
-    index = closingIndex + 1;
-  }
-  return maskedCommand;
 }
 
 function expandAssignedVariables(word, valueByName) {
@@ -1122,12 +1043,15 @@ function bashWriteTargets(command, sessionDirectory) {
   const statements = topLevelStatements(scannedCommand);
   const targets = [];
   let hasUnresolvableTarget = false;
+  const unresolvedWords = [];
   const targetsOf = (word, writeIndex) => {
     const expandedWord = expandAssignedVariables(word, valueByName);
     const folders = candidateFoldersAt(writeIndex, scannedCommand, statements, valueByName, sessionDirectory);
     const resolvedTargets = (folders ?? [sessionDirectory]).map((folder) => resolveShellPath(expandedWord, folder));
     const isRelativeToUnknownFolder = folders === null && !/^['"]?[/~]/.test(expandedWord);
-    if (resolvedTargets.includes(null) || isRelativeToUnknownFolder) hasUnresolvableTarget = true;
+    const isUnresolved = resolvedTargets.includes(null) || isRelativeToUnknownFolder;
+    if (isUnresolved) hasUnresolvableTarget = true;
+    if (isUnresolved && word !== UNRESOLVED_TARGET_NAME && !/^\$?$|""|`|\$\(/.test(word)) unresolvedWords.push(word);
     return resolvedTargets.filter(Boolean);
   };
   for (const redirect of scannedCommand.matchAll(OUTPUT_REDIRECT)) targets.push(...targetsOf(redirect[1], redirect.index));
@@ -1145,14 +1069,14 @@ function bashWriteTargets(command, sessionDirectory) {
     });
     for (const word of simpleInPlaceSedFiles(scannedCommand, writingCommand, argumentText) ?? editedFileWords(commandName, argumentWords, namesExistingPath)) targets.push(...targetsOf(word, writingCommand.index));
   }
-  return { targets: [...new Set(targets)].filter((target) => !isInsideDirectory(target, "/dev")), hasUnresolvableTarget };
+  return { targets: [...new Set(targets)].filter((target) => !isInsideDirectory(target, "/dev")), hasUnresolvableTarget, unresolvedWords };
 }
 
 async function guardSpecFirstForBash(command, sessionDirectory, transcriptPath) {
-  const { targets, hasUnresolvableTarget } = bashWriteTargets(command, sessionDirectory);
+  const { targets, hasUnresolvableTarget, unresolvedWords } = bashWriteTargets(command, sessionDirectory);
   const gatedTargets = targets.filter(isSpecGatedPath);
   if (gatedTargets.length === 0 && !hasUnresolvableTarget) return;
-  await denyUnlessSpecGateCleared(transcriptPath, gatedTargets, sessionDirectory, hasUnresolvableTarget);
+  await denyUnlessSpecGateCleared(transcriptPath, gatedTargets, sessionDirectory, { hasUnresolvableTarget, unresolvedWords });
 }
 
 const COMMAND_END = String.raw`(?=\s|$|[;&|)'"])`;

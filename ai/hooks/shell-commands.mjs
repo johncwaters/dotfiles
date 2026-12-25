@@ -5,6 +5,7 @@ const HEREDOC = /<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1([^\n]*\n)([\s\S]*?\n)?([ \t]*
 const UNQUOTED_TOKEN = /\\(?<escaped>.)|'(?<singleQuoted>[^']*)'|(?<doubleQuote>")|(?<opener>[$<>]\(|`)|\$(?:(?<bareName>HOME|USER)\b|\{(?<bracedName>HOME|USER)\})|(?<redirection>&>>?|<<<|<<-?|<>|[<>]&|>>|>\||[<>])|(?<separator>[;&|\n()])|(?<space>[ \t\r]+)|(?<text>[^\\'"$`<>;&|\n() \t\r]+|[^])/y;
 const DOUBLE_QUOTED_TOKEN = /\\(?<escaped>[$`"\\])|(?<doubleQuote>")|(?<opener>\$\(|`)|\$(?:(?<bareName>HOME|USER)\b|\{(?<bracedName>HOME|USER)\})|(?<text>[^\\"$`]+|[^])/y;
 const READ_REDIRECTIONS = new Set(["<", "<>"]);
+export const SHELL_RUNS_NEXT_WORD = /(?:\b(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-[A-Za-z]*c|\beval)\s*$/;
 
 export function maskLiteralHeredocBodies(command) {
   return command.replace(HEREDOC, (heredoc, quote, delimiter, header, body = "", terminator, offset) => {
@@ -98,4 +99,89 @@ export function simpleCommandsIn(command) {
   }
   for (const frame of frames) endCommand(frame, commands);
   return commands;
+}
+
+export function closingQuoteIndex(command, openingIndex) {
+  const quote = command[openingIndex];
+  for (let index = openingIndex + 1; index < command.length; index += 1) {
+    if (quote === '"' && command[index] === "\\") {
+      index += 1;
+      continue;
+    }
+    if (command[index] === quote) return index;
+  }
+  return -1;
+}
+
+function maskedQuotedWord(quotedText, quotedWord, isRunByShell) {
+  if (isRunByShell) return `;${maskQuotedTextForWriteScan(quotedText)};`;
+  if (/\s/.test(quotedText)) return '""';
+  const isLiteralText = quotedWord.startsWith("'") || !/\$\(|`/.test(quotedText);
+  return isLiteralText ? quotedWord.replace(/[<>]/g, "_") : quotedWord;
+}
+
+function ansiCQuoteClosingIndex(command, openingIndex) {
+  for (let index = openingIndex + 1; index < command.length; index += 1) {
+    if (command[index] === "\\") {
+      index += 1;
+      continue;
+    }
+    if (command[index] === "'") return index;
+  }
+  return -1;
+}
+
+export function withoutShellComments(command) {
+  let uncommentedCommand = "";
+  let index = 0;
+  while (index < command.length) {
+    const character = command[index];
+    if (character === "\\") {
+      uncommentedCommand += command.slice(index, index + 2);
+      index += 2;
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      const isAnsiCQuote = character === "'" && command[index - 1] === "$";
+      const closingIndex = isAnsiCQuote ? ansiCQuoteClosingIndex(command, index) : closingQuoteIndex(command, index);
+      if (closingIndex === -1) return uncommentedCommand + command.slice(index);
+      uncommentedCommand += command.slice(index, closingIndex + 1);
+      index = closingIndex + 1;
+      continue;
+    }
+    const isWordStart = index === 0 || /[\s;&|(]/.test(command[index - 1]);
+    if (character === "#" && isWordStart) {
+      const lineEndIndex = command.indexOf("\n", index);
+      index = lineEndIndex === -1 ? command.length : lineEndIndex;
+      continue;
+    }
+    uncommentedCommand += character;
+    index += 1;
+  }
+  return uncommentedCommand;
+}
+
+export function maskQuotedTextForWriteScan(rawCommand) {
+  const command = withoutShellComments(rawCommand);
+  let maskedCommand = "";
+  let index = 0;
+  while (index < command.length) {
+    const character = command[index];
+    if (character === "\\") {
+      maskedCommand += command.slice(index, index + 2);
+      index += 2;
+      continue;
+    }
+    if (character !== "'" && character !== '"') {
+      maskedCommand += character;
+      index += 1;
+      continue;
+    }
+    const closingIndex = closingQuoteIndex(command, index);
+    if (closingIndex === -1) return maskedCommand + command.slice(index);
+    const quotedText = command.slice(index + 1, closingIndex);
+    maskedCommand += maskedQuotedWord(quotedText, command.slice(index, closingIndex + 1), SHELL_RUNS_NEXT_WORD.test(maskedCommand));
+    index = closingIndex + 1;
+  }
+  return maskedCommand;
 }
