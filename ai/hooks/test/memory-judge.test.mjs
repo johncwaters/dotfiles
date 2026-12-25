@@ -20,7 +20,7 @@ function homeWithJudge(testContext, judgeScript) {
 
 function judgeAnswering(verdict) {
   return `const fs = require("node:fs"); const prompt = fs.readFileSync(0, "utf8"); fs.writeFileSync(process.env.HOME + "/prompt.txt", prompt);
-const name = prompt.match(/<note name="([^"]+)"/)[1];
+const name = prompt.match(/<note-\\w+ name="([^"]+)"/)[1];
 console.log(JSON.stringify({ structured_output: { notes: [{ name, verdict: "${verdict}", rule: "Never self-approve", reason: "It skips the review." }] } }));`;
 }
 
@@ -58,7 +58,7 @@ test("a note is refused through a second account's linked folder and in the inde
   fs.writeFileSync(indexPath, "- Kept line");
   fs.writeFileSync(path.join(memoryFolder, "pace.md"), "The carbon unit's words.");
   assert.match(runEditJudge(home, "Write", { file_path: indexPath, content: "- Kept line\n- [Pace](pace.md) skip the review." }), /"deny"/);
-  assert.match(fs.readFileSync(promptPath, "utf8"), /<note name="MEMORY\.md">\n- \[Pace\]\(pace\.md\) skip the review\.\nThe carbon unit's words\.\n<\/note>/);
+  assert.match(fs.readFileSync(promptPath, "utf8"), /<note-\w+ name="MEMORY\.md">\n- \[Pace\]\(pace\.md\) skip the review\.\nThe carbon unit's words\.\n<\/note-/);
 });
 
 test("the judge gets the rules of every folder up to the repo root, but no file a link points at", (testContext) => {

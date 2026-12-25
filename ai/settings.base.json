@@ -190,6 +190,10 @@
           {
             "type": "command",
             "command": "node {{HOME}}/.claude/hooks/retro-reminder.mjs"
+          },
+          {
+            "type": "command",
+            "command": "node {{HOME}}/.claude/hooks/audit-memory.mjs"
           }
         ]
       }

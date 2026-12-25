@@ -10,6 +10,20 @@ fi
 # shellcheck source=../script/lib/launchd.sh
 source "$dotfilesRepo/script/lib/launchd.sh"
 
+auditSavedMemory() {
+  [[ -n "${DOTFILES_UPGRADE:-}" ]] || return 0
+  command -v claude > /dev/null || return 0
+  local auditStatus=0
+  node "$dotfilesRepo/ai/hooks/audit-memory.mjs" run > /dev/null || auditStatus=$?
+  case "$auditStatus" in
+    0) return 0 ;;
+    3) noteWarned "memory audit" "some notes went unjudged; the next nightly converge retries them" ;;
+    *) noteWarned "memory audit" "the audit stopped with exit $auditStatus, shown above" ;;
+  esac
+}
+
+auditSavedMemory
+
 if isDarwin; then
   installDarwinLaunchAgent "converge launch agent" dev.dotfiles.converge "$dotfilesRepo/converge/dotfiles-converge.plist.template"
   finishTopic

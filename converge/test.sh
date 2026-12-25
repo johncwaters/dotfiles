@@ -270,6 +270,20 @@ check "the hand run loads the agent again" \
 check "the hand run clears the owed reload" test ! -e "$launchAgentPending"
 check "the hand run exits clean" test "$handReloadStatus" -eq 0
 
+writeStub node <<'STUB'
+#!/usr/bin/env bash
+printf 'node %s\n' "$*" >> "$DOTFILES_TEST_LOG"
+exit 3
+STUB
+provideCommand node
+writeStub claude <<< '#!/usr/bin/env bash'
+provideCommand claude
+runInstall > /dev/null || true
+check "a converge by hand audits no memory" logLacks 'audit-memory.mjs'
+nightlyOutput="$(runInStubbedSandbox "$sandbox" DOTFILES_UPGRADE=1 DOTFILES_PROFILE=server NO_COLOR=1 bash "$topicDir/install.sh")" || true
+check "the nightly converge audits saved memory" test "$(countLogLines 'ai/hooks/audit-memory.mjs run$')" -eq 1
+check "notes left unjudged are named, not hidden" outputHas "$nightlyOutput" 'some notes went unjudged'
+
 unusableStateHome="$sandbox/unusable-state-home"
 mkdir -p "$unusableStateHome/.local/state" "$unusableStateHome/Library/LaunchAgents"
 ln -s "$testRepoRoot" "$unusableStateHome/.dotfiles"
