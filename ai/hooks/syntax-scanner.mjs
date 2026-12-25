@@ -1,4 +1,4 @@
-import path from "node:path";
+import { extensionOf } from "./judged-code.mjs";
 import { rustNestingNodesIn } from "./rust-syntax.mjs";
 import { hasGeneratedHeader, isGeneratedPath } from "./size-scanner.mjs";
 import { parserFor } from "./syntax-parser.mjs";
@@ -10,41 +10,11 @@ const NESTING_KINDS = ["ternary_expression", "function_declaration", "generator_
 const LANGUAGE_NAME_BY_EXTENSION = {
   ".js": "JavaScript", ".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript",
   ".ts": "TypeScript", ".mts": "TypeScript", ".cts": "TypeScript", ".tsx": "Tsx",
-  ".vue": "TypeScript", ".svelte": "TypeScript", ".astro": "TypeScript", ".rs": "rust",
+  ".rs": "rust",
 };
-const COMPONENT_EXTENSIONS = new Set([".vue", ".svelte", ".astro"]);
-const FRONT_MATTER_RE = /^---\r?\n[\s\S]*?\r?\n(?=---)/;
-const SCRIPT_OPENING_RE = /<script\b[^>]{0,500}>/gi;
-
-export function extensionOf(filePath) {
-  return path.extname(String(filePath)).toLowerCase();
-}
 
 export function languageNameOf(filePath) {
   return LANGUAGE_NAME_BY_EXTENSION[extensionOf(filePath)];
-}
-
-function scriptRangesIn(source, extension) {
-  const frontMatter = extension === ".astro" ? source.match(FRONT_MATTER_RE)?.[0] : undefined;
-  const ranges = frontMatter ? [{ start: "---".length, end: frontMatter.length }] : [];
-  const closing = /<\/script>/gi;
-  for (const { 0: opening, index } of source.matchAll(SCRIPT_OPENING_RE)) {
-    if (index < (ranges.at(-1)?.end ?? 0)) continue;
-    closing.lastIndex = index + opening.length;
-    const end = closing.exec(source)?.index;
-    if (end === undefined) return ranges;
-    ranges.push({ start: index + opening.length, end });
-  }
-  return ranges;
-}
-
-export function scriptTextIn(source, extension) {
-  if (!COMPONENT_EXTENSIONS.has(extension)) return source;
-  let scriptText = "";
-  for (const { start, end } of scriptRangesIn(source, extension)) {
-    scriptText += source.slice(scriptText.length, start).replace(/[^\n]/g, " ") + source.slice(start, end);
-  }
-  return scriptText;
 }
 
 const parsedRootByText = new Map();
@@ -60,7 +30,7 @@ function parse(languageName, source) {
 export function parsedRootOf(content, filePath) {
   const languageName = languageNameOf(filePath);
   if (!languageName) return null;
-  const source = scriptTextIn(String(content), extensionOf(filePath));
+  const source = String(content);
   const key = `${languageName}\n${source}`;
   if (!parsedRootByText.has(key)) {
     if (parsedRootByText.size >= MOST_PARSED_KEPT) parsedRootByText.delete(parsedRootByText.keys().next().value);

@@ -1,5 +1,6 @@
 import { readGitOutput } from "./git-probes.mjs";
-import { growthBetween, growthReasonLines, GROWTH_RULES } from "./growth-rules.mjs";
+import { growthBetween, growthReasonLines, GROWTH_RULES, judgeFor } from "./growth-rules.mjs";
+import { extensionOf } from "./judged-code.mjs";
 
 const STAMP_RULES = GROWTH_RULES.filter((rule) => !rule.isEditOnly);
 const MAX_SCANNED_FILE_BYTES = 1024 * 1024;
@@ -27,9 +28,9 @@ function readChange(repositoryTop, { repositoryPath, sides }) {
 }
 
 function fileGrowth(rule, { repositoryPath, before, after }) {
-  const syntax = rule.syntaxFor(repositoryPath);
-  if (!syntax) return { added: 0, samples: [] };
-  const { added, samples } = growthBetween(rule, syntax, before, after);
+  const judge = judgeFor(rule, repositoryPath, after || before);
+  if (!judge) return { added: 0, samples: [] };
+  const { added, samples } = growthBetween(judge, before, after);
   return { added, samples: samples.map((sample) => ({ repositoryPath, sample })) };
 }
 
@@ -45,7 +46,7 @@ function ruleGrowth(rule, changes) {
 
 export function grownRules(repositoryTop, beforeTree, afterTree) {
   const changes = changedEntries(repositoryTop, beforeTree, afterTree)
-    .filter(({ repositoryPath }) => STAMP_RULES.some((rule) => rule.syntaxFor(repositoryPath)))
+    .filter(({ repositoryPath }) => extensionOf(repositoryPath) === "" || STAMP_RULES.some((rule) => judgeFor(rule, repositoryPath, "")))
     .flatMap((entry) => readChange(repositoryTop, entry));
   return STAMP_RULES.flatMap((rule) => ruleGrowth(rule, changes));
 }

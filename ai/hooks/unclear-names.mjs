@@ -65,6 +65,13 @@ function isDictatedElsewhere(binding, value) {
   return binding.parent()?.parent()?.kind() === "export_statement" && LITERAL_KINDS.has(value?.kind());
 }
 
+export function fieldNamesIn(content, filePath) {
+  const root = parsedRootOf(content, filePath);
+  const fields = root?.findAll({ rule: { kind: languageNameOf(filePath) === "JavaScript" ? "field_definition" : "public_field_definition" } }) ?? [];
+  return fields.map((field) => field.field("name") ?? field.field("property")).filter(Boolean)
+    .map((nameNode) => ({ name: nameNode.text(), lineIndex: nameNode.range().start.line }));
+}
+
 export function scanUnclearBindingLines(content, filePath) {
   const root = parsedRootOf(content, filePath);
   if (!root) return [];

@@ -218,3 +218,12 @@ test("a review stamp refuses Rust problems the change adds, leaves old ones alon
   assert.equal(unjudged.status, 0, unjudged.stderr);
   assert.match(unjudged.stdout, /Clippy: does not compile, src\/lib\.rs:1/);
 });
+
+test("a review stamp reads the shebang of a script without an extension, test folders included", () => {
+  const owned = makeCommittedRepository(true);
+  fs.mkdirSync(path.join(owned, "e2e"));
+  writeInto(owned, "e2e/deploy", ["#!/usr/bin/env bash", "if ready; then", "  start", "e" + "lse", "  stop", "fi", ""].join("\n"));
+  const refused = stamp(owned);
+  assert.equal(refused.status, 32, refused.stderr);
+  assert.match(refused.stderr, /No-else guard \(e2e\/deploy\)/);
+});

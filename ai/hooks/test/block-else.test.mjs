@@ -99,7 +99,7 @@ for (const scenario of deniedScenarios) {
     assert.ok(decision.permissionDecisionReason.includes(scenario.sample));
     assert.ok(decision.permissionDecisionReason.includes(`adds ${scenario.count ?? 1} net-new else statement(s):`));
     assert.match(decision.permissionDecisionReason, /Fix: invert the condition and return, continue, break, or throw early/);
-    assert.ok(decision.permissionDecisionReason.includes("Ternaries, Rust let-else, one plain Rust if-else value, Python for/while/try/except else, and Ruby begin/rescue else are exempt"));
+    assert.ok(decision.permissionDecisionReason.includes("Ternaries, Rust let-else, one plain Rust if-else value, Python for/while/try/except else, Ruby begin/rescue else, Swift guard, and a Kotlin when branch or value are exempt"));
   });
 }
 

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { elseSyntaxFor } from "./comment-scanner.mjs";
+import { elseSyntaxFor } from "./else-scanner.mjs";
 import { pathInRepositoryOf } from "./repo-ownership.mjs";
 
 export const MAX_FILE_LINES = 500;

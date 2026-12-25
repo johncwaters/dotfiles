@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import { callsInCycles } from "./call-cycles.mjs";
+import { judgedCodeOf, judgedPathOf } from "./judged-code.mjs";
 import { rustRecursiveCallsIn } from "./rust-recursion.mjs";
 import { parserFor } from "./syntax-parser.mjs";
-import { extensionOf, languageNameOf, scriptTextIn } from "./syntax-scanner.mjs";
+import { languageNameOf } from "./syntax-scanner.mjs";
 
 const MAX_FUNCTIONS_PER_FILE = 2000;
 const FUNCTION_KINDS = ["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition"];
@@ -202,12 +203,13 @@ function recursiveCallsIn(root, languageName) {
 }
 
 function scannedFile(filePath) {
-  const languageName = languageNameOf(filePath);
-  if (!languageName) return [];
   try {
+    const source = fs.readFileSync(filePath, "utf8");
+    const languageName = languageNameOf(judgedPathOf(filePath, source));
+    if (!languageName) return [];
     const parse = parserFor(languageName);
     if (!parse) return [{ unread: `the parser for ${languageName} is not installed` }];
-    const syntaxRoot = parse(scriptTextIn(fs.readFileSync(filePath, "utf8"), extensionOf(filePath)));
+    const syntaxRoot = parse(judgedCodeOf(filePath, source));
     const recursiveCalls = languageName === "rust" ? rustRecursiveCallsIn(syntaxRoot, filePath) : recursiveCallsIn(syntaxRoot, languageName);
     return recursiveCalls.map((call) => ({ ...call, path: filePath }));
   } catch (scanError) {

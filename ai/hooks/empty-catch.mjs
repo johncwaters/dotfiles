@@ -1,4 +1,4 @@
-const CATCH_OPENER_RE = /\s*\bcatch\b\s*/y;
+const CATCH_OPENER_RE = /\s*(?:\bon\s+[\w.<>]+\s*(?=\{)|(?:\bon\s+[\w.<>]+\s+)?\bcatch\b\s*)/y;
 const MAX_CATCH_BINDING_LENGTH = 500;
 const EMPTY_BODY = String.raw`\{(?:\s|;|\breturn\b)*\}`;
 const ARROW_HANDLER = String.raw`(?:async\s*)?(?:\([^()]*\)(?:\s*:[^=]{0,80})?|[\w$]+)\s*=>\s*(?:${EMPTY_BODY}|undefined\b|void\s+0\b)`;
@@ -29,13 +29,13 @@ function catchOffsetOfEmptyHandler(code, tryBlockEnd) {
   const openerEnd = matchEndAt(CATCH_OPENER_RE, code, tryBlockEnd);
   const bindingEnd = openerEnd === null ? null : bindingEndAt(code, openerEnd);
   const isEmpty = bindingEnd !== null && matchEndAt(EMPTY_BLOCK_RE, code, bindingEnd) !== null;
-  return isEmpty ? code.indexOf("catch", tryBlockEnd) : null;
+  return isEmpty ? openerEnd - 1 : null;
 }
 
 function emptyCatchBlockOffsetsOf(code) {
   const openBlocks = [];
   const found = [];
-  for (const { 0: token, index } of code.matchAll(/(?<![\w$.])try\s*\{|\{|\}/g)) {
+  for (const { 0: token, index } of code.matchAll(/(?<![\w$.])(?:try|do)\s*\{|\{|\}/g)) {
     if (token !== "}") {
       openBlocks.push(token !== "{");
       continue;

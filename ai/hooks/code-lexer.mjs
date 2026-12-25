@@ -45,16 +45,24 @@ const PYTHON = languageOfTokens([String.raw`(?<comment>#[^\n]*)`, TRIPLE_QUOTED,
 const HASH = languageOfTokens([HASH_AFTER_SPACE, ESCAPED, TRIPLE_QUOTED, PLAIN_QUOTED, ATTACHED_HEREDOC, String.raw`(?<newline>\n)`]);
 const DASH = languageOfTokens([String.raw`(?<comment>--[^\n]*)`, PLAIN_QUOTED, ESCAPED]);
 
-const LANGUAGE_BY_EXTENSION = new Map([
-  ...[".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"].map((extension) => [extension, SCRIPT]),
-  ...[".sh", ".bash", ".zsh"].map((extension) => [extension, SHELL]),
-  [".rs", RUST],
-  [".py", PYTHON],
-]);
-const LANGUAGE_BY_LINE_COMMENT = new Map([["//", SLASH], ["#", HASH], ["--", DASH], [null, STYLE]]);
+const EXTENSIONS_BY_LANGUAGE = [
+  [SCRIPT, [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"]],
+  [SHELL, [".sh", ".bash", ".zsh"]],
+  [RUST, [".rs"]],
+  [PYTHON, [".py", ".gd"]],
+  [SLASH, [".java", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".go", ".swift", ".kt", ".kts", ".scala", ".dart", ".php", ".proto", ".groovy", ".sol"]],
+  [STYLE, [".css", ".scss", ".less"]],
+  [HASH, [".rb", ".fish", ".pl", ".pm", ".r", ".jl", ".tcl", ".nix", ".tf", ".cmake", ".ex", ".exs"]],
+  [DASH, [".sql", ".lua", ".hs", ".elm"]],
+];
+const LANGUAGE_BY_EXTENSION = new Map(EXTENSIONS_BY_LANGUAGE.flatMap(([language, extensions]) => extensions.map((extension) => [extension, language])));
 
-export function languageOf(filePath, lineComment) {
-  return LANGUAGE_BY_EXTENSION.get(path.extname(String(filePath)).toLowerCase()) ?? LANGUAGE_BY_LINE_COMMENT.get(lineComment);
+export function languageOf(filePath) {
+  return LANGUAGE_BY_EXTENSION.get(path.extname(String(filePath)).toLowerCase()) ?? null;
+}
+
+export function isScriptPath(filePath) {
+  return languageOf(filePath) === SCRIPT;
 }
 
 function lineEndsByWord(text) {
@@ -123,14 +131,33 @@ export function* nonCodeSpansOf(text, { codeToken, quotedToken, quote }) {
   }
 }
 
-export function maskNonCode(text, language) {
+export function maskNonCode(text, language, { quoteFill = "_", isKeepingComments = false } = {}) {
   const codeParts = [];
   let codeStart = 0;
   for (const { start, end, isComment } of nonCodeSpansOf(text, language)) {
-    codeParts.push(text.slice(codeStart, start), text.slice(start, end).replace(/[^\n]/g, isComment ? " " : "_"));
+    if (isComment && isKeepingComments) continue;
+    codeParts.push(text.slice(codeStart, start), text.slice(start, end).replace(/[^\n]/g, isComment ? " " : quoteFill));
     codeStart = end;
   }
   return [...codeParts, text.slice(codeStart)].join("");
+}
+
+export function codeLinesOf(text, language) {
+  const shownLines = text.split("\n");
+  return maskNonCode(text, language, { quoteFill: " " }).split("\n")
+    .map((code, index) => ({ line: shownLines[index], code }))
+    .filter(({ code }) => code.trim() !== "");
+}
+
+export function enclosingBracketIndexBefore(code, index, longestLookBack) {
+  let depth = 0;
+  for (let position = index - 1; position >= Math.max(0, index - longestLookBack); position--) {
+    if (")]}".includes(code[position])) depth++;
+    if (!"([{".includes(code[position])) continue;
+    if (depth === 0) return position;
+    depth--;
+  }
+  return -1;
 }
 
 export function shownLineAt(text, index) {

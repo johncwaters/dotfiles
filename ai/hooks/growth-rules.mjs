@@ -1,13 +1,12 @@
 import { commentSyntaxFor, everyCommentLine, scanCommentLines } from "./comment-lines.mjs";
-import {
-  buttonLabelSyntaxFor, commentLinesOnlyInAfter, elseSyntaxFor, scanElseLines,
-  scanStatefulButtonLines, scanSuppressionLines, scanUseEffectLines, statefulButtonReason, suppressionSyntaxFor,
-  useEffectSyntaxFor,
-} from "./comment-scanner.mjs";
+import { buttonLabelSyntaxFor, scanStatefulButtonLines, statefulButtonReason } from "./button-labels.mjs";
+import { elseSyntaxFor, scanElseLines } from "./else-scanner.mjs";
+import { judgedCodeOf, judgedPathOf } from "./judged-code.mjs";
 import { functionSizeSyntaxFor, scanExcessFunctionLines } from "./lint-engines.mjs";
 import { namingSyntaxFor, scanVagueNameLines } from "./name-scanner.mjs";
-import { endlessLoopSyntaxFor, looseTypeSyntaxFor, riskyRustSyntaxFor, scanLooseTypeLines, scanPatternLines } from "./pattern-scanner.mjs";
+import { effectHookSyntaxFor, endlessLoopSyntaxFor, looseTypeSyntaxFor, riskyRustSyntaxFor, scanLooseTypeLines, scanPatternLines } from "./pattern-scanner.mjs";
 import { fileSizeSyntaxFor, scanExcessFileLines } from "./size-scanner.mjs";
+import { scanSuppressionLines, suppressionSyntaxFor } from "./suppression-scanner.mjs";
 import { nestingSyntaxFor, scanNestingLines } from "./syntax-scanner.mjs";
 import { scanTimerLines, timerSyntaxFor } from "./timer-scanner.mjs";
 
@@ -29,15 +28,15 @@ export const GROWTH_RULES = [
     fixLines: [
       "Fix: invert the condition and return, continue, break, or throw early; replace else-if chains with guard clauses, a lookup map, or a switch with early returns.",
       "The happy path runs straight down: if (deck.isEmpty) return; then the work.",
-      "Ternaries, Rust let-else, one plain Rust if-else value, Python for/while/try/except else, and Ruby begin/rescue else are exempt.",
+      "Ternaries, Rust let-else, one plain Rust if-else value, Python for/while/try/except else, Ruby begin/rescue else, Swift guard, and a Kotlin when branch or value are exempt.",
     ],
   },
   {
     name: "useEffect",
     title: "No-useEffect guard",
-    syntaxFor: useEffectSyntaxFor,
-    scanLines: scanUseEffectLines,
-    why: (addedCount) => `it adds ${addedCount} net-new useEffect or useLayoutEffect call(s)`,
+    syntaxFor: effectHookSyntaxFor,
+    scanLines: scanPatternLines,
+    why: (addedCount) => `it adds ${addedCount} net-new effect hook call(s)`,
     fixLines: [
       "Fix: compute derived values during render (useMemo only if measured slow); run side effects in the event handler that causes them; fetch through the app's data layer or loader; subscribe to external stores with useSyncExternalStore; reset state with a key.",
       "Existing calls are not counted; there is no escape comment.",
@@ -48,6 +47,7 @@ export const GROWTH_RULES = [
     title: "Button-label guard",
     syntaxFor: buttonLabelSyntaxFor,
     scanLines: scanStatefulButtonLines,
+    isReadingWholeFile: true,
     showSample: shownButton,
     why: (addedCount) => `it adds ${addedCount} button(s) whose label carries state`,
     fixLines: [
@@ -108,7 +108,7 @@ export const GROWTH_RULES = [
     title: "No-any guard",
     syntaxFor: looseTypeSyntaxFor,
     scanLines: scanLooseTypeLines,
-    why: (addedCount) => `it adds ${addedCount} net-new any type(s), which switch the type checker off for every value they touch`,
+    why: (addedCount) => `it adds ${addedCount} net-new any type(s) or double cast(s) through unknown, which switch the type checker off for every value they touch`,
     fixLines: [
       "Fix: write the real type, a generic parameter, or a Protocol; for a value from outside, take unknown (object in Python) and narrow it with a check or a schema.",
     ],
@@ -150,6 +150,7 @@ export const GROWTH_RULES = [
     title: "File-size guard",
     syntaxFor: fileSizeSyntaxFor,
     scanLines: scanExcessFileLines,
+    isReadingWholeFile: true,
     isJudgedAlone: true,
     hasMeasuredSamples: true,
     why: (addedCount) => `it adds ${addedCount} net-new line(s) past the file limit`,
@@ -163,6 +164,7 @@ export const GROWTH_RULES = [
     title: "Function-size guard",
     syntaxFor: functionSizeSyntaxFor,
     scanLines: scanExcessFunctionLines,
+    isReadingWholeFile: true,
     isJudgedAlone: true,
     isEditOnly: true,
     hasMeasuredSamples: true,
@@ -174,10 +176,26 @@ export const GROWTH_RULES = [
   },
 ];
 
-export function growthBetween(rule, syntax, before, after) {
-  const beforeLines = rule.scanLines(before, syntax);
-  const afterLines = rule.scanLines(after, syntax);
-  const samples = commentLinesOnlyInAfter(rule.scanKnownLines?.(before, syntax) ?? beforeLines, afterLines);
+function linesOnlyInAfter(beforeLines, afterLines) {
+  const unmatchedBefore = new Map();
+  for (const line of beforeLines) unmatchedBefore.set(line, (unmatchedBefore.get(line) ?? 0) + 1);
+  return afterLines.filter((line) => {
+    const remainingCount = unmatchedBefore.get(line) ?? 0;
+    unmatchedBefore.set(line, remainingCount - 1);
+    return remainingCount <= 0;
+  });
+}
+
+export function judgeFor(rule, filePath, wholeContent) {
+  const syntax = rule.syntaxFor(rule.isReadingWholeFile ? filePath : judgedPathOf(filePath, wholeContent));
+  return syntax ? { rule, filePath, syntax } : null;
+}
+
+export function growthBetween({ rule, filePath, syntax }, before, after) {
+  const [judgedBefore, judgedAfter] = rule.isReadingWholeFile ? [before, after] : [before, after].map((content) => judgedCodeOf(filePath, content));
+  const beforeLines = rule.scanLines(judgedBefore, syntax);
+  const afterLines = rule.scanLines(judgedAfter, syntax);
+  const samples = linesOnlyInAfter(rule.scanKnownLines?.(judgedBefore, syntax) ?? beforeLines, afterLines);
   return { added: Math.min(afterLines.length - beforeLines.length, samples.length), samples };
 }
 

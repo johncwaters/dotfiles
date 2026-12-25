@@ -1,13 +1,12 @@
-import path from "node:path";
 import { languageOf, maskNonCode, shownLineAt } from "./code-lexer.mjs";
+import { extensionOf } from "./judged-code.mjs";
 import { hasGeneratedHeader, isGeneratedPath } from "./size-scanner.mjs";
-import { scriptTextIn } from "./syntax-scanner.mjs";
 
 const LONGEST_ARGUMENTS = 600;
 const LONGEST_CONDITION = 400;
 const LONGEST_LOOK_BACK = 1000;
 const LONGEST_WORDS_BEFORE = 80;
-const UNIT_WORDS_RE = /\b\w+\s*:(?!:)|\b(?:const|Duration)\b|\bInstant::now\(\)|\b(?:std|core|tokio|time)(?=\.|::)|(?<=::)(?:from_\w+|new\b)|(?<=\.)(?:Second|(?:Milli|Micro|Nano)second|Minute|Hour)\b/g;
+const UNIT_WORDS_RE = /\b\w+\s*:(?!:)|\b(?:const|Duration)\b|\bInstant::now\(\)|\b(?:std|core|tokio|time)(?=\.|::)|(?<=::)(?:from_\w+|new\b)|(?<=\.)(?:Second|(?:Milli|Micro|Nano)second|Minute|Hour)\b|\bTimeSpan\b|\bchrono\b|\bU?Int(?:64)?(?=\()|(?<=\.)(?:now|From(?:Milliseconds|Microseconds|Seconds|Minutes|Hours|Days|Ticks)|of(?:Nanos|Millis|Seconds|Minutes|Hours|Days))\b|(?:(?<=\.)|(?=\w+\())\b(?:(?:nano|micro|milli)?seconds|minutes|hours)\b/g;
 const UPPERCASE_CONSTANT_RE = /^_*[A-Z][A-Z0-9_]*$/;
 const ZERO_LENGTH_RE = /^(?:0+(?:\.0*)?|[\w:.]*\bZERO)$/;
 const NUMERIC_CONSTANT_RE = /\b(?:const|final)\s+(?:[\w.]+\s+)?(\w+)(?:\s*:\s*\w+)?\s*=\s*([^;\n]{1,120})/g;
@@ -18,7 +17,6 @@ const PROMISE_OPENING_RE = /\bnew\s+Promise(?:<[^()]{0,80}>)?$/;
 const EXECUTOR_RESOLVER_RE = /^\s*(?:async\s+)?(?:function\b\s*)?\(?\s*([\w$]+)/;
 const CLOCK_RE = /\b(?:Date|performance|DateTime|Instant|SystemTime|Clock)(?:\.|::)now\(|\bnew\s+Date\(\s*\)|\bprocess\.hrtime\b|\b(?:time|loop)\.time(?:_ns)?\(|\b(?:monotonic|perf_counter)(?:_ns)?\(|\b(?:datetime|timezone)\.(?:now|utcnow)\(|\btime\.(?:Now|Since|Until)\(|\.elapsed(?:\(|Milliseconds|Microseconds)|\b(?:EPOCH)?SECONDS\b|\bdate\s+(?:-u\s+)?["'_]?\+/;
 const SHELL_LENGTH_RE = /^["']?(?:(?<number>\d*\.?\d+)[smhd]?|\$\{?(?<variable>[A-Z_][A-Z0-9_]*)\}?)["']?(?=[\s;&|)]|$)/;
-const SHELL_SHEBANG_RE = /^#!.*\b(?:ba|z|k|da)?sh\b/;
 
 const parenthesisedHeader = (code, start) => {
   const opening = /^\s*(?:await\s*)?\(/.exec(code.slice(start, start + LONGEST_WORDS_BEFORE));
@@ -38,20 +36,23 @@ const shellHeader = (code, start) => /^[^]*?(?=[;\n]\s*do\b)/.exec(code.slice(st
 
 const SCRIPT = {
   timers: /(?<![\w$.])(?:(?:window|globalThis|global|self|timers|timersPromises)\.)?set(?:Timeout|Interval)\s*(?:<[^<>()]*>)?\(/g,
-  sleeps: /(?<![\w$])(?:sleep|waitForTimeout|(?<delay>delay))\(|\bawait\s+(?!(?:window|globalThis|global|self|timers|timersPromises)\.)\w+\.setTimeout\(/g,
+  sleeps: /(?<![\w$])(?:sleep|waitForTimeout|cy\.wait|(?<delay>delay))\(|\bawait\s+(?!(?:window|globalThis|global|self|timers|timersPromises)\.)\w+\.setTimeout\(/g,
   loops: /\b(?:while|for)\b/g,
   headerAt: parenthesisedHeader,
   isTimerAllowed: isComputedWait,
 };
 const SHELL = { hasShellSleeps: true, loops: /(?<![\w$-])(?:while|until|for)(?=[ \t])/g, headerAt: shellHeader };
 const RULES_BY_EXTENSION = new Map([
-  ...[".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro"].map((extension) => [extension, { ...SCRIPT, extension, languagePath: "script.ts" }]),
+  ...[".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"].map((extension) => [extension, SCRIPT]),
   ...[".sh", ".bash", ".zsh"].map((extension) => [extension, SHELL]),
-  ["", { ...SHELL, needsShebang: true, languagePath: "script.sh" }],
   [".py", { timers: /\bthreading\.Timer\(|\.call_(?:later|at)\(/g, importedTimers: /(?<![\w.])Timer\(/g, timerImport: /^[ \t]*from[ \t]+threading[ \t]+import\b[^\n]*\bTimer\b/m, sleeps: /(?<!\bdef\s)\bsleep\(/g, loops: /\bwhile\b/g, headerAt: headerUntil(":") }],
   [".rs", { timers: /\btime::interval(?:_at)?\(|(?<![\w.:])interval(?:_at)?\((?=\s*(?:\w+::)*Duration::)/g, sleeps: /(?<!\bfn\s)\bsleep(?:_until)?\(/g, loops: /\bwhile\b/g, headerAt: headerUntil("{") }],
-  [".go", { timers: /\btime\.(?:AfterFunc|NewTicker|Tick)\(/g, sleeps: /\btime\.Sleep\(|(?<=^[ \t]{0,40})<-time\.After\(/gm, loops: /\bfor\b/g, headerAt: headerUntil("{") }],
+  [".go", { timers: /\btime\.(?:AfterFunc|NewTicker|Tick)\(/g, sleeps: /\btime\.Sleep\(|(?<=(?:^|[{;])[ \t]{0,40})<-time\.After\(/gm, loops: /\bfor\b/g, headerAt: headerUntil("{") }],
   [".dart", { timers: /(?<![\w.])(?:async\.)?Timer(?:\.periodic)?\(/g, sleeps: /\bFuture(?:<[^<>()]*>)?\.delayed\(|(?<![\w.])sleep\(/g, loops: /\b(?:while|for)\b/g, headerAt: parenthesisedHeader }],
+  ...[".kt", ".kts"].map((extension) => [extension, { sleeps: /\b(?:Thread|TimeUnit\.\w+)\.sleep\(|(?<![\w.]|\bfun\s)delay\(/g, loops: /\b(?:while|for)\b/g, headerAt: parenthesisedHeader }]),
+  [".swift", { timers: /\bTimer\.(?:scheduledTimer|publish)\(|\.asyncAfter\(/g, sleeps: /\b(?:Thread|Task)\.sleep\(/g, loops: /\b(?:while|for)\b/g, headerAt: headerUntil("{") }],
+  [".gd", { timers: /\bcreate_timer\(|\bTimer\.new\(/g, sleeps: /\bOS\.delay_[mu]sec\(/g, loops: /\bwhile\b/g, headerAt: headerUntil(":") }],
+  ...[".java", ".cs", ".c", ".h", ".cc", ".cpp", ".hpp"].map((extension) => [extension, { sleeps: /\b(?:Thread|TimeUnit\.\w+)\.[sS]leep\(|\bTask\.Delay\(|(?<![\w.:]|\bint\s)u?sleep\(|\bsleep_for\(/g, loops: /\b(?:while|for)\b/g, headerAt: parenthesisedHeader }]),
 ]);
 const SHELL_COMMAND_START = "(?:^|[\n;&|({!)]|\\b(?:do|then|else|if|while|until|exec|command|time))[ \t]{0,80}";
 const SHELL_SLEEP_RE = new RegExp(`(?<=${SHELL_COMMAND_START})sleep[ \t]+`, "g");
@@ -146,15 +147,13 @@ function readsClock(text, { index, 0: keyword }, headerAt) {
 }
 
 export function timerSyntaxFor(filePath) {
-  const extension = path.extname(String(filePath)).toLowerCase();
-  const rules = RULES_BY_EXTENSION.get(extension);
-  if (!rules || isGeneratedPath(filePath)) return null;
-  return { ...rules, language: languageOf(rules.languagePath ?? filePath, "//") };
+  const rules = RULES_BY_EXTENSION.get(extensionOf(filePath));
+  return rules && !isGeneratedPath(filePath) ? { ...rules, language: languageOf(filePath) } : null;
 }
 
 export function scanTimerLines(content, syntax) {
-  const source = scriptTextIn(String(content), syntax.extension);
-  if (hasGeneratedHeader(source) || (syntax.needsShebang && !SHELL_SHEBANG_RE.test(source))) return [];
+  const source = String(content);
+  if (hasGeneratedHeader(source)) return [];
   const code = maskNonCode(source, syntax.language);
   const constantNames = constantNamesIn(code);
   const matchesOf = (pattern) => (pattern ? [...code.matchAll(pattern)] : []);

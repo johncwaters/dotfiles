@@ -1,6 +1,5 @@
 import path from "node:path";
-import { syntaxFor } from "./comment-scanner.mjs";
-import { languageOf, nonCodeSpansOf } from "./code-lexer.mjs";
+import { isScriptPath, languageOf, nonCodeSpansOf } from "./code-lexer.mjs";
 import { hasGeneratedHeader, isGeneratedPath } from "./size-scanner.mjs";
 
 const JSDOC_TAG_RE =
@@ -53,12 +52,12 @@ const LICENCE_WORDING_RE = /copyright|licen[sc]e|all rights reserved|warrant(?:y
 const BEFORE_FIRST_COMMENT_RE = /^(?:#![^\n]*\n)?(?:<\?php)?\s*$/;
 
 export function commentSyntaxFor(filePath) {
-  const syntax = syntaxFor(filePath);
-  if (!syntax || isGeneratedPath(filePath)) return null;
+  const language = languageOf(filePath);
+  if (!language || isGeneratedPath(filePath)) return null;
   const extension = path.extname(filePath).toLowerCase();
   return {
-    ...syntax,
-    language: languageOf(filePath, syntax.line),
+    language,
+    allowsToolPragmas: isScriptPath(filePath),
     isGo: extension === ".go",
     directives: TOOL_DIRECTIVES.filter(([readIn]) => readIn === ANY_EXTENSION || readIn === extension).map(([, pattern]) => pattern),
     sections: TOOL_SECTIONS.filter((section) => section.path.test(filePath)),
