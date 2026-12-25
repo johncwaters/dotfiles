@@ -12,6 +12,7 @@ source "$dotfilesRepo/packages/lib.sh"
 source "$dotfilesRepo/script/lib/apt.sh"
 # shellcheck source=./flatpak.sh
 source "$dotfilesRepo/packages/flatpak.sh"
+source "$dotfilesRepo/packages/system-node.sh"
 
 packagesDirectory="$dotfilesRepo/packages"
 minimumClaudeCodeVersion=2.1.284
@@ -88,81 +89,6 @@ reportGithubAuthStatus() {
     return 0
   fi
   noteWarned "GitHub auth" "run gh auth login"
-}
-
-# The PATH this converge inherited is the one later topics and open sessions use, so system node stays until that PATH already finds mise's.
-miseNodeServesThisPath() {
-  local miseNodeShim="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims/node"
-  [[ "$inheritedNodePath" == "$miseNodeShim" ]] && (cd -- "$HOME" && "$miseNodeShim" -v) >/dev/null 2>&1
-}
-
-retireHomebrewNode() {
-  local brewCommand
-  local uninstallOutput
-  brewCommand="$(brewCommandPath)" || return 0
-  "$brewCommand" list --formula node >/dev/null 2>&1 || return 0
-  noteStarting "Homebrew node" "brew uninstall node"
-  if uninstallOutput="$("$brewCommand" uninstall node 2>&1)"; then
-    noteApplied "Homebrew node" "removed, mise serves node"
-    return 0
-  fi
-  if grep -q 'Refusing to uninstall' <<< "$uninstallOutput"; then
-    notePresent "Homebrew node" "kept, other formulas depend on it"
-    return 0
-  fi
-  noteWarned "Homebrew node" "brew uninstall failed: ${uninstallOutput##*$'\n'}"
-}
-
-nodeSourceAptFiles() {
-  local candidatePath
-  local signingKeyPath
-  for candidatePath in "$(aptSourcesDirectory)/nodesource.list" "$(aptSourcesDirectory)/nodesource.sources"; do
-    [[ -e "$candidatePath" ]] || continue
-    printf '%s\n' "$candidatePath"
-    signingKeyPath="$(grep -oiE 'signed-by[:=] *[^] ]*nodesource\.gpg' "$candidatePath" | sed -E 's/^[^:=]*[:=] *//' | head -n 1)"
-    [[ -n "$signingKeyPath" && -e "$signingKeyPath" ]] && printf '%s\n' "$signingKeyPath"
-  done
-  for candidatePath in "$(aptKeyringsDirectory)/nodesource.gpg" "$(aptPreferencesDirectory)/nodejs"; do
-    [[ -e "$candidatePath" ]] && printf '%s\n' "$candidatePath"
-  done
-  return 0
-}
-
-retireNodeSourceNode() {
-  local nodejsPackage
-  local leftoverFiles=()
-  local removalLog
-  nodejsPackage="$(dpkg-query -W -f='${Status}\t${Version}' nodejs 2>/dev/null)" || nodejsPackage=""
-  [[ "$nodejsPackage" == "install ok installed"*nodesource* ]] || nodejsPackage=""
-  mapfile -t leftoverFiles < <(nodeSourceAptFiles)
-  [[ -n "$nodejsPackage" || ${#leftoverFiles[@]} -gt 0 ]] || return 0
-  if ! canInstallSystemPackages; then
-    noteWarned "NodeSource node" "apt-get needs root or sudo to retire it"
-    return 0
-  fi
-  removalLog="$(mktemp "${TMPDIR:-/tmp}/dotfiles-nodesource-removal.XXXXXX")"
-  noteStarting "NodeSource node" "apt-get remove nodejs"
-  if [[ -n "$nodejsPackage" ]] && ! removeAptPackageWithoutDependents nodejs "$removalLog"; then
-    noteWarned "NodeSource node" "kept: $(lastLogLine "$removalLog")"
-    rm -f -- "$removalLog"
-    return 0
-  fi
-  rm -f -- "$removalLog"
-  if ((${#leftoverFiles[@]} > 0)) && ! runPackageManagerCommand rm -f -- "${leftoverFiles[@]}"; then
-    noteWarned "NodeSource node" "could not remove its apt source"
-    return 0
-  fi
-  forgetPackageIndexRefresh
-  noteApplied "NodeSource node" "removed with its apt source, mise serves node"
-}
-
-retireSystemNode() {
-  local manager
-  miseNodeServesThisPath || return 0
-  manager="$(detectPackageManager)" || return 0
-  [[ "$manager" == brew ]] && retireHomebrewNode
-  [[ "$manager" == apt-get ]] && retireNodeSourceNode
-  return 0
 }
 
 installClaudeCode() {

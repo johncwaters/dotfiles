@@ -29,7 +29,7 @@ coreUtilities=(
   od tee expr sleep printf test
 )
 linkCoreUtilities "${coreUtilities[@]}"
-ln -s "$(type -P node)" "$coreBin/node-runtime"
+ln -s "$(node -p process.execPath)" "$coreBin/node-runtime"
 
 writeAptStubThatInstallsMappedCommands
 
@@ -399,6 +399,8 @@ runInstall() {
     DOTFILES_APT_PREFERENCES_PATH="$sandbox/etc/apt/preferences.d" \
     DOTFILES_APT_CONF_PATH="$sandbox/etc/apt/apt.conf.d" \
     DOTFILES_APT_KEYRINGS_PATH="$sandbox/etc/apt/keyrings" \
+    DOTFILES_SYSTEM_NODE_PATH="$sandbox/usr/bin/node" \
+    DOTFILES_SYSTEMD_RUNTIME_PATH="$sandbox/run/systemd/system" \
     DOTFILES_PROFILE="${1:-personal}" \
     DOTFILES_TEST_BASH_COMPLETION_PATH="$stubBin/bash_completion" \
     NO_COLOR=1 \
@@ -600,7 +602,11 @@ check "pyyaml retry uses noninteractive pip" \
   logHas "pip install --quiet --no-input --user --break-system-packages pyyaml"
 
 check "no command was refused for reaching outside the stubs" logLacks "sudo refused"
-check "systemd is never touched" logLacks "systemctl "
+systemctlOnlyRead() {
+  ! grep '^systemctl ' "$commandLog" | grep -qvE '^systemctl (--user )?show '
+}
+
+check "systemd is only ever read" systemctlOnlyRead
 check "dpkg is never driven directly" logLacks "dpkg "
 
 check "the real ~/.bashrc is untouched" test "$realBashrcBefore" = "$(realBashrcFingerprint)"
@@ -913,5 +919,6 @@ check "version comparison rejects an unreadable version" versionIsBelowFloor unk
 check "version comparison rejects an empty version" versionIsBelowFloor '' 2.1.284
 
 source "$topicDir/flatpak-exports-test.sh"
+source "$topicDir/system-node-test.sh"
 
 reportTopicResults "packages"
