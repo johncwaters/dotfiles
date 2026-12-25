@@ -64,8 +64,7 @@ Never write `useEffect` or `useLayoutEffect`: derive during render, act in the e
 </code_style_no_use_effect>
 
 <code_style_comments>
-Write no comments; put the reason in a name. Sole exception: one line whose deletion would invite a wrong future edit, citing an upstream issue, spec, incident, or cross-file invariant the code cannot show. Never restate code, narrate an edit, add banners, changelogs, commented-out code, or TODO essays. Test intent lives in the test name; doc comments only where repo tooling enforces them.
-This binds in every repo.
+Write no comments in any repo, be it restated code, edit narration, banner, changelog, commented-out code, or TODO; put the reason in a name. Sole exception: one line whose deletion would invite a wrong future edit, citing an upstream issue, spec, incident, or cross-file invariant the code cannot show. Test intent lives in the test name; doc comments only where repo tooling enforces them.
 </code_style_comments>
 
 <code_style_naming>
