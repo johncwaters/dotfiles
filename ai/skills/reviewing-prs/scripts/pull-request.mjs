@@ -96,8 +96,10 @@ function anchorPathOf({ file, line, side }, { baseSha, headSha, repoPath }, rena
 function wordedFindings(findings, folder, isReworded) {
   return findings.map((finding, index) => {
     const wordingFile = path.join(folder, `finding-${index + 1}.md`);
-    if (!isReworded) fs.writeFileSync(wordingFile, `${finding.body}\n`);
-    return { ...finding, wordingFile, body: fs.readFileSync(wordingFile, "utf8").trim() };
+    if (!isReworded || !fs.existsSync(wordingFile)) fs.writeFileSync(wordingFile, `${finding.body}\n`);
+    const body = fs.readFileSync(wordingFile, "utf8").trim();
+    if (!body) throw new Error(`${wordingFile} is empty: write the finding's wording there`);
+    return { ...finding, wordingFile, body, isChanged: body !== finding.body.trim() };
   });
 }
 
@@ -133,7 +135,8 @@ function draftReview(pullFile, reviewFile, { degraded, reworded }) {
   const rankOf = ({ disposition, severity }) => (disposition === "NIT" ? "NIT" : severity);
   const counts = SEVERITIES.map((rank) => `${findings.filter((finding) => rankOf(finding) === rank).length} ${rank}`);
   console.log(`${payload.event}, ${payload.comments.length} inline + ${findings.length - payload.comments.length} in review body. Findings: ${counts.join(", ")}`);
-  for (const { disposition, wordingFile } of findings) if (disposition === "AMBIGUOUS") console.log(`AMBIGUOUS, check it asks an open question with both readings stated: ${wordingFile}`);
+  const numbersWhere = (isMatch) => findings.flatMap((finding, index) => (isMatch(finding) ? [index + 1] : [])).join(", ") || "none";
+  if (findings.length > 0) console.log(`Reworded findings: ${numbersWhere(({ isChanged }) => isChanged)}. The rest keep their REVIEW_FILE wording. AMBIGUOUS, each to ask an open question with both readings stated: ${numbersWhere(({ disposition }) => disposition === "AMBIGUOUS")}`);
   const lint = findings.length > 0 ? spawnSync(process.execPath, [DRAFT_LINTER, "--longform", ...findings.map((finding) => finding.wordingFile)], { encoding: "utf8" }) : { status: 0 };
   if (lint.status !== 0) throw new Error(`${lint.stdout}${lint.stderr}Edit the finding files, then rerun with --reworded.`);
   console.log(`Post with:\n${postCommand(pull, "reviews", bodyFile)}`);

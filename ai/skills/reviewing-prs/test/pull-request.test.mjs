@@ -82,6 +82,14 @@ test("a finding keeps its side, and one the diff cannot anchor stays in the revi
   assert.deepEqual(payload.comments.map(({ path: file, line, side }) => [file, line, side]), [["a.txt", 2, "LEFT"]]);
   assert.match(payload.comments[0].body, /^\*\*\[lane\] MEDIUM\*\*\n\nLine 2 \| is wrong\.\n\n<sub>/);
   assert.match(payload.body, /`a\.txt:40` Line 40 \| is wrong\.\n\n- .*Line general \| is wrong\.\n\nSee inline comments\./);
+  const folder = path.dirname(pull.pullFile);
+  fs.rmSync(path.join(folder, "finding-1.md"));
+  fs.writeFileSync(path.join(folder, "finding-2.md"), "Is this row meant to go?\n");
+  const reworded = runScript("reviewer", "draft", pull.pullFile, path.join(folder, "..", "review.txt"), "--degraded", "none", "--reworded");
+  assert.match(reworded.stdout, /^Reworded findings: 2\. /m);
+  const rewordedPayload = JSON.parse(fs.readFileSync(path.join(folder, "body.json"), "utf8"));
+  assert.equal(rewordedPayload.comments[0].body, payload.comments[0].body);
+  assert.match(rewordedPayload.body, /`a\.txt:40` Is this row meant to go\?\n/);
   const commands = runScript("reviewer", "split", pull.pullFile).stdout.trim().split("\n");
   assert.deepEqual(commands.map((command) => command.match(/pulls\/7\/(\w+)/)[1]), ["comments", "reviews"]);
 });
