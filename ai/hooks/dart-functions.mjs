@@ -8,7 +8,7 @@ const CONTROL_BLOCK_RE = new RegExp(String.raw`(?:\b(?:else|try|finally|do)|\bon
 const CONTINUED_STATEMENT_RE = new RegExp(String.raw`^\s*(?:[;,.)\]?:]|(?:else|catch|on|finally|while)\b)`);
 const BODY_MARKER_RE = /\b(?:async|sync)\*?$/;
 const INITIALIZER_RE = /\)\s{0,80}:\s{0,80}(?:super|this|assert|[_a-z]\w*\s{0,80}=)[^;{}]*$/;
-const NAME_BEFORE_RE = /(?:^|[^\w$.])((?:[\w$]+\.)?[\w$]+)(?:<[^()]{0,200}>)?$/;
+const NAME_BEFORE_RE = /(?:^|[^\w$.])((?:[\w$]+\.)?[\w$]+)(?:<(?:[^()<>]|<(?:[^()<>]|<[^()<>]*>)*>)*>)?$/;
 const GETTER_NAME_RE = /\bget\s{1,80}([\w$]+)$/;
 const BRANCH_RE = /\b(?:if|for|while|case|catch)\b|&&|\|\||\?\?|\s\?\s/g;
 const DECLARATION_RE = /^\s*(?:(?:late\s+)?(?:final|var|const)\b|[\w$.]+(?:<[^;=]{0,200}>)?\??\s+[\w$]+\s*(?:=|;|$))/;

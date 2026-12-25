@@ -219,6 +219,57 @@ test("a review stamp refuses Rust problems the change adds, leaves old ones alon
   assert.match(unjudged.stdout, /Clippy: does not compile, src\/lib\.rs:1/);
 });
 
+const RECURSIVE_GO = "package decks\n\nfunc even(count int) bool { return odd(count - 1) }\nfunc odd(count int) bool { return even(count - 1) }\n\nfunc (tree *Tree[K]) visit(node *Node) {\n\tfor _, child := range node.children {\n\t\ttree.visit(child)\n\t}\n}\n\nfunc run(root *Node) {\n\tvar walk func(*Node)\n\twalk = func(node *Node) { walk(node.next) }\n\twalk(root)\n}\n";
+const DELEGATING_GO = "package decks\n\nfunc (server *Server) Close() { server.inner.Close() }\nfunc (client *Client) poll() { go client.poll() }\nfunc open(dial func()) { open := dial; open() }\nfunc (client *Client) schedule() { client.cron.AddFunc(client.nextRun(), func() { client.schedule() }) }\nfunc (pool *Pool) Stop() {\n\tfor _, pool := range pool.members {\n\t\tpool.Stop()\n\t}\n}\n";
+const RECURSIVE_DART = "int depth(Node node) => node.children.map((child) => depth(child)).fold(0, max);\n\nclass Tree {\n  void visit(Node node) { _enter(node); }\n  void _enter(Node node) { this.visit(node); }\n}\n";
+const DELEGATING_DART = "class DeckState extends State<Deck> {\n  @override\n  void dispose() { controller.dispose(); super.dispose(); }\n  Future<void> _open() async {\n    await showDialog(builder: (_) => Button(onPressed: () { _open(); }));\n  }\n  Deck copyWith(int size) => Deck(size);\n  static _Page<T> _pageOf<T>(T value) => _Page<T>(value);\n  Future<void> _poll() async {\n    await _refresh();\n    _poll();\n  }\n}\n\nvoid close(Database database) {\n  final (open, close) = handlersOf(database);\n  open(database);\n  close(database);\n}\n";
+const PASSED_ON_DART = "class Tree {\n  static int depth(Node node) => switch (node) { Leaf() => 1, Branch(:final left) => 1 + Tree.depth(left) };\n  void visit(Node node) { node.children.forEach(visit); }\n  String render(Node node) => '(${render(node.left)})';\n}\n";
+const ENDLESS_RETRY = "export async function deliver(): Promise<void> {\n  let isSent = false;\n  while (!isSent) {\n    try {\n      await send();\n      isSent = true;\n    } catch (error) {\n      report(error);\n    }\n  }\n}\n";
+const ENDLESS_PYTHON_RETRY = "from collections.abc import Callable\n\n\ndef deliver(send: Callable[[], None]) -> None:\n    is_sent = False\n    while not is_sent:\n        try:\n            send()\n            is_sent = True\n        except OSError as error:\n            print(error)\n";
+
+test("a review stamp refuses recursion in Go and Dart, and passes delegation, callbacks, and new goroutines", () => {
+  const foreign = makeCommittedRepository(false);
+  writeInto(foreign, "server.go", DELEGATING_GO);
+  writeInto(foreign, "deck_state.dart", DELEGATING_DART);
+  writeInto(foreign, "tree.pb.go", RECURSIVE_GO);
+  writeInto(foreign, "tree.g.dart", RECURSIVE_DART);
+  const passed = stamp(foreign);
+  assert.equal(passed.status, 0, passed.stderr);
+  assert.deepEqual(JSON.parse(passed.stdout).preexistingFailures, []);
+
+  writeInto(foreign, "tree.go", RECURSIVE_GO);
+  writeInto(foreign, "tree.dart", RECURSIVE_DART);
+  const refused = stamp(foreign);
+  assert.equal(refused.status, 32, refused.stderr);
+  for (const expectedText of ["tree.go:3 even calls odd", "tree.go:8 visit calls itself", "tree.go:14 walk calls itself", "tree.dart:1 depth calls itself", "7 net-new house(no-recursion)"]) {
+    assert.ok(refused.stderr.includes(expectedText), `${expectedText} missing from ${refused.stderr}`);
+  }
+
+  const indirect = makeCommittedRepository(false);
+  writeInto(indirect, "tree.dart", PASSED_ON_DART);
+  assert.match(stamp(indirect).stderr, /3 net-new house\(no-recursion\).*tree\.dart:2 depth calls itself.*tree\.dart:3 visit calls itself.*tree\.dart:4 render calls itself/s);
+});
+
+test("a review stamp refuses a loop that only a successful try can end, and passes one with a cap or a way out", () => {
+  const foreign = makeCommittedRepository(false);
+  writeInto(foreign, "capped.ts", ENDLESS_RETRY.replace("(!isSent)", "(!isSent && attempts < 5)").replace("report(error);", "report(error);\n      attempts += 1;"));
+  writeInto(foreign, "raising.ts", ENDLESS_RETRY.replace("report(error)", "if (attempts > 3) throw error"));
+  writeInto(foreign, "capped_inside.ts", ENDLESS_RETRY.replace("await send();", "attempts += 1;\n      if (attempts > 5) return;\n      await send();"));
+  writeInto(foreign, "commands.ts", ENDLESS_RETRY.replaceAll("isSent", "isOpen").replace("isOpen = false", "isOpen = true").replace("(!isOpen)", "(isOpen)").replace("await send();\n      isOpen = true;", "const command = await read();\n      if (command === \"quit\") isOpen = false;\n      await run(command);"));
+  writeInto(foreign, "capped_inside.py", ENDLESS_PYTHON_RETRY.replace("is_sent = False\n", "is_sent = False\n    attempts = 0\n").replace("            send()\n", "            attempts += 1\n            if attempts > 5:\n                return\n            send()\n"));
+  writeInto(foreign, "raising.py", ENDLESS_PYTHON_RETRY.replace("print(error)", "raise ConnectionError from error"));
+  const passed = stamp(foreign);
+  assert.equal(passed.status, 0, passed.stderr);
+
+  writeInto(foreign, "deliver.ts", ENDLESS_RETRY);
+  writeInto(foreign, "deliver.py", ENDLESS_PYTHON_RETRY);
+  writeInto(foreign, "assigned_first.ts", ENDLESS_RETRY.replace("await send();\n      isSent = true;", "isSent = await send();\n      report(isSent);"));
+  writeInto(foreign, "inner_break.py", ENDLESS_PYTHON_RETRY.replace("print(error)", "for attempt in range(3):\n                print(error, attempt)\n                break"));
+  const refused = stamp(foreign);
+  assert.equal(refused.status, 32, refused.stderr);
+  for (const expectedText of ["house(no-uncapped-retry)", "deliver.ts:3", "deliver.py:6", "assigned_first.ts:3", "inner_break.py:6"]) assert.ok(refused.stderr.includes(expectedText), `${expectedText} missing from ${refused.stderr}`);
+});
+
 test("a review stamp reads the shebang of a script without an extension, test folders included", () => {
   const owned = makeCommittedRepository(true);
   fs.mkdirSync(path.join(owned, "e2e"));

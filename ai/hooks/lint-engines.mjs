@@ -4,7 +4,7 @@ import path from "node:path";
 import { clippyRuns } from "./clippy-engine.mjs";
 import { explanationLineOf, runEngine, STOPPABLE_TREE_COMMAND } from "./engine-process.mjs";
 import { extensionOf, judgedPathOf } from "./judged-code.mjs";
-import { hasGeneratedHeader, isSizeExemptPath, isTestPath, lineCountOf } from "./size-scanner.mjs";
+import { hasGeneratedHeader, isGeneratedPath, isSizeExemptPath, isTestPath, lineCountOf } from "./size-scanner.mjs";
 import { biomeCmd, miseDataDirectory, npmGlobalRoots, pythonBin, pythonToolCommand } from "./validate-file.mjs";
 
 const RULE_DIRECTORY = path.join(import.meta.dirname, "..", "lint");
@@ -16,6 +16,9 @@ const TYPED_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
 const PYTHON_EXTENSIONS = new Set([".py"]);
 const SHELL_EXTENSIONS = new Set([".sh", ".bash"]);
 const RUST_EXTENSIONS = new Set([".rs"]);
+const GO_EXTENSIONS = new Set([".go"]);
+const DART_EXTENSIONS = new Set([".dart"]);
+const STAMP_ONLY_EXTENSIONS = new Set(["", ...SHELL_EXTENSIONS, ...RUST_EXTENSIONS, ...GO_EXTENSIONS, ...DART_EXTENSIONS]);
 const SHELL_CODES_NEEDING_OTHER_FILES = ["SC1090", "SC1091", "SC2034", "SC2148", "SC2153", "SC2154", "SC2317", "SC2329"];
 const SHELL_CODES_GUESSING_INTENT = ["SC2016"];
 const SHELL_PARSE_CODES = new Set([1072, 1073]);
@@ -59,7 +62,7 @@ export function isLintablePath(filePath) {
 }
 
 export function isStampLintedPath(filePath) {
-  return isLintablePath(filePath) || extensionOf(filePath) === "" || hasExtension(filePath, SHELL_EXTENSIONS) || hasExtension(filePath, RUST_EXTENSIONS);
+  return isLintablePath(filePath) || STAMP_ONLY_EXTENSIONS.has(extensionOf(filePath));
 }
 
 function hasAnyFile(root, fileNames) {
@@ -264,13 +267,14 @@ function recursionRun({ root, timeoutMs }, engine, interpreter, scannerName, fil
 }
 
 function recursionRuns(request, files) {
-  const scriptFiles = presentPaths(request.root, files.filter((filePath) => hasExtension(filePath, SCRIPT_EXTENSIONS)));
-  const rustFiles = presentPaths(request.root, files.filter((filePath) => hasExtension(filePath, RUST_EXTENSIONS)));
-  const pythonFiles = presentPaths(request.root, files.filter((filePath) => hasExtension(filePath, PYTHON_EXTENSIONS)));
+  const filesWith = (extensions) => presentPaths(request.root, files.filter((filePath) => hasExtension(filePath, extensions)));
+  const isAuthored = (filePath) => !isGeneratedPath(filePath) && !hasGeneratedHeader(fs.readFileSync(path.join(request.root, filePath), "utf8"));
   return [
-    recursionRun(request, "Recursion scan", [process.execPath], "recursion-scanner.mjs", scriptFiles),
-    recursionRun(request, "Rust recursion scan", [process.execPath], "recursion-scanner.mjs", rustFiles),
-    recursionRun(request, "Python scan", [pythonBin(), "-I"], "recursion-scanner.py", pythonFiles),
+    recursionRun(request, "Recursion scan", [process.execPath], "recursion-scanner.mjs", filesWith(SCRIPT_EXTENSIONS)),
+    recursionRun(request, "Rust recursion scan", [process.execPath], "recursion-scanner.mjs", filesWith(RUST_EXTENSIONS)),
+    recursionRun(request, "Go recursion scan", [process.execPath], "recursion-scanner.mjs", filesWith(GO_EXTENSIONS).filter(isAuthored)),
+    recursionRun(request, "Dart recursion scan", [process.execPath], "recursion-scanner.mjs", filesWith(DART_EXTENSIONS).filter(isAuthored)),
+    recursionRun(request, "Python scan", [pythonBin(), "-I"], "recursion-scanner.py", filesWith(PYTHON_EXTENSIONS)),
   ];
 }
 

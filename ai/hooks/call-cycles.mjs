@@ -1,13 +1,37 @@
-function reachableFrom(startId, targetIdsByCaller) {
-  const reached = new Set();
-  const pending = [...(targetIdsByCaller.get(startId) ?? [])];
-  while (pending.length > 0) {
-    const nextId = pending.pop();
-    if (reached.has(nextId)) continue;
-    reached.add(nextId);
-    pending.push(...(targetIdsByCaller.get(nextId) ?? []));
+function groupedIds(calls, fromKey, toKey) {
+  return new Map([...Map.groupBy(calls, (call) => call[fromKey])].map(([id, group]) => [id, group.map((call) => call[toKey])]));
+}
+
+function finishOrderOf(targetIdsByCaller) {
+  const seenIds = new Set();
+  const finishedIds = [];
+  for (const startId of targetIdsByCaller.keys()) {
+    const pending = [{ id: startId, isFinished: false }];
+    while (pending.length > 0) {
+      const { id, isFinished } = pending.pop();
+      if (isFinished) finishedIds.push(id);
+      if (isFinished || seenIds.has(id)) continue;
+      seenIds.add(id);
+      pending.push({ id, isFinished: true });
+      for (const targetId of targetIdsByCaller.get(id) ?? []) pending.push({ id: targetId, isFinished: false });
+    }
   }
-  return reached;
+  return finishedIds;
+}
+
+function circleByFunctionId(calls) {
+  const callerIdsByTarget = groupedIds(calls, "targetId", "callerId");
+  const circleById = new Map();
+  for (const rootId of finishOrderOf(groupedIds(calls, "callerId", "targetId")).reverse()) {
+    const pending = [rootId];
+    while (pending.length > 0) {
+      const id = pending.pop();
+      if (circleById.has(id)) continue;
+      circleById.set(id, rootId);
+      for (const callerId of callerIdsByTarget.get(id) ?? []) pending.push(callerId);
+    }
+  }
+  return circleById;
 }
 
 function messageOf(callerName, targetName) {
@@ -16,10 +40,7 @@ function messageOf(callerName, targetName) {
 }
 
 export function callsInCycles(calls, labelById) {
-  const targetIdsByCaller = new Map([...Map.groupBy(calls, ({ callerId }) => callerId)].map(([callerId, callerCalls]) => [callerId, callerCalls.map(({ targetId }) => targetId)]));
-  const reachedByTarget = new Map();
-  return calls.filter(({ callerId, targetId }) => {
-    if (!reachedByTarget.has(targetId)) reachedByTarget.set(targetId, reachableFrom(targetId, targetIdsByCaller));
-    return callerId === targetId || reachedByTarget.get(targetId).has(callerId);
-  }).map(({ callerId, targetId, line }) => ({ line, message: messageOf(labelById.get(callerId), labelById.get(targetId)) }));
+  const circleById = circleByFunctionId(calls);
+  return calls.filter(({ callerId, targetId }) => circleById.get(callerId) === circleById.get(targetId))
+    .map(({ callerId, targetId, line }) => ({ line, message: messageOf(labelById.get(callerId), labelById.get(targetId)) }));
 }

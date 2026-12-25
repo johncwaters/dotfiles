@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import { callsInCycles } from "./call-cycles.mjs";
-import { judgedCodeOf, judgedPathOf } from "./judged-code.mjs";
-import { overwrittenLoopVariablesIn } from "./loop-variables.mjs";
+import { dartRecursiveCallsIn } from "./dart-recursion.mjs";
+import { goRecursiveCallsIn } from "./go-recursion.mjs";
+import { extensionOf, judgedCodeOf, judgedPathOf } from "./judged-code.mjs";
+import { overwrittenLoopVariablesIn, uncappedRetriesIn } from "./loop-variables.mjs";
+import { entryOf, framesAround, nestedInFrames } from "./nested-frames.mjs";
 import { rustRecursiveCallsIn } from "./rust-recursion.mjs";
 import { parserFor } from "./syntax-parser.mjs";
 import { languageNameOf } from "./syntax-scanner.mjs";
@@ -25,23 +28,7 @@ const anyKind = (kinds) => ({ rule: { any: kinds.map((kind) => ({ kind })) } });
 
 function nestedEntriesOf(root, languageName) {
   const kinds = [...FUNCTION_KINDS, FIELD_KIND_BY_LANGUAGE[languageName], "class_static_block", ...CLASS_KINDS_BY_LANGUAGE[languageName], "for_in_statement", "variable_declarator", "call_expression"];
-  const entries = root.findAll(anyKind(kinds)).map((node) => {
-    const { start, end } = node.range();
-    return { node, id: node.id(), kind: node.kind(), startIndex: start.index, endIndex: end.index, line: start.line + 1, outerFrame: null };
-  }).sort((left, right) => left.startIndex - right.startIndex || right.endIndex - left.endIndex);
-  let innermostFrame = null;
-  for (const entry of entries) {
-    while (innermostFrame && innermostFrame.endIndex <= entry.startIndex) innermostFrame = innermostFrame.outerFrame;
-    entry.outerFrame = innermostFrame;
-    if (FRAME_KINDS.has(entry.kind)) innermostFrame = entry;
-  }
-  return entries;
-}
-
-function framesAround(entry) {
-  const frames = [];
-  for (let frame = entry.outerFrame; frame; frame = frame.outerFrame) frames.push(frame);
-  return frames;
+  return nestedInFrames(root.findAll(anyKind(kinds)).map(entryOf), ({ kind }) => FRAME_KINDS.has(kind));
 }
 
 function scopeIdOf(entry, names) {
@@ -203,16 +190,22 @@ function recursiveCallsIn(root, languageName) {
   return callsInCycles(calls, names.labelById);
 }
 
+function rowsIn(syntaxRoot, languageName, filePath) {
+  if (languageName === "rust") return rustRecursiveCallsIn(syntaxRoot, filePath);
+  if (languageName === "go") return goRecursiveCallsIn(syntaxRoot);
+  return [...recursiveCallsIn(syntaxRoot, languageName), ...overwrittenLoopVariablesIn(syntaxRoot), ...uncappedRetriesIn(syntaxRoot)];
+}
+
 function scannedFile(filePath) {
   try {
     const source = fs.readFileSync(filePath, "utf8");
-    const languageName = languageNameOf(judgedPathOf(filePath, source));
+    if (extensionOf(filePath) === ".dart") return dartRecursiveCallsIn(source).map((row) => ({ ...row, path: filePath }));
+    const languageName = extensionOf(filePath) === ".go" ? "go" : languageNameOf(judgedPathOf(filePath, source));
     if (!languageName) return [];
     const parse = parserFor(languageName);
     if (!parse) return [{ unread: `the parser for ${languageName} is not installed` }];
     const syntaxRoot = parse(judgedCodeOf(filePath, source));
-    const rows = languageName === "rust" ? rustRecursiveCallsIn(syntaxRoot, filePath) : [...recursiveCallsIn(syntaxRoot, languageName), ...overwrittenLoopVariablesIn(syntaxRoot)];
-    return rows.map((row) => ({ ...row, path: filePath }));
+    return rowsIn(syntaxRoot, languageName, filePath).map((row) => ({ ...row, path: filePath }));
   } catch (scanError) {
     return [{ unread: `${filePath}: ${scanError.message}` }];
   }
