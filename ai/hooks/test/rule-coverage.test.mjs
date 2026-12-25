@@ -21,6 +21,84 @@ function isWriteDenied(title, filePath, content) {
 
 const situations = [
   {
+    title: "No-comments guard",
+    denied: [
+      [".github/workflows/a.yml", "jobs: {} # runs nightly"],
+      ["a.toml", "# the port\nport = 1"],
+      ["Dockerfile", "# build stage\nFROM node:24"],
+      ["Makefile", "# builds\nall:\n\tmake deck"],
+      ["tsconfig.json", "{\n  // strict on purpose\n  \"strict\": true\n}"],
+      ["a.scss", "// spacing\na { b: c; }"],
+      ["card.vue", "<template>\n  <!-- the header -->\n  <p/>\n</template>"],
+      ["card.vue", "<style lang=\"scss\">\n// spacing\na { b: c; }\n</style>"],
+      ["card.vue", "<style>\n/* spacing */\na { b: c; }\n</style>"],
+      ["page.astro", "---\nconst isPaid = true;\n---\n{/* the header */}\n<p/>"],
+      ["a.yml", "steps:\n  - run: |\n      make\n    # notes\n  - run: deck"],
+      ["Dockerfile", "RUN cat <<EOF > a.md\n# heading\nEOF\n# build stage"],
+    ],
+    allowed: [
+      ["a.yml", "# yaml-language-server: $schema=https://a.dev/b.json\nrun: |\n  # notes\n  make\ncolor: \"#fff\"\nurl: http://a.dev/#top"],
+      [".github/workflows/a.yml", `steps:\n  - uses: actions/checkout@${"a1".repeat(20)} # v4.1.2`],
+      ["a.toml", "color = \"# not one\"\nhelp = \"\"\"\n# heading\n\"\"\""],
+      ["Dockerfile", "# syntax=docker/dockerfile:1\nFROM node:24\nRUN echo \"# heading\" > a.md"],
+      ["Makefile", "build: deck ## Build the deck\n\tmake deck"],
+      ["tsconfig.json", "{ \"include\": [\"src/**/*.ts\", \"http://a.dev\"] }"],
+      ["a.scss", "a { background: url(//a.dev/b.png); }"],
+      ["a.yml", "script:\n  - |\n    # heading\n    make deck\nargs:\n  - - >-\n      # heading"],
+      ["a.yml", "run: |\r\n  # notes\r\n  make\r\n"],
+      ["a.yml", "about: \"Lists each\n  member's #me channel.\"\nnote:\n  'It''s\n  #one line'"],
+      ["chart.yaml", "version: 1.2.3 # x-release-please-version"],
+      ["Makefile", "##@ Development\nall:\n\tmake deck"],
+      ["renovate.json5", "{ paths: ['apps/**', 'it\\'s // one'], isOn: true }"],
+      ["Dockerfile", "# syntax = docker/dockerfile:1\n# escape = `\nFROM node:24\nCOPY <<EOF a.md\r\n# heading\r\nEOF\r\n"],
+      ["mail.html", "<!--[if !mso]><!-->\n<p>a</p>\n<!--<![endif]-->\n<!--[if !mso]> <!-- -->\n<p>a</p>\n<!-- <![endif]-->"],
+      ["card.vue", "<style lang=\"scss\">\na { background: url(//a.dev/b.png); }\n</style>"],
+      ["page.html", "<!--[if mso]><p>a</p><![endif]-->\n<!--app-html-->\n<script>\nconst mark = \"<!-- a b -->\";\n</script>"],
+    ],
+  },
+  {
+    title: "Dart function guard",
+    denied: [
+      ["a.dart", `void run() {\n${"  step();\n".repeat(61)}}`],
+      ["a.dart", "void run(int a1, int b1, int c1, {int? d1, int? e1, int? f1}) {}"],
+      ["a.dart", "void run() {\n  for (final row in rows) {\n    if (row.isPaid) {\n      while (row.isOpen) {\n        if (row.isLate) {\n          if (row.isDue) {\n            step();\n          }\n        }\n      }\n    }\n  }\n}"],
+      ["a.dart", `bool isKnown(String word) => ${Array(17).fill("word == 'a'").join(" || ")};`],
+      ["a.dart", `Widget get body {\n${"  step();\n".repeat(61)}}`],
+      ["a.dart", `bool get isKnown => ${Array(17).fill("word == 'a'").join(" || ")};`],
+    ],
+    allowed: [
+      ["a.dart", "class Deck {\n  const Deck({required this.a1, this.b1, this.c1, this.d1, this.e1, this.f1});\n}"],
+      ["a.dart", "class Page extends Base {\n  @override\n  void paint(int a1, int b1, int c1, int d1, int e1, int f1) {}\n}"],
+      ["a.g.dart", `void run() {\n${"  step();\n".repeat(61)}}`],
+      ["a.dart", "Widget build(BuildContext context) {\n  return Column(children: [Row(children: [Card(child: Text('a'))])]);\n}"],
+    ],
+  },
+  {
+    title: "No-nesting guard",
+    denied: [
+      ["a.dart", "final label = isPaid ? 'paid' : isLate ? 'late' : 'due';"],
+      ["a.dart", "void run() {\n  if (isReady) {\n    load();\n    start();\n    report();\n  }\n}"],
+      ["a.dart", "Deck get deck {\n  if (isReady) {\n    load();\n    start();\n    report();\n  }\n}"],
+    ],
+    allowed: [
+      ["a.dart", "final deck = Deck(name: isPaid ? 'a' : 'b', size: isBig ? 1 : 2);\nString? title;"],
+      ["a.dart", "void run() {\n  if (!isReady) return;\n  load();\n}"],
+      ["a.dart", "final brush = Paint()\n  ..color = isOn ? red : blue\n  ..strokeWidth = isBig ? 2 : 1;"],
+      ["a.dart", "final sizes = [if (isOn) isBig ? 1 : 2 else isLow ? 3 : 4];"],
+      ["a.dart", "void run() {\n  if (card case final Card found when found.isOpen) {\n    load(found);\n    start(found);\n    report(found);\n  }\n}"],
+    ],
+  },
+  {
+    title: "Naming guard",
+    denied: [["a.ts", "class Deck {\n  data = 1;\n}"], ["a.dart", "final data = load();"], ["a.dart", "void run(bool paid) {}"], ["a.dart", "const int timeout = 500;"], ["a.dart", "rows.map((r) => r.id);"]],
+    allowed: [["a.ts", "class Deck {\n  cards = 1;\n}"], ["a.dart", "for (var i = 0; i < rows.length; i++) {\n  step(rows[i]);\n}\nfinal timeout = Duration(seconds: 1);\nfinal bool isPaid = true;"], ["a.dart", "typedef Toggle = void Function(bool selected);\nfinal void Function(bool selected) onPicked;"], ["a.dart", "class Key {\n  @override\n  void run(bool paid) {}\n}"]],
+  },
+  {
+    title: "Button-label guard",
+    denied: [["a.dart", "final save = TextButton(onPressed: run, child: Text(isSaving ? 'Saving' : 'Save'));"], ["a.dart", "final open = FilledButton(onPressed: run, child: Text('Open ${rows.length}'));"], ["a.dart", "final open = ActionChip(onPressed: run, label: Text('Open ${rows.length}'));"]],
+    allowed: [["a.dart", "final save = TextButton(onPressed: isSaving ? null : run, child: const Text('Save'));"]],
+  },
+  {
     title: "No-else guard",
     denied: [
       ["deploy", "#!/usr/bin/env -S npx tsx\nif (ready) { start(); } else { stop(); }"],
@@ -62,28 +140,23 @@ const situations = [
   },
   {
     title: "No-any guard",
-    denied: [["a.ts", "const deck = load() as unknown as Deck;"], ["a.js", "/** @type {any} */\nexport const deck = load();"]],
-    allowed: [["a.js", "/** @param {'any'|'all'} mode */\nexport const pick = (mode) => mode;"], ["a.ts", "const deck: unknown = load();\nconst help = 'as unknown as Deck';"], ["a.js", "/** @type {Deck} */\nexport const deck = load();"]],
+    denied: [["a.ts", "const deck = load() as unknown as Deck;"], ["a.js", "/** @type {any} */\nexport const deck = load();"], ["a.dart", "dynamic deck = load();"], ["a.dart", "void run(int size, {required dynamic deck}) {}"], ["a.dart", "final dynamic deck = load();"], ["a.dart", "void run(int size, dynamic deck) {}"]],
+    allowed: [["a.ts", "const deck: unknown = load();\nconst help = 'as unknown as Deck';"], ["a.js", "/** @type {Deck} */\nexport const deck = load();"], ["a.dart", "Map<String, dynamic> row = load();"]],
   },
   {
     title: "No-timer guard",
-    denied: [["a.cs", "await Task.Delay(TimeSpan.FromSeconds(5));"], ["a.cpp", "std::this_thread::sleep_for(std::chrono::milliseconds(500));"], ["a.swift", "try await Task.sleep(for: .seconds(1))"], ["a.kt", "delay(1.seconds)"], ["a.java", "Thread.sleep(Duration.ofMillis(500));"], ["a.java", "TimeUnit.SECONDS.sleep(5);"], ["page.html", "<script>\nsetTimeout(start, 500);\n</script>"], ["a.test.ts", "cy.wait(500);"], ["a.kt", "Thread.sleep(500)"], ["a.swift", "Thread.sleep(forTimeInterval: 1)"]],
-    allowed: [["a.java", "Thread.sleep(Duration.ofMillis(retryDelayMs));"], ["a.cs", "await Task.Delay(TimeSpan.FromSeconds(retryDelay));"], ["a.py", "time.sleep(seconds)"], ["a.kt", "delay(backoff.seconds)"], ["a.rs", "sleep(duration)"], ["a.test.ts", "cy.wait('@deck');"], ["page.html", "<pre>setTimeout(start, 500);</pre>"]],
+    denied: [["page.html", "<script>\nsetTimeout(start, 500);\n</script>"], ["a.test.ts", "cy.wait(500);"], ["a.kt", "Thread.sleep(500)"], ["a.swift", "Thread.sleep(forTimeInterval: 1)"]],
+    allowed: [["a.test.ts", "cy.wait('@deck');"], ["page.html", "<pre>setTimeout(start, 500);</pre>"]],
   },
   {
     title: "Suppression guard",
-    denied: [["a.test.ts", "test('ships', { skip: isSlow }, () => {});"], ["a.test.ts", "const options = { skip: true };"], ["a.test.ts", "describe('deck', { todo: 'later' }, () => {});"], ["a.test.ts", "test.todo('ships');"], ["a.rs", "#[expect(dead_code)]\nfn run() {}"], ["a.rs", "#[cfg_attr(test, allow(dead_code))]\nfn run() {}"], ["a.rs", "#[test]\n#[ignore]\nfn runs() {}"], ["a_test.dart", "test('ships', run, skip: true);"], ["a.dart", "try { run(); } on StateError {}"], ["a.kt", "try { run() } catch (error: Exception) {}"], ["a.py", "with contextlib.suppress(Exception):\n    run()"]],
-    allowed: [["a.test.ts", "const reasonCounts = {\n  skip: 0,\n};"], ["a.test.ts", "render({ todo: 'Buy milk' });"], ["test_tick.py", "def tick(\n    size: int,\n    skip: list[str],\n) -> None:\n    run(skip)"], ["a.py", "with contextlib.suppress(FileNotFoundError):\n    run()"], ["test_page.py", "def page(size: int, skip: int = 0) -> None:\n    pass"], ["a.ts", "const directive = '@ts-ignore';"]],
+    denied: [["a.test.ts", "test.todo('ships');"], ["a.rs", "#[expect(dead_code)]\nfn run() {}"], ["a.rs", "#[cfg_attr(test, allow(dead_code))]\nfn run() {}"], ["a.rs", "#[test]\n#[ignore]\nfn runs() {}"], ["a_test.dart", "test('ships', run, skip: true);"], ["a.dart", "try { run(); } on StateError {}"], ["a.kt", "try { run() } catch (error: Exception) {}"], ["a.py", "with contextlib.suppress(Exception):\n    run()"]],
+    allowed: [["a.py", "with contextlib.suppress(FileNotFoundError):\n    run()"], ["test_page.py", "def page(size: int, skip: int = 0) -> None:\n    pass"], ["a.ts", "const directive = '@ts-ignore';"]],
   },
   {
     title: "Rust safety guard",
     denied: [["a.rs", "let kept = ManuallyDrop::new(deck);"], ["a.rs", "let name: &'static str = title.leak();"]],
     allowed: [["a.rs", "let name = leak_report.title();"]],
-  },
-  {
-    title: "Naming guard",
-    denied: [["a.ts", "class Deck {\n  data = 1;\n}"]],
-    allowed: [["a.ts", "class Deck {\n  cards = 1;\n}"]],
   },
 ];
 

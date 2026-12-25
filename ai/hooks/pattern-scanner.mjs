@@ -7,6 +7,7 @@ const PYTHON_IMPORT_RE = /^[ \t]*from[ \t]+\S+[ \t]+import[ \t]*(?:\([^)]{0,4000
 const LOOSE_JSDOC_RE = /@(?:type|param|returns?|typedef|property|prop|template|this|satisfies)\s*\{[^{}\n]*(?<!['"\w])any(?!['"\w])[^\n]*/g;
 const DOUBLE_CAST_RE = /\bas\s+unknown\s+as\b/g;
 const LOOSE_PYTHON_RE = /(?:[:[|,(]|->)[ \t]*(?:typing\.|t\.)?Any\b/g;
+const LOOSE_DART_RE = /(?:\b(?:final|late|static|required|covariant|external|abstract)[ \t]+|(?<![<\w$.][ \t]{0,8}))\bdynamic\??[ \t]+(?!Function\b)[a-z_$][\w$]*(?=\s*[=;,)(}])/g;
 const ENDLESS_SCRIPT_RE = /\bfor\s*\([^;()]*;\s*;|\bwhile\s*\(\s*(?:true|1|!\s*(?:false|0))\s*\)/g;
 const ENDLESS_PYTHON_RE = /\bwhile[ \t]+\(?(?:True|1|not[ \t]+(?:False|0))\)?[ \t]*:|\bin[ \t]+itertools\.count\(/g;
 const ENDLESS_BARE_WORD_RE = /\bwhile\s+\(?\s*true\s*\)?\s*[{:]/g;
@@ -24,7 +25,7 @@ function patternsFor(extensions, pattern) {
   return extensions.map((extension) => [extension, pattern]);
 }
 
-const LOOSE_PYTHON = new Map(patternsFor([".py"], LOOSE_PYTHON_RE));
+const LOOSE_TEXT = new Map([[".py", LOOSE_PYTHON_RE], [".dart", LOOSE_DART_RE]]);
 const ENDLESS_LOOPS = new Map([
   ...patternsFor([...SCRIPT_EXTENSIONS, ...TYPESCRIPT_EXTENSIONS, ".dart", ".java", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".kt", ".kts", ".php", ".scala"], ENDLESS_SCRIPT_RE),
   ...patternsFor([".rs", ".swift", ".gd"], ENDLESS_BARE_WORD_RE),
@@ -42,7 +43,7 @@ function syntaxIn(patternByExtension, filePath) {
 
 export function looseTypeSyntaxFor(filePath) {
   const language = languageOf(filePath);
-  if (!isScriptPath(filePath)) return syntaxIn(LOOSE_PYTHON, filePath);
+  if (!isScriptPath(filePath)) return syntaxIn(LOOSE_TEXT, filePath);
   return isGeneratedPath(filePath) ? null : { filePath, language };
 }
 

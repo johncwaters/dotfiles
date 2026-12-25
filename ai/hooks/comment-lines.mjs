@@ -1,5 +1,7 @@
 import path from "node:path";
 import { isScriptPath, languageOf, nonCodeSpansOf } from "./code-lexer.mjs";
+import { configCommentLanguageOf, DOCKERFILE_NAME_RE, MAKEFILE_NAME_RE, withoutEmbeddedText } from "./config-comments.mjs";
+import { extensionOf, isMarkupPath, markupOutsideScriptsOf, styleBlocksIn } from "./judged-code.mjs";
 import { hasGeneratedHeader, isGeneratedPath } from "./size-scanner.mjs";
 
 const JSDOC_TAG_RE =
@@ -35,8 +37,13 @@ const TOOL_DIRECTIVES = [
   [".swift", /^\/\/ ?swift-tools-version:[ \t]?[\d.]+$/],
   [".rb", /^#[ \t]*(?:frozen_string_literal: (?:true|false)|typed: \w+)$/],
   [ANY_EXTENSION, /^#[ \t]*-\*- coding: [\w-]+ -\*-$/],
-  [ANY_EXTENSION, /^#[ \t]*(?:shellcheck (?:source|shell|source-path)=\S+|syntax=\S+|yaml-language-server: \$schema=\S+)$/],
+  [ANY_EXTENSION, /^#[ \t]*(?:shellcheck (?:source|shell|source-path)=\S+|yaml-language-server: \$schema=\S+)$/],
   [ANY_EXTENSION, /^#cloud-config$/],
+  [ANY_EXTENSION, /^#[ \t]*(?:renovate: \w+=\S.*|:schema \S+)$/],
+  [DOCKERFILE_NAME_RE, /^#[ \t]*(?:syntax|escape|check)[ \t]*=[ \t]*\S+$/i],
+  [MAKEFILE_NAME_RE, /^##@[ \t]*\S.*$/],
+  [ANY_EXTENSION, /^(?:\/\/|#)[ \t]*x-release-please-[\w-]+$/],
+  [ANY_EXTENSION, /^(?:\/\/|#)[ \t]*(?:todo)?(?:ruleid|ok): [\w.-]+$/],
   [".sql", /^--> statement-breakpoint$/],
   [".sql", /^--[ \t]*\+goose (?:Up|Down|StatementBegin|StatementEnd|NO TRANSACTION|ENVSUB (?:ON|OFF))$/],
   [".sql", /^--[ \t]*migrate:(?:up|down)(?: transaction:(?:true|false))?$/],
@@ -52,14 +59,14 @@ const LICENCE_WORDING_RE = /copyright|licen[sc]e|all rights reserved|warrant(?:y
 const BEFORE_FIRST_COMMENT_RE = /^(?:#![^\n]*\n)?(?:<\?php)?\s*$/;
 
 export function commentSyntaxFor(filePath) {
-  const language = languageOf(filePath);
+  const language = configCommentLanguageOf(filePath) ?? languageOf(filePath);
   if (!language || isGeneratedPath(filePath)) return null;
   const extension = path.extname(filePath).toLowerCase();
   return {
     language,
     allowsToolPragmas: isScriptPath(filePath),
     isGo: extension === ".go",
-    directives: TOOL_DIRECTIVES.filter(([readIn]) => readIn === ANY_EXTENSION || readIn === extension).map(([, pattern]) => pattern),
+    directives: TOOL_DIRECTIVES.filter(([readIn]) => readIn === ANY_EXTENSION || readIn === extension || (readIn instanceof RegExp && readIn.test(path.basename(filePath)))).map(([, pattern]) => pattern),
     sections: TOOL_SECTIONS.filter((section) => section.path.test(filePath)),
   };
 }
@@ -143,11 +150,31 @@ function commentRunsIn(text, syntax) {
 }
 
 export function everyCommentLine(content, syntax) {
-  return commentRunsIn(String(content), syntax).flatMap(({ lines }) => lines.map(({ shownText }) => shownText));
+  return commentRunsIn(withoutEmbeddedText(String(content), syntax.language), syntax).flatMap(({ lines }) => lines.map(({ shownText }) => shownText));
 }
 
 export function scanCommentLines(content, syntax) {
-  const text = String(content);
+  const text = withoutEmbeddedText(String(content), syntax.language);
   if (hasGeneratedHeader(text)) return [];
   return commentRunsIn(text, syntax).flatMap((run) => countedLinesOf(text, run, syntax));
+}
+
+const MARKUP_COMMENT_RE = /<!--(?!-?>|\s*-->|\[if\b|\[endif\]|\s*<!\[endif\]|[\w:-]+-->|\s*x-release-please-[\w-]+\s*-->|\s*(?:todo)?(?:ruleid|ok): [\w.-]+\s*-->|\s*#(?:include|echo|set|if|endif)\b)[^]*?(?:-->|$(?![^]))/g;
+const TEMPLATE_COMMENT_RE = /\{\s*\/\*[^]*?(?:\*\/|$(?![^]))/g;
+const STYLE_PATH_BY_LANGUAGE = { scss: "style.scss", sass: "style.scss", less: "style.less" };
+
+export function markupCommentSyntaxFor(filePath) {
+  return isMarkupPath(filePath) && !isGeneratedPath(filePath) ? { extension: extensionOf(filePath) } : null;
+}
+
+export function scanMarkupCommentLines(content, { extension }) {
+  const source = String(content);
+  if (hasGeneratedHeader(source)) return [];
+  const markup = markupOutsideScriptsOf(source, extension);
+  const templateComments = extension === ".astro" ? [...markup.matchAll(TEMPLATE_COMMENT_RE)] : [];
+  const markupLines = [...markup.matchAll(MARKUP_COMMENT_RE), ...templateComments].map(([comment]) => trimmedLines(comment))
+    .filter((lines) => !lines.some((line) => LICENCE_NOTICE_RE.test(line)))
+    .flatMap((lines) => lines.filter((line) => line !== ""));
+  const styleLines = styleBlocksIn(markup).flatMap(({ language, text }) => scanCommentLines(text, commentSyntaxFor(STYLE_PATH_BY_LANGUAGE[language] ?? "style.css")));
+  return [...markupLines, ...styleLines];
 }

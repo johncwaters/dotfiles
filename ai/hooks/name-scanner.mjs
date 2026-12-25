@@ -193,4 +193,4 @@ function scanVagueNameLines(content, syntax) {
   return found;
 }
 
-export { namingSyntaxFor, scanVagueNameLines };
+export { isVagueName, namingSyntaxFor, scanVagueNameLines };

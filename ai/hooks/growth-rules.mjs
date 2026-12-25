@@ -1,5 +1,6 @@
-import { commentSyntaxFor, everyCommentLine, scanCommentLines } from "./comment-lines.mjs";
+import { commentSyntaxFor, everyCommentLine, markupCommentSyntaxFor, scanCommentLines, scanMarkupCommentLines } from "./comment-lines.mjs";
 import { buttonLabelSyntaxFor, scanStatefulButtonLines, statefulButtonReason } from "./button-labels.mjs";
+import { dartSyntaxFor, scanDartLimitLines, scanDartNameLines, scanDartNestingLines } from "./dart-scanner.mjs";
 import { elseSyntaxFor, scanElseLines } from "./else-scanner.mjs";
 import { judgedCodeOf, judgedPathOf } from "./judged-code.mjs";
 import { functionSizeSyntaxFor, scanExcessFunctionLines } from "./lint-engines.mjs";
@@ -17,6 +18,16 @@ function shownSample(sample) {
 function shownButton(sample) {
   return `${statefulButtonReason(sample)}: ${sample.replace(/\s+/g, " ").trim().slice(0, 140)}`;
 }
+
+function coveringDart(rule, scanDartLines) {
+  return {
+    ...rule,
+    syntaxFor: (filePath) => dartSyntaxFor(filePath) ?? rule.syntaxFor(filePath),
+    scanLines: (content, syntax) => (syntax.isDart ? scanDartLines : rule.scanLines)(content, syntax),
+  };
+}
+
+const COMMENT_FIX = "Fix: delete the comment(s) and put the intent into names and structure instead.";
 
 export const GROWTH_RULES = [
   {
@@ -86,11 +97,20 @@ export const GROWTH_RULES = [
     scanKnownLines: everyCommentLine,
     why: (addedCount) => `it adds ${addedCount} net-new comment line(s)`,
     fixLines: [
-      "Fix: delete the comment(s) and put the intent into names and structure instead.",
+      COMMENT_FIX,
       "A comment after code counts too. JSDoc @tag lines with their /** and */ delimiters, licence headers, the shebang, generated files, and directives a tool reads are exempt; rewriting or deleting existing comments always passes.",
     ],
   },
   {
+    name: "markupComments",
+    title: "No-comments guard",
+    syntaxFor: markupCommentSyntaxFor,
+    scanLines: scanMarkupCommentLines,
+    isReadingWholeFile: true,
+    why: (addedCount) => `it adds ${addedCount} net-new comment line(s)`,
+    fixLines: [COMMENT_FIX, "Licence headers, conditional comments, server includes, and one-word placeholders a build fills in are exempt."],
+  },
+  coveringDart({
     name: "vagueNames",
     title: "Naming guard",
     syntaxFor: namingSyntaxFor,
@@ -102,7 +122,7 @@ export const GROWTH_RULES = [
       "Write words out (error, previousEntry, request); start a boolean with is, has, can, or should (isSettled); end a duration in its unit (timeoutMs, delay_seconds).",
       "Destructured names pass, since they mirror the source's own field names.",
     ],
-  },
+  }, scanDartNameLines),
   {
     name: "looseTypes",
     title: "No-any guard",
@@ -113,7 +133,7 @@ export const GROWTH_RULES = [
       "Fix: write the real type, a generic parameter, or a Protocol; for a value from outside, take unknown (object in Python) and narrow it with a check or a schema.",
     ],
   },
-  {
+  coveringDart({
     name: "nesting",
     title: "No-nesting guard",
     syntaxFor: nestingSyntaxFor,
@@ -124,7 +144,7 @@ export const GROWTH_RULES = [
       "Fix: invert the condition and return or continue first (if (deck.isEmpty) return;), then write the work unindented.",
       "Replace a ternary inside a ternary with a lookup map or a named function that returns early.",
     ],
-  },
+  }, scanDartNestingLines),
   {
     name: "endlessLoops",
     title: "Endless-loop guard",
@@ -157,6 +177,19 @@ export const GROWTH_RULES = [
     fixLines: [
       "Fix: move one whole responsibility into its own file, named for what it does; numbered or leftover pieces only hide the size.",
       "An oversized file may shrink or stay the same size; tests and generated files are exempt.",
+    ],
+  },
+  {
+    name: "dartLimits",
+    title: "Dart function guard",
+    syntaxFor: dartSyntaxFor,
+    scanLines: scanDartLimitLines,
+    isJudgedAlone: true,
+    hasMeasuredSamples: true,
+    why: (addedCount) => `it grows Dart functions by ${addedCount} past a limit`,
+    fixLines: [
+      "Fix: extract a widget class or a function that has its own name and few inputs, return early, or replace branches with a map or a switch expression.",
+      "An oversized function may shrink or stay the same size; constructors may take any number of parameters, and tests any number of lines.",
     ],
   },
   {

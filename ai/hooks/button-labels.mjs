@@ -1,4 +1,5 @@
 import path from "node:path";
+import { dartButtonsIn } from "./dart-scanner.mjs";
 
 const BUTTON_LABEL_EXTENSIONS = new Set([".jsx", ".tsx", ".vue", ".svelte", ".html", ".htm", ".astro"]);
 const BUTTON_TAG_NAME = /(?:^|[.-]|[a-z])(?:Button|button|btn|Btn)$/;
@@ -141,15 +142,18 @@ function statefulReasonOf({ tag, elementText, body }) {
 }
 
 export function buttonLabelSyntaxFor(filePath) {
+  if (path.extname(filePath).toLowerCase() === ".dart") return { kind: "dart" };
   if (!BUTTON_LABEL_EXTENSIONS.has(path.extname(filePath).toLowerCase())) return null;
   return { kind: "markup" };
 }
 
 export function statefulButtonReason(elementText) {
   const [firstButton] = buttonElementsIn(elementText);
-  return firstButton ? statefulReasonOf(firstButton) : null;
+  if (!firstButton) return dartButtonsIn(elementText)[0]?.reason ?? null;
+  return statefulReasonOf(firstButton);
 }
 
-export function scanStatefulButtonLines(content) {
+export function scanStatefulButtonLines(content, { kind }) {
+  if (kind === "dart") return dartButtonsIn(content).map(({ elementText }) => elementText);
   return buttonElementsIn(content).filter((buttonElement) => statefulReasonOf(buttonElement) !== null).map(({ elementText }) => elementText);
 }

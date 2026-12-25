@@ -16,6 +16,9 @@ const EXTENSION_BY_INTERPRETER = [
 const FRONT_MATTER_RE = /^---\r?\n[\s\S]*?\r?\n(?=---)/;
 const SCRIPT_OPENING_RE = /<script\b(?<attributes>[^>]{0,500})>/gi;
 const SCRIPT_CLOSING = String.raw`</script(?:[\s/][^>]{0,100})?>`;
+const STYLE_OPENING_RE = /<style\b(?<attributes>[^>]{0,500})>/gi;
+const STYLE_CLOSING = String.raw`</style\s{0,100}>`;
+const STYLE_LANGUAGE_RE = /(?<![\w-])lang\s*=\s*["']?(?<language>\w+)/i;
 const JSX_SCRIPT_RE = /<script\b[^>]{0,500}(?<![\w-])(?:type|lang)\s*=\s*["']?(?:text\/)?(?:babel|jsx|tsx)\b/i;
 const TEMPLATE_TAG_RE = /\{%[^\n]{0,300}?%\}|\{#[^\n]{0,300}?#\}|\{\{[^\n{}]{0,300}\}\}/g;
 const SCRIPT_TYPE_RE = /(?<![\w-])type\s*=\s*["']?(?<type>[^\s"'>]+)/i;
@@ -31,6 +34,10 @@ function shebangExtension(content) {
   return extensions.find((extension) => extension !== undefined) ?? "";
 }
 
+export function isMarkupPath(filePath) {
+  return MARKUP_EXTENSIONS.has(extensionOf(filePath));
+}
+
 export function judgedPathOf(filePath, content) {
   const extension = extensionOf(filePath);
   if (extension === "") return `${filePath}${SHELL_STARTUP_RE.test(path.basename(filePath)) ? ".sh" : shebangExtension(String(content))}`;
@@ -43,18 +50,28 @@ function isCodeScript(attributes) {
   return type === undefined || CODE_TYPE_RE.test(type);
 }
 
-function scriptRangesIn(source, extension) {
-  const frontMatter = extension === ".astro" ? source.match(FRONT_MATTER_RE)?.[0] : undefined;
-  const ranges = frontMatter ? [{ start: "---".length, end: frontMatter.length }] : [];
-  const closing = new RegExp(SCRIPT_CLOSING, "gi");
-  for (const { 0: opening, index, groups } of source.matchAll(SCRIPT_OPENING_RE)) {
-    if (index < (ranges.at(-1)?.end ?? 0) || !isCodeScript(groups.attributes)) continue;
-    closing.lastIndex = index + opening.length;
-    const end = closing.exec(source)?.index;
+function elementRangesIn(source, { openingRe, closing, firstIndex, isJudged }) {
+  const ranges = [];
+  const closingRe = new RegExp(closing, "gi");
+  for (const { 0: opening, index, groups } of source.matchAll(openingRe)) {
+    if (index < (ranges.at(-1)?.end ?? firstIndex) || !isJudged(groups.attributes)) continue;
+    closingRe.lastIndex = index + opening.length;
+    const end = closingRe.exec(source)?.index;
     if (end === undefined) return ranges;
-    ranges.push({ start: index + opening.length, end });
+    ranges.push({ start: index + opening.length, end, attributes: groups.attributes });
   }
   return ranges;
+}
+
+function scriptRangesIn(source, extension) {
+  const frontMatter = extension === ".astro" ? source.match(FRONT_MATTER_RE)?.[0] : undefined;
+  const frontMatterRanges = frontMatter ? [{ start: "---".length, end: frontMatter.length }] : [];
+  return [...frontMatterRanges, ...elementRangesIn(source, { openingRe: SCRIPT_OPENING_RE, closing: SCRIPT_CLOSING, firstIndex: frontMatter?.length ?? 0, isJudged: isCodeScript })];
+}
+
+export function styleBlocksIn(markup) {
+  return elementRangesIn(markup, { openingRe: STYLE_OPENING_RE, closing: STYLE_CLOSING, firstIndex: 0, isJudged: () => true })
+    .map(({ start, end, attributes }) => ({ language: STYLE_LANGUAGE_RE.exec(attributes)?.groups.language.toLowerCase(), text: markup.slice(start, end) }));
 }
 
 function blanked(text) {
@@ -67,6 +84,14 @@ function scriptBlocksIn(source, extension) {
     scriptText += blanked(source.slice(scriptText.length, start)) + source.slice(start, end);
   }
   return scriptText;
+}
+
+export function markupOutsideScriptsOf(source, extension) {
+  let markup = "";
+  for (const { start, end } of scriptRangesIn(source, extension)) {
+    markup += source.slice(markup.length, start) + blanked(source.slice(start, end));
+  }
+  return markup + source.slice(markup.length);
 }
 
 function withoutTemplateTags(scriptText) {
