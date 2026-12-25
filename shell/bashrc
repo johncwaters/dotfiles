@@ -1,9 +1,4 @@
 # shellcheck shell=bash
-[[ $- != *i* ]] && return
-
-# Deliberately not exported: a nested login shell must load this file again, not skip it.
-dotfilesShellLoaded=1
-
 export DOTFILES="$HOME/.dotfiles"
 export PROJECTS="${PROJECTS:-$HOME/Projects}"
 # shellcheck source=../script/lib/platform.sh
@@ -47,6 +42,13 @@ $nullglobState
 for shellFile in "${dotfilesShellFiles[@]}"; do
   [[ "$shellFile" == */path.bash ]] && source "$shellFile"
 done
+# Deliberately not exported: a nested login shell must load this file again, not skip it.
+dotfilesShellLoaded=1
+if [[ $- != *i* ]]; then
+  unset shellFile topicName topicDir nullglobState dotfilesTopicDirs dotfilesShellFiles
+  return
+fi
+
 for shellFile in "${dotfilesShellFiles[@]}"; do
   case "$shellFile" in
     */path.bash | */completion.bash) continue ;;

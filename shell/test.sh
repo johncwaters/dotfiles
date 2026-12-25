@@ -85,6 +85,8 @@ dotfilesBinPrecedesSystemDirectories() {
 }
 check "bin is on PATH ahead of the system directories" dotfilesBinPrecedesSystemDirectories
 check "dot resolves on PATH" test "$(interactiveShell 'command -v dot')" = "$sandbox/.dotfiles/bin/dot"
+check "a non-interactive login shell, as ssh and bash -lc start, resolves topic tools on PATH" \
+  test "$(env -i HOME="$sandbox" PATH="/usr/bin:/bin" TERM=dumb DOTFILES_PLATFORM=linux "$BASH" -lc 'command -v dot' 2>/dev/null)" = "$sandbox/.dotfiles/bin/dot"
 check "a second load leaves one copy of bin on PATH" \
   test "$(interactiveShell 'source "$HOME/.bashrc"; printf %s "$PATH"' | grep -o -F "$sandbox/.dotfiles/bin" | wc -l)" -eq 1
 check "PROJECTS defaults under HOME" test "$(interactiveShell 'printf %s "$PROJECTS"')" = "$sandbox/Projects"
