@@ -20,7 +20,9 @@ This skill is reached through the `designing-ui` skill's taste step. Choose one 
 
 ### Typography
 
-- The house monospace is CommitMono, the face `fonts/install.sh` puts on every machine. Self-host it as woff2 and disclose any fallback to a system mono. Its licensing is settled: SIL OFL 1.1, (c) 2023 Eigil Nikolajsen, no Reserved Font Name, verbatim text in `fonts/OFL.txt`. Converting the dotfiles `.otf` files to woff2 (fontTools `flavor = 'woff2'` plus brotli) and bundling them in any app is allowed, provided that licence file ships beside the fonts; sell it only bundled with something else. Glimmervoid's `assets/fonts/` is the worked example.
+- The house monospace is CommitMono, first in every mono stack with system monos after it; disclose any fallback to one. Unless the project already loads it, look once, in the call that reads the reference: `find ~/.dotfiles/fonts -name '*.otf'`.
+  - Found: self-host as woff2 (fontTools `flavor = 'woff2'` plus brotli); Glimmervoid's `public/fonts/` is the example. SIL OFL 1.1, (c) 2023 Eigil Nikolajsen, no Reserved Font Name: any app may bundle it with `fonts/OFL.txt` verbatim beside the fonts, sold only with something else.
+  - Not found: skip any wider search, tool check or download, and say the font is missing.
 - Give identity, supporting context and machine output distinct roles. Keep the name readable before spending space on metadata. Compare all-mono with proportional interface text and mono output when wrapping hides distinctions. Choose by readable names and selection errors on matched fixtures.
 
 ### Screens
