@@ -81,7 +81,7 @@ At most 500 lines per file, 60 per function, 5 parameters, 4 nested blocks, comp
 Every limit binds in every repo, above its own conventions; the review stamp refuses what a change adds.
 No `any` or non-null `!` in TypeScript, nor `Any` in Python: take `unknown` or `object` from outside and narrow it.
 Shell passes ShellCheck.
-In Rust, no `unsafe`, `macro_rules!`, unbounded channel, `mem::forget`, or `Box::leak`.
+In Rust, no `unsafe`, `macro_rules!`, unbounded channel, `mem::forget`, `Box::leak`, dropped `Result`, or `unwrap` outside tests.
 No `while (true)`, `for (;;)`, or Python `while True`; give every retry, poll, and paging loop an attempt cap, and step every `for` counter toward its bound.
 No timers in any language, tests included: no `setTimeout`, `setInterval`, constant sleep, or loop that reads the clock, since each guesses when something happens. Await the event itself. A deadline passed to an outside call is fine, as is a wait whose length the other side or a backoff sets.
 Narrow a value that may be an object before `String()`.

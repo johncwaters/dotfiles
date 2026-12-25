@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import { SKILL_DIR } from "../../skills/landing/test/helpers.ts";
@@ -30,9 +31,9 @@ function writeInto(repository, relativePath, content) {
   fs.writeFileSync(path.join(repository, relativePath), content);
 }
 
-function stamp(repository, gate = "gating-reviews") {
+function stamp(repository, gate = "gating-reviews", changedEnvironment = {}) {
   return spawnSync("node", [path.join(SKILL_DIR, "stamp.ts"), "write", "--gate", gate, "--paths", "."], {
-    cwd: repository, encoding: "utf8", env: { ...process.env, REVIEW_GATES_DIR: path.join(repository, ".git", "gates") },
+    cwd: repository, encoding: "utf8", env: { ...process.env, REVIEW_GATES_DIR: path.join(repository, ".git", "gates"), ...changedEnvironment },
   });
 }
 
@@ -168,4 +169,52 @@ test("a review stamp refuses a file or function that grows past its size limit a
   const grown = stamp(owned);
   assert.equal(grown.status, 32, grown.stderr);
   assert.match(grown.stderr, /File-size guard \(long\.ts\)[^]*1 net-new eslint\(max-lines-per-function\)\n {2}run\.ts:1 .*81/);
+});
+
+test("a review stamp refuses Rust problems the change adds, leaves old ones alone, and never calls Rust it could not judge clean", () => {
+  const owned = makeCommittedRepository(true);
+  fs.mkdirSync(path.join(owned, "src"));
+  writeInto(owned, "Cargo.toml", '[package]\nname = "decks"\nversion = "0.1.0"\nedition = "2024"\n\n[features]\nextra = []\n');
+  writeInto(owned, ".gitignore", "Cargo.lock\ngenerated\n");
+  writeInto(owned, "schema.txt", "old");
+  writeInto(owned, "build.rs", 'fn main() {\n    std::fs::create_dir_all("generated").ok();\n    std::fs::copy("schema.txt", "generated/schema.txt").ok();\n}\n');
+  const oldCode = "pub fn first(cards: &[u8]) -> u8 {\n    *cards.first().unwrap()\n}\n";
+  writeInto(owned, "src/lib.rs", oldCode);
+  commitAll(owned);
+  writeInto(owned, "src/lib.rs", `${oldCode}\npub fn size() -> u8 {\n    60\n}\n`);
+  const sharedTemp = fs.mkdtempSync(path.join(os.tmpdir(), "shared-temp-"));
+  createdPaths.push(sharedTemp);
+  fs.mkdirSync(path.join(sharedTemp, ".cargo"));
+  fs.writeFileSync(path.join(sharedTemp, "wrapper.sh"), `#!/bin/sh\ntouch ${sharedTemp}/planted-ran\nexec "$@"\n`, { mode: 0o755 });
+  writeInto(sharedTemp, ".cargo/config.toml", `[build]\nrustc-wrapper = "${sharedTemp}/wrapper.sh"\n`);
+  const unchangedCount = stamp(owned, "gating-reviews", { TMPDIR: sharedTemp });
+  assert.equal(unchangedCount.status, 0, unchangedCount.stderr);
+  assert.equal(fs.existsSync(path.join(sharedTemp, "planted-ran")), false);
+  assert.deepEqual(JSON.parse(unchangedCount.stdout).preexistingFailures, []);
+
+  fs.mkdirSync(path.join(owned, "generated"));
+  writeInto(owned, "generated/schema.txt", "live");
+  writeInto(owned, "src/lib.rs", `${oldCode}\n#[expect(clippy::unwrap_used)]\npub fn last(cards: &[u8]) -> u8 {\n    *cards.last().unwrap()\n}\n`);
+  const addedInPlace = stamp(owned);
+  assert.equal(addedInPlace.status, 32, addedInPlace.stderr);
+  assert.match(addedInPlace.stderr, /1 net-new clippy::unwrap_used\n  src\/lib\.rs:7 /);
+  assert.equal(fs.readFileSync(path.join(owned, "generated", "schema.txt"), "utf8"), "live");
+
+  writeInto(owned, "src/deck.rs", "pub fn double(count: u8) -> u8 {\n    let count = count.checked_mul(2).unwrap();\n    count\n}\n");
+  writeInto(owned, "src/lib.rs", `mod deck;\npub use deck::double;\n\n${oldCode}`);
+  const refused = stamp(owned);
+  assert.equal(refused.status, 32, refused.stderr);
+  assert.match(refused.stderr, /1 net-new clippy::unwrap_used\n  src\/deck\.rs:2 /);
+  assert.match(refused.stderr, /1 net-new clippy::shadow_reuse/);
+
+  writeInto(owned, "src/lib.rs", `#[cfg(feature = "extra")]\nmod deck;\n${oldCode}`);
+  const gated = stamp(owned);
+  assert.equal(gated.status, 0, gated.stderr);
+  assert.match(gated.stdout, /Clippy never read src\/deck\.rs/);
+
+  writeInto(owned, "src/lib.rs", `mod absent;\n${oldCode}`);
+  fs.rmSync(path.join(owned, "src", "deck.rs"));
+  const unjudged = stamp(owned);
+  assert.equal(unjudged.status, 0, unjudged.stderr);
+  assert.match(unjudged.stdout, /Clippy: does not compile, src\/lib\.rs:1/);
 });

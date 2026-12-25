@@ -1,20 +1,20 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { clippyRuns } from "./clippy-engine.mjs";
+import { explanationLineOf, runEngine, STOPPABLE_TREE_COMMAND } from "./engine-process.mjs";
 import { hasGeneratedHeader, isSizeExemptPath, isTestPath, lineCountOf } from "./size-scanner.mjs";
 import { biomeCmd, miseDataDirectory, npmGlobalRoots, pythonBin, pythonToolCommand } from "./validate-file.mjs";
 
 const RULE_DIRECTORY = path.join(import.meta.dirname, "..", "lint");
-const PROCESS_TREE_RUNNER = path.join(import.meta.dirname, "run-process-tree.mjs");
 const TYPE_CHECKER_MEMORY_LIMIT = "1GiB";
-const MAX_ENGINE_OUTPUT_BYTES = 512 * 1024 * 1024;
 const COMPONENT_EXTENSIONS = new Set([".astro", ".vue", ".svelte"]);
 const SCRIPT_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ...COMPONENT_EXTENSIONS]);
 const TEMPLATE_BLIND_RULE_PATTERN = /\/(?:noUnusedVariables|noUnusedImports|useConst|useImportType)$/;
 const TYPED_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
 const PYTHON_EXTENSIONS = new Set([".py"]);
 const SHELL_EXTENSIONS = new Set([".sh", ".bash"]);
+const RUST_EXTENSIONS = new Set([".rs"]);
 const SHELL_CODES_NEEDING_OTHER_FILES = ["SC1090", "SC1091", "SC2034", "SC2148", "SC2153", "SC2154", "SC2317", "SC2329"];
 const SHELL_CODES_GUESSING_INTENT = ["SC2016"];
 const SHELL_PARSE_CODES = new Set([1072, 1073]);
@@ -25,7 +25,7 @@ const ERROR_TYPED_PATTERN = /error typed|`error` type|of type error|error array 
 const COMPILER_RULE_PATTERN = /^typescript\((TS\d+)\)$/;
 const UNRESOLVED_TYPE_CODES = new Set(["TS2304", "TS2305", "TS2307", "TS2318", "TS2503", "TS2580", "TS2583", "TS2584", "TS2591", "TS2592", "TS2593", "TS2688", "TS2732", "TS2792", "TS7016"]);
 const RECURSION_RULE = "house(no-recursion)";
-const FUNCTION_SIZE_RULES = new Set(["eslint(max-lines-per-function)", "PLR0915"]);
+const FUNCTION_SIZE_RULES = new Set(["eslint(max-lines-per-function)", "PLR0915", "clippy::too_many_lines"]);
 const MIN_OVERSIZED_FUNCTION_LINES = 51;
 const EDIT_TIMEOUT_MS = 3000;
 export const UNPARSED_RULE = "invalid-syntax";
@@ -46,7 +46,7 @@ export function isTypeConfigPath(filePath) {
 
 export function ruleSetIn(directory) {
   const { limitRules, generalRules, limits } = JSON.parse(fs.readFileSync(path.join(directory, "ruff-rules.json"), "utf8"));
-  return { oxlintConfigPath: path.join(directory, "oxlint.json"), pythonLimitRules: limitRules, pythonGeneralRules: generalRules, pythonLimits: limits };
+  return { directory, oxlintConfigPath: path.join(directory, "oxlint.json"), pythonLimitRules: limitRules, pythonGeneralRules: generalRules, pythonLimits: limits };
 }
 
 function hasExtension(filePath, extensions) {
@@ -58,7 +58,7 @@ export function isLintablePath(filePath) {
 }
 
 export function isStampLintedPath(filePath) {
-  return isLintablePath(filePath) || hasExtension(filePath, SHELL_EXTENSIONS);
+  return isLintablePath(filePath) || hasExtension(filePath, SHELL_EXTENSIONS) || hasExtension(filePath, RUST_EXTENSIONS);
 }
 
 function hasAnyFile(root, fileNames) {
@@ -77,26 +77,9 @@ function oxlintInstallation() {
   if (!packageRoot) return null;
   const typeCheckerRoot = globalRoots.find((globalRoot) => fs.existsSync(path.join(globalRoot, "oxlint-tsgolint", "bin", "tsgolint.js"))) ?? packageRoot;
   return {
-    command: [process.execPath, PROCESS_TREE_RUNNER, process.execPath, path.join(packageRoot, "oxlint", "bin", "oxlint")],
+    command: [...STOPPABLE_TREE_COMMAND, process.execPath, path.join(packageRoot, "oxlint", "bin", "oxlint")],
     typeCheckerPath: path.join(typeCheckerRoot, "oxlint-tsgolint", "bin", "tsgolint.js"),
   };
-}
-
-function explanationLineOf(failureText) {
-  const lines = failureText.trim().split("\n");
-  return lines[0].startsWith("Traceback") ? lines.at(-1) : lines[0];
-}
-
-function runEngine({ engine, command, root, timeoutMs, environment = {}, findingsOf }) {
-  const engineRun = spawnSync(command[0], command.slice(1), {
-    cwd: root, encoding: "utf8", timeout: timeoutMs, maxBuffer: MAX_ENGINE_OUTPUT_BYTES, env: { ...process.env, ...environment },
-  });
-  try {
-    return { findings: findingsOf(JSON.parse(engineRun.stdout)).map((finding) => ({ ...finding, engine })), unjudged: [] };
-  } catch {
-    const explanation = [engineRun.error?.message, engineRun.stderr, engineRun.stdout].find((text) => text?.trim()) ?? `exit ${engineRun.status}`;
-    return { findings: [], unjudged: [{ engine, explanation: explanationLineOf(explanation).replaceAll(root, "").slice(0, 200) }] };
-  }
 }
 
 function oxlintRun({ root, targets, isTypeAware, timeoutMs, ruleSet }) {
@@ -304,10 +287,11 @@ function judgedRuns(root, engineRuns) {
   };
 }
 
-export function lintFindings({ root, files, targets, isTypeAware, timeoutMs, ruleSet = ruleSetIn(RULE_DIRECTORY) }) {
-  const request = { root, targets, isTypeAware, timeoutMs, ruleSet };
+export function lintFindings({ root, files, targets, isTypeAware, timeoutMs, buildDirectory, comparedRoots, ruleSet = ruleSetIn(RULE_DIRECTORY) }) {
+  const request = { root, targets, isTypeAware, timeoutMs, buildDirectory, comparedRoots, ruleSet };
   const shellFiles = presentPaths(root, files.filter((filePath) => hasExtension(filePath, SHELL_EXTENSIONS)));
-  return judgedRuns(root, [...limitRuns(request, files), ...recursionRuns(request, files), ...shellCheckRuns(request, shellFiles)]);
+  const rustFiles = files.filter((filePath) => hasExtension(filePath, RUST_EXTENSIONS));
+  return judgedRuns(root, [...limitRuns(request, files), ...recursionRuns(request, files), ...shellCheckRuns(request, shellFiles), ...clippyRuns(request, rustFiles)]);
 }
 
 export function functionSizeSyntaxFor(filePath) {

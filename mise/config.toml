@@ -9,10 +9,11 @@ node = "24"
 "npm:typescript" = "latest"
 "npm:typescript-language-server" = "latest"
 ruff = "latest"
+rust = { version = "latest", components = "clippy,rustfmt,rust-analyzer" }
 shellcheck = "latest"
 ty = "latest"
 uv = "latest"
 
 [settings]
-idiomatic_version_file_enable_tools = ["node"]
+idiomatic_version_file_enable_tools = ["node", "rust"]
 shims.untrusted_config = "skip"

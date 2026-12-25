@@ -21,5 +21,6 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg bubblewrap shellcheck
       - run: sudo cp ai/apparmor/bwrap /etc/apparmor.d/bwrap && sudo apparmor_parser --replace /etc/apparmor.d/bwrap
       - run: npm install -g @ast-grep/napi@0.51.4 oxlint@1.98.0 oxlint-tsgolint@7.1.2000 @biomejs/biome@2.6.11
+      - run: rustup component add clippy rustfmt
       - run: python3 -m pip install --user --break-system-packages ruff==0.17.8 ty==1.5.0
       - run: bash test/run-all.sh

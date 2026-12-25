@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { crateFolderOf } from "./clippy-engine.mjs";
 import { readGitOutput } from "./git-probes.mjs";
 import { isLeakedAny, isLinterConfigPath, isStampLintedPath, isTypeConfigPath, lintFindings, UNPARSED_RULE } from "./lint-engines.mjs";
 import { describeSessionOwnership } from "./repo-ownership.mjs";
@@ -22,6 +23,10 @@ function checkOutTree(repositoryTop, tree, directory) {
   return directory;
 }
 
+function isWithinReachOfBuildScripts(directory, ignoredEntry) {
+  return !["node_modules", "Cargo.lock"].includes(path.basename(ignoredEntry)) && crateFolderOf(directory, ignoredEntry) !== null;
+}
+
 function linkIgnoredEntries(repositoryTop, directory, ignoredEntries) {
   for (const ignoredEntry of ignoredEntries) {
     const linkPath = path.join(directory, ignoredEntry);
@@ -29,6 +34,10 @@ function linkIgnoredEntries(repositoryTop, directory, ignoredEntries) {
     const livePath = path.join(repositoryTop, ignoredEntry);
     if (path.basename(ignoredEntry) === "node_modules") {
       linkInstalledPackages(repositoryTop, directory, livePath, linkPath);
+      continue;
+    }
+    if (path.basename(ignoredEntry) === "Cargo.lock") {
+      fs.copyFileSync(livePath, linkPath);
       continue;
     }
     fs.symlinkSync(livePath, linkPath);
@@ -129,14 +138,38 @@ function comparePass(before, after) {
   };
 }
 
+function isRust(filePath) {
+  return filePath.endsWith(".rs");
+}
+
+function isRunning(processId) {
+  try {
+    return process.kill(processId, 0);
+  } catch (probeError) {
+    return probeError.code !== "ESRCH";
+  }
+}
+
+function makeWorkDirectory(changedPaths) {
+  if (!changedPaths.some(isRust)) return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lint-growth-")));
+  const ownerOnlyRoot = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "dotfiles", "lint-growth");
+  fs.mkdirSync(ownerOnlyRoot, { recursive: true, mode: 0o700 });
+  for (const leftover of fs.readdirSync(ownerOnlyRoot).filter((name) => !isRunning(Number.parseInt(name, 10)))) {
+    fs.rmSync(path.join(ownerOnlyRoot, leftover), { recursive: true, force: true });
+  }
+  return fs.realpathSync(fs.mkdtempSync(path.join(ownerOnlyRoot, `${process.pid}-`)));
+}
+
 function compareTrees(repositoryTop, trees, changedPaths, workDirectory, ruleSet) {
   const ignoredEntries = listed(readGitOutput(repositoryTop, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])).map((entry) => entry.replace(/\/$/, ""));
   const beforeDirectory = checkOutTree(repositoryTop, trees.before, path.join(workDirectory, "before"));
   const afterDirectory = checkOutTree(repositoryTop, trees.after, path.join(workDirectory, "after"));
   copyConfigs(beforeDirectory, afterDirectory, changedPaths.filter(isLinterConfigPath));
   copyConfigs(afterDirectory, beforeDirectory, changedPaths.filter(isTypeConfigPath));
-  for (const directory of [beforeDirectory, afterDirectory]) linkIgnoredEntries(repositoryTop, directory, ignoredEntries);
-  const lintTree = (root, pass) => lintFindings({ root, ...pass, isTypeAware: true, timeoutMs: ENGINE_TIMEOUT_MS, ruleSet });
+  const hasRust = changedPaths.some(isRust);
+  const comparedRoots = [beforeDirectory, afterDirectory];
+  for (const directory of comparedRoots) linkIgnoredEntries(repositoryTop, directory, ignoredEntries.filter((entry) => !hasRust || !isWithinReachOfBuildScripts(directory, entry)));
+  const lintTree = (root, pass) => lintFindings({ root, ...pass, isTypeAware: true, timeoutMs: ENGINE_TIMEOUT_MS, buildDirectory: `${root}-build`, comparedRoots, ruleSet });
   const passes = lintPasses(repositoryTop, changedPaths.filter(isStampLintedPath)).map((pass) => ({ pass, after: lintTree(afterDirectory, pass) }));
   const isClean = passes.every(({ after }) => after.findings.length === 0);
   const comparisons = passes.map(({ pass, after }) => (isClean ? { before: [], after: [], unjudged: after.unjudged } : comparePass(lintTree(beforeDirectory, pass), after)));
@@ -151,7 +184,7 @@ function compareTrees(repositoryTop, trees, changedPaths, workDirectory, ruleSet
 export function lintGrowth(repositoryTop, beforeTree, afterTree, ruleSet) {
   const changedPaths = changedPathsBetween(repositoryTop, beforeTree, afterTree);
   if (!changedPaths.some(isStampLintedPath)) return { netNew: [], refusals: [], unjudged: [] };
-  const workDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lint-growth-")));
+  const workDirectory = makeWorkDirectory(changedPaths);
   try {
     return compareTrees(repositoryTop, { before: beforeTree, after: afterTree }, changedPaths, workDirectory, ruleSet);
   } catch (comparisonError) {
