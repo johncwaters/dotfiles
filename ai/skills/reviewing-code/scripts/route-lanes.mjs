@@ -86,9 +86,33 @@ function diffArgumentsOf(reviewCmd) {
   return afterRepo.slice(1)
 }
 
+function readGitWithoutFetching(repoPath, gitArguments, maxBuffer) {
+  return execFileSync('git', ['-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-C', repoPath, ...gitArguments], {
+    encoding: 'utf8',
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
+    maxBuffer,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+}
+
+function isPartialClone(repoPath) {
+  try {
+    return readGitWithoutFetching(repoPath, ['config', '--get-regexp', String.raw`^remote\..*\.promisor$`]) !== ''
+  } catch {
+    return false
+  }
+}
+
+function fetchingCommands(reviewCmd, repoPath) {
+  const quoted = (gitArguments) => ['-C', repoPath, ...gitArguments].map((argument) => `'${argument.replaceAll("'", "'\\''")}'`).join(' ')
+  return `This partial clone may lack objects the review needs. Fetch them with these two commands, then run route-lanes again:
+git ${quoted(['diff', '--stat', ...diffArgumentsOf(reviewCmd)])}
+git ${quoted(['cat-file', '-e', `${baseRefFromReviewCmd(reviewCmd)}:REVIEW.md`])}`
+}
+
 export function readChangedLines(reviewCmd, repoPath) {
   const diffArguments = diffArgumentsOf(reviewCmd)
-  const diffText = execFileSync('git', ['-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-C', repoPath, 'diff', '--no-ext-diff', '--no-textconv', '-U0', '--no-color', ...diffArguments], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
+  const diffText = readGitWithoutFetching(repoPath, ['diff', '--no-ext-diff', '--no-textconv', '--submodule=short', '-U0', '--no-color', ...diffArguments], 256 * 1024 * 1024)
   let isInsideHunk = false
   const changedDiffLines = []
   for (const diffLine of diffText.split('\n')) {
@@ -124,17 +148,12 @@ export function baseRefFromReviewCmd(reviewCmd) {
 }
 
 export function readRepoReviewInstructions(reviewCmd, repoPath) {
-  const baseRef = baseRefFromReviewCmd(reviewCmd)
-  try {
-    const content = execFileSync(
-      'git',
-      ['-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-C', repoPath, 'show', `${baseRef}:REVIEW.md`],
-      { encoding: 'utf8', maxBuffer: MAX_REPO_REVIEW_BUFFER_BYTES, stdio: ['ignore', 'pipe', 'ignore'] },
-    ).trim()
-    return content.slice(0, MAX_REPO_REVIEW_CHARS)
-  } catch {
+  const treeEntry = readGitWithoutFetching(repoPath, ['ls-tree', '--full-tree', baseRefFromReviewCmd(reviewCmd), '--', 'REVIEW.md'])
+  const [, blobId] = /^100\d{3} blob (\S+)/.exec(treeEntry) ?? []
+  if (!blobId) {
     return ''
   }
+  return readGitWithoutFetching(repoPath, ['cat-file', 'blob', blobId], MAX_REPO_REVIEW_BUFFER_BYTES).trim().slice(0, MAX_REPO_REVIEW_CHARS)
 }
 
 function wrapUntrustedRepoReview(text) {
@@ -213,6 +232,10 @@ function main() {
     process.stdout.write(`${JSON.stringify({ ...ruleLanes, ...readChecklists(reviewLaneNames, values['review-cmd'], values.repo) })}\n`)
   } catch (error) {
     process.stderr.write(`${error.message}\n`)
+    const hasGitFailed = Number.isInteger(error.status)
+    if (hasGitFailed && isPartialClone(values.repo)) {
+      process.stderr.write(`${fetchingCommands(values['review-cmd'], values.repo)}\n`)
+    }
     process.exit(2)
   }
 }
