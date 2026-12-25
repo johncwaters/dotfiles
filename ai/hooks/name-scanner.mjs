@@ -1,5 +1,6 @@
 import path from "node:path";
 import { codeLinesOf, syntaxFor } from "./comment-scanner.mjs";
+import { isShortened, isUnclearBinding, scanUnclearBindingLines } from "./unclear-names.mjs";
 
 const VAGUE_NAMES = new Set(["data", "tmp", "temp", "info", "result", "res", "val", "obj"]);
 const LOOP_COUNTER_NAMES = new Set(["i", "j"]);
@@ -24,13 +25,14 @@ const PYTHON_LAMBDA_RE = new RegExp(String.raw`\blambda\s+([^:]*):`, "g");
 const PYTHON_ASSIGNMENT_RE = new RegExp(String.raw`^\s*(${IDENTIFIER}(?:\s*,\s*${IDENTIFIER})*)\s*(?::[^=]+)?=(?!=)`);
 const PYTHON_FOR_RE = new RegExp(String.raw`\bfor\s+(${IDENTIFIER}(?:\s*,\s*${IDENTIFIER})*)\s+in\b`, "g");
 const PYTHON_AS_TARGET_RE = new RegExp(String.raw`\bas\s+(${IDENTIFIER})\b`, "g");
-const PYTHON_WALRUS_RE = new RegExp(String.raw`(${IDENTIFIER})\s*:=`, "g");
+const PYTHON_ANNOTATED_RE = new RegExp(String.raw`(?:^|[(,])\s*(${IDENTIFIER})\s*:\s*(bool|int|float)\s*(?=[=,)]|$)`, "g");
+const PYTHON_WALRUS_RE = new RegExp(String.raw`(?<![\w$])(${IDENTIFIER})\s*:=`, "g");
 const PYTHON_LOOP_COUNTER_RE = /\bfor\s+([ij])\s+in\b/g;
 
 function namingSyntaxFor(filePath) {
   const extension = path.extname(String(filePath)).toLowerCase();
   if (!JS_EXTENSIONS.has(extension) && extension !== ".py") return null;
-  return { ...syntaxFor(filePath), namingLanguage: extension === ".py" ? "python" : "javascript" };
+  return { ...syntaxFor(filePath), filePath, namingLanguage: extension === ".py" ? "python" : "javascript" };
 }
 
 function topLevelPartsOf(text, stopAtSemicolon = false) {
@@ -142,9 +144,13 @@ function pythonBindingsOf(code) {
 }
 
 function isVagueName(name, loopCounters) {
-  if (VAGUE_NAMES.has(name)) return true;
+  if (VAGUE_NAMES.has(name) || isShortened(name)) return true;
   if (name.length !== 1 || name === "_" || name === "$") return false;
   return !(LOOP_COUNTER_NAMES.has(name) && loopCounters.has(name));
+}
+
+function unclearPythonNamesOf(code) {
+  return Array.from(code.matchAll(PYTHON_ANNOTATED_RE), ([, name, type]) => ({ name, type })).filter(isUnclearBinding).map(({ name }) => name);
 }
 
 function lineDeclaring(name, statementLines) {
@@ -155,7 +161,7 @@ function lineDeclaring(name, statementLines) {
 
 function scanVagueNameLines(content, syntax) {
   const isPython = syntax.namingLanguage === "python";
-  const found = [];
+  const found = isPython ? [] : scanUnclearBindingLines(content, syntax.filePath);
   for (const statementLines of statementsOf(content, syntax)) {
     const statement = statementLines.map((codeLine) => codeLine.code.trim()).join(" ");
     const code = isPython ? statement : withoutTestContexts(statement);
@@ -164,6 +170,7 @@ function scanVagueNameLines(content, syntax) {
     for (const name of bindings) {
       if (isVagueName(name, loopCounters)) found.push(lineDeclaring(name, statementLines));
     }
+    if (isPython) found.push(...unclearPythonNamesOf(code).map((name) => lineDeclaring(name, statementLines)));
   }
   return found;
 }

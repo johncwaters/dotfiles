@@ -171,7 +171,8 @@
       "code_style_naming": {
         "kind": "check",
         "by": [
-          "ai/hooks/edit-judge.mjs"
+          "ai/hooks/edit-judge.mjs",
+          "ai/hooks/test/block-vague-names.test.mjs"
         ]
       },
       "code_limits": {
@@ -180,6 +181,8 @@
           "ai/hooks/growth-rules.mjs",
           "ai/hooks/lint-growth.mjs",
           "ai/hooks/recursion-scanner.mjs",
+          "ai/hooks/test/block-loose-code.test.mjs",
+          "ai/hooks/test/block-fixed-sleep.test.mjs",
           "ai/hooks/test/block-size.test.mjs",
           "ai/hooks/test/diff-growth.test.mjs"
         ]

@@ -1,6 +1,7 @@
 import path from "node:path";
 import { languageOf, maskNonCode, shownLineAt } from "./code-lexer.mjs";
 import { hasGeneratedHeader, isGeneratedPath } from "./size-scanner.mjs";
+import { scriptTextIn } from "./syntax-scanner.mjs";
 
 const LONGEST_ARGUMENTS = 600;
 const LONGEST_CONDITION = 400;
@@ -44,9 +45,9 @@ const SCRIPT = {
 };
 const SHELL = { hasShellSleeps: true, loops: /(?<![\w$-])(?:while|until|for)(?=[ \t])/g, headerAt: shellHeader };
 const RULES_BY_EXTENSION = new Map([
-  ...[".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"].map((extension) => [extension, SCRIPT]),
+  ...[".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro"].map((extension) => [extension, { ...SCRIPT, extension, languagePath: "script.ts" }]),
   ...[".sh", ".bash", ".zsh"].map((extension) => [extension, SHELL]),
-  ["", { ...SHELL, needsShebang: true }],
+  ["", { ...SHELL, needsShebang: true, languagePath: "script.sh" }],
   [".py", { timers: /\bthreading\.Timer\(|\.call_(?:later|at)\(/g, importedTimers: /(?<![\w.])Timer\(/g, timerImport: /^[ \t]*from[ \t]+threading[ \t]+import\b[^\n]*\bTimer\b/m, sleeps: /(?<!\bdef\s)\bsleep\(/g, loops: /\bwhile\b/g, headerAt: headerUntil(":") }],
   [".rs", { timers: /\btime::interval(?:_at)?\(|(?<![\w.:])interval(?:_at)?\((?=\s*(?:\w+::)*Duration::)/g, sleeps: /(?<!\bfn\s)\bsleep(?:_until)?\(/g, loops: /\bwhile\b/g, headerAt: headerUntil("{") }],
   [".go", { timers: /\btime\.(?:AfterFunc|NewTicker|Tick)\(/g, sleeps: /\btime\.Sleep\(|(?<=^[ \t]{0,40})<-time\.After\(/gm, loops: /\bfor\b/g, headerAt: headerUntil("{") }],
@@ -148,11 +149,11 @@ export function timerSyntaxFor(filePath) {
   const extension = path.extname(String(filePath)).toLowerCase();
   const rules = RULES_BY_EXTENSION.get(extension);
   if (!rules || isGeneratedPath(filePath)) return null;
-  return { ...rules, language: languageOf(rules.needsShebang ? "script.sh" : filePath, "//") };
+  return { ...rules, language: languageOf(rules.languagePath ?? filePath, "//") };
 }
 
 export function scanTimerLines(content, syntax) {
-  const source = String(content);
+  const source = scriptTextIn(String(content), syntax.extension);
   if (hasGeneratedHeader(source) || (syntax.needsShebang && !SHELL_SHEBANG_RE.test(source))) return [];
   const code = maskNonCode(source, syntax.language);
   const constantNames = constantNamesIn(code);

@@ -1,15 +1,7 @@
 import fs from "node:fs";
-import { createRequire } from "node:module";
-import path from "node:path";
-import { npmGlobalRoots } from "./validate-file.mjs";
+import { extensionOf, languageNameOf, loadParser, scriptTextIn } from "./syntax-scanner.mjs";
 
 const MAX_FUNCTIONS_PER_FILE = 2000;
-const LANGUAGE_NAME_BY_EXTENSION = {
-  ".js": "JavaScript", ".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript",
-  ".ts": "TypeScript", ".mts": "TypeScript", ".cts": "TypeScript", ".tsx": "Tsx",
-  ".vue": "TypeScript", ".svelte": "TypeScript", ".astro": "TypeScript",
-};
-const COMPONENT_SCRIPT_PATTERNS = { ".vue": /<script\b[^>]*>([\s\S]*?)<\/script>/gi, ".svelte": /<script\b[^>]*>([\s\S]*?)<\/script>/gi, ".astro": /^---\r?\n([\s\S]*?)\r?\n---|<script\b[^>]*>([\s\S]*?)<\/script>/gi };
 const FUNCTION_KINDS = ["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition"];
 const DECLARED_FUNCTION_KINDS = new Set(["function_declaration", "generator_function_declaration"]);
 const MEMBER_HOLDER_KINDS = new Set(["public_field_definition", "field_definition", "pair"]);
@@ -25,11 +17,6 @@ const FRAME_KINDS = new Set([...FUNCTION_KINDS, ...THIS_BINDER_KINDS]);
 const DEFERRING_CALL_NAMES = new Set(["setTimeout", "setInterval", "setImmediate", "queueMicrotask", "nextTick", "requestAnimationFrame", "requestIdleCallback", "addEventListener"]);
 const MEMBER_NAME_KINDS = new Set(["property_identifier", "private_property_identifier"]);
 const anyKind = (kinds) => ({ rule: { any: kinds.map((kind) => ({ kind })) } });
-
-function loadParser() {
-  const packagePath = npmGlobalRoots().map((globalRoot) => path.join(globalRoot, "@ast-grep", "napi")).find((candidate) => fs.existsSync(candidate));
-  return packagePath ? createRequire(import.meta.url)(packagePath) : null;
-}
 
 function nestedEntriesOf(root, languageName) {
   const kinds = [...FUNCTION_KINDS, FIELD_KIND_BY_LANGUAGE[languageName], "class_static_block", ...CLASS_KINDS_BY_LANGUAGE[languageName], "for_in_statement", "variable_declarator", "call_expression"];
@@ -233,24 +220,11 @@ function recursiveCallsIn(root, languageName) {
   }).map(({ callerId, targetId, line }) => ({ line, message: messageOf(names.labelById.get(callerId), names.labelById.get(targetId)) }));
 }
 
-function scriptTextOf(filePath) {
-  const source = fs.readFileSync(filePath, "utf8");
-  const scriptPattern = COMPONENT_SCRIPT_PATTERNS[path.extname(filePath).toLowerCase()];
-  if (!scriptPattern) return source;
-  let scriptText = "";
-  for (const { 0: block, index } of source.matchAll(scriptPattern)) {
-    const openingLength = block.match(/^(?:---|<script\b[^>]*>)/i)[0].length;
-    const closingLength = block.match(/(?:---|<\/script>)$/i)[0].length;
-    scriptText += source.slice(scriptText.length, index + openingLength).replace(/[^\n]/g, " ") + block.slice(openingLength, -closingLength);
-  }
-  return scriptText;
-}
-
 function scannedFile(parser, filePath) {
-  const languageName = LANGUAGE_NAME_BY_EXTENSION[path.extname(filePath).toLowerCase()];
+  const languageName = languageNameOf(filePath);
   if (!languageName) return [];
   try {
-    const syntaxRoot = parser.parse(parser.Lang[languageName], scriptTextOf(filePath)).root();
+    const syntaxRoot = parser.parse(parser.Lang[languageName], scriptTextIn(fs.readFileSync(filePath, "utf8"), extensionOf(filePath))).root();
     return recursiveCallsIn(syntaxRoot, languageName).map((call) => ({ ...call, path: filePath }));
   } catch (scanError) {
     return [{ unread: `${filePath}: ${scanError.message}` }];

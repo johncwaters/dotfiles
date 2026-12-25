@@ -31,6 +31,7 @@ const deniedScenarios = [
   { name: "a clock read after a parenthesised condition", filePath: "a.py", content: "while (not ready()) and time.monotonic() < deadline:\n    step()", sample: "time.monotonic()" },
   { name: "a wrapped Rust condition", filePath: "a.rs", content: "while (is_open() || is_busy())\n    && started.elapsed() < limit\n{\n}", sample: "is_busy()" },
   { name: "a sleep on a named Go duration", filePath: "a.go", content: "const settle = 500 * time.Millisecond\ntime.Sleep(settle)", sample: "time.Sleep(settle)" },
+  { name: "a timer in a component's script block", filePath: "a.vue", content: "<template><p>setTimeout(</p></template>\n<script setup>\nsetTimeout(refresh, 500)\n</script>", sample: "setTimeout(refresh, 500)" },
   { name: "a constant wait inside a race", filePath: "a.ts", content: "await Promise.race([work, sleep(5000)]);", sample: "sleep(5000)" },
 ];
 

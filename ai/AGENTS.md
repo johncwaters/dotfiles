@@ -56,7 +56,7 @@ Skip only for trivial one-liners with no plausible prior art.
 </reuse_before_create>
 
 <code_style_no_else>
-No `else` in any language or context: a guard clause returns early (`if (deck.isEmpty) return;`) and the happy path runs straight down, unindented; else-if chains become lookup maps or a `switch` with early returns. Exempt: ternaries, exhaustive pattern-match arms, one plain Rust `if`-`else` value, and Python `else` on `for`, `while`, or `try`. Refactor every `else` on lines you touch.
+No `else` in any language or context: a guard clause returns early (`if (deck.isEmpty) return;`) and the happy path runs straight down, unindented; else-if chains and nested ternaries become lookup maps or a `switch` with early returns. Exempt: ternaries, exhaustive pattern-match arms, one plain Rust `if`-`else` value, and Python `else` on `for`, `while`, or `try`. Refactor every `else` on lines you touch.
 </code_style_no_else>
 
 <code_style_no_use_effect>
@@ -75,7 +75,9 @@ Never shadow a name, reassign a parameter, or overwrite a loop variable in its b
 <code_limits>
 At most 500 lines per file, 60 per function, 4 nested blocks, complexity 15; no recursion (use a loop with an explicit stack), floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
 Every limit binds in every repo, above its own conventions; the review stamp refuses what a change adds.
-No `while (true)` or `for (;;)`; give every retry, poll, and paging loop an attempt cap, and step every `for` counter toward its bound.
+No `any` in TypeScript or `Any` in Python: take `unknown` or `object` from outside and narrow it.
+In Rust, no `unsafe`, `macro_rules!`, unbounded channel, `mem::forget`, or `Box::leak`.
+No `while (true)`, `for (;;)`, or Python `while True`; give every retry, poll, and paging loop an attempt cap, and step every `for` counter toward its bound.
 No timers in any language, tests included: no `setTimeout`, `setInterval`, constant sleep, or loop that reads the clock, since each guesses when something happens. Await the event itself. A deadline passed to an outside call is fine, as is a wait whose length the other side or a backoff sets.
 Narrow a value that may be an object before `String()`.
 No `var` or Python `global`.

@@ -6,7 +6,9 @@ import {
 } from "./comment-scanner.mjs";
 import { functionSizeSyntaxFor, scanExcessFunctionLines } from "./lint-engines.mjs";
 import { namingSyntaxFor, scanVagueNameLines } from "./name-scanner.mjs";
+import { endlessLoopSyntaxFor, looseTypeSyntaxFor, riskyRustSyntaxFor, scanLooseTypeLines, scanPatternLines } from "./pattern-scanner.mjs";
 import { fileSizeSyntaxFor, scanExcessFileLines } from "./size-scanner.mjs";
+import { nestingSyntaxFor, scanNestingLines } from "./syntax-scanner.mjs";
 import { scanTimerLines, timerSyntaxFor } from "./timer-scanner.mjs";
 
 function shownSample(sample) {
@@ -94,10 +96,53 @@ export const GROWTH_RULES = [
     syntaxFor: namingSyntaxFor,
     scanLines: scanVagueNameLines,
     isJudgedAlone: true,
-    why: (addedCount) => `it adds ${addedCount} net-new binding(s) named data, tmp, temp, info, result, res, val, obj, or a single letter`,
+    why: (addedCount) => `it adds ${addedCount} net-new binding(s) with a vague or shortened name, a boolean that asserts nothing, or a duration without its unit`,
     fixLines: [
       "Fix: name what the value is in domain words (remainingRetryBudget, parsedInvoice); i and j pass only as for-loop counters, _ passes as a discard and $ as a framework handle.",
+      "Write words out (error, previousEntry, request); start a boolean with is, has, can, or should (isSettled); end a duration in its unit (timeoutMs, delay_seconds).",
       "Destructured names pass, since they mirror the source's own field names.",
+    ],
+  },
+  {
+    name: "looseTypes",
+    title: "No-any guard",
+    syntaxFor: looseTypeSyntaxFor,
+    scanLines: scanLooseTypeLines,
+    why: (addedCount) => `it adds ${addedCount} net-new any type(s), which switch the type checker off for every value they touch`,
+    fixLines: [
+      "Fix: write the real type, a generic parameter, or a Protocol; for a value from outside, take unknown (object in Python) and narrow it with a check or a schema.",
+    ],
+  },
+  {
+    name: "nesting",
+    title: "No-nesting guard",
+    syntaxFor: nestingSyntaxFor,
+    scanLines: scanNestingLines,
+    isJudgedAlone: true,
+    why: (addedCount) => `it adds ${addedCount} net-new nested ternary branch(es) or bodies wrapped whole in one if`,
+    fixLines: [
+      "Fix: invert the condition and return or continue first (if (deck.isEmpty) return;), then write the work unindented.",
+      "Replace a ternary inside a ternary with a lookup map or a named function that returns early.",
+    ],
+  },
+  {
+    name: "endlessLoops",
+    title: "Endless-loop guard",
+    syntaxFor: endlessLoopSyntaxFor,
+    scanLines: scanPatternLines,
+    why: (addedCount) => `it adds ${addedCount} net-new loop(s) with no end condition`,
+    fixLines: [
+      "Fix: iterate the collection, stream, or async iterator that feeds the loop, put the real end condition in the header, or cap the attempts.",
+    ],
+  },
+  {
+    name: "riskyRust",
+    title: "Rust safety guard",
+    syntaxFor: riskyRustSyntaxFor,
+    scanLines: scanPatternLines,
+    why: (addedCount) => `it adds ${addedCount} net-new unsafe block(s), macro definition(s), unbounded channel(s), or deliberate leak(s)`,
+    fixLines: [
+      "Fix: use the safe API or a maintained crate that wraps it; write a function or a generic instead of macro_rules!; give the channel a capacity; let ownership drop the value.",
     ],
   },
   {

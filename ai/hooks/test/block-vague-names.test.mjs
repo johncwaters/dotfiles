@@ -82,3 +82,37 @@ test("an agy write adding a vague name to an owned repo is denied in agy's reply
   }, {}, process.cwd(), ["--agent=agy"]);
   assert.equal(JSON.parse(agyWrite.stdout).decision, "deny");
 });
+
+test("shortened words, booleans that assert nothing, and durations without a unit are denied", () => {
+  const unclearWrites = [
+    ["load.ts", "const prevEntry = entries.at(-1);"],
+    ["load.ts", "try { run(); } catch (err) { report(err); }"],
+    ["load.ts", "let settled = false;"],
+    ["load.ts", "function loadInvoices(strict: boolean) {}"],
+    ["load.ts", "const sameOwner = invoice.owner === account.id;"],
+    ["load.js", "const timeout = 5000;"],
+    ["load.ts", "const sameStatus = order.status === \"paid\" && !order.lateAt;"],
+    ["load.py", "def load_invoices(retry_delay: int = 5):\n    pass"],
+    ["load.py", "def load_invoices(strict: bool = False):\n    pass"],
+  ];
+  for (const [fileName, content] of unclearWrites) assert.equal(decisionOf(path.join(ownedRepository, fileName), content).decision, "deny", content);
+});
+
+test("asserting booleans, durations with units, and values that only contain a comparison pass", () => {
+  const clearWrites = [
+    ["load.ts", "let isSettled = false;\nconst hasOwner = invoice.owner !== null;\nconst timeoutMs = 5000;\nconst crossesPage = mark.end > page.end;"],
+    ["load.ts", "const unpaidInvoices = invoices.filter((invoice) => invoice.paidAt === null);"],
+    ["load.ts", "const label = isPaid === true ? paidLabel : dueLabel;"],
+    ["load.ts", "const element = document.querySelector(selector);\nconst messageCount = messages.length;"],
+    ["load.ts", "const headTrim = sound.skippedSeconds > 0\n  ? describeSkip(sound)\n  : describeStart(sound);"],
+    ["load.ts", "const badge = createBadge(cards.length > 9, theme);"],
+    ["load.test.ts", "test('splits', () => {\n  const chunks = splitBrief(brief)\n  assert.ok(chunks.length > 1, 'more than one')\n})"],
+    ["load.tsx", "const banner = <p>Sign in to continue, it is free</p>;"],
+    ["load.js", "const duePattern = /due in \\d+ days/;"],
+    ["+page.ts", "export const prerender = true;\nexport const maxDuration = 60;"],
+    ["load.ts", "type Listener = (open: boolean) => void;"],
+    ["load.py", "is_strict: bool = False\nretry_delay_seconds = 5"],
+    ["settings.py", "DEBUG = True\n\nclass Meta:\n    abstract = True"],
+  ];
+  for (const [fileName, content] of clearWrites) assert.equal(decisionOf(path.join(ownedRepository, fileName), content).decision, "allow", content);
+});
