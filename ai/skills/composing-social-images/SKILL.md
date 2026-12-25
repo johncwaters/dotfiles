@@ -28,14 +28,14 @@ Use only real project assets, no stock imagery or generated art. Dependencies li
 }
 ```
 
-How `render.mjs` fills a template copy; its long source needs no reading unless a refusal stays unclear:
+How `render.mjs` fills a template copy:
 - brand.json sets the templates' `--brand-*` variables (`accentInk` is `--brand-accent-ink`); what it omits keeps the template default. Each font role's weight variable is 400, or the nearest brand.json declares; `hook.html` (500, 800), `stat.html` and `chart.html` (700) also draw heavier text the font files should cover. The placement sets the canvas, `--min-text-size` and `--safe-*` variables.
-- `data-slot` takes its var as text, or as `src` on an `<img>`, which is removed when the var is absent. `logo` defaults to the brand's; delete that `<img>` to go without. A var without a matching element prints nothing.
+- `data-slot` takes its var as text, or as `src` on an `<img>`, which is removed when the var is absent. `logo` defaults to the brand's; delete that `<img>` to go without.
 - `data-slot-list` gets one escaped `<li>` per string, or `<li><strong>title</strong><span>detail</span></li>`. List vars other than highlights are 1-6 nonempty strings. `data-slot-code` gets the `code` lines or `command`.
 - Chart bars scale to the largest value, each labelled with its value, a space and the unit.
-- Web requests are blocked. It then refuses visible text outside the safe insets or below the smallest size, overflowing code, a font or image that fails to load, and a raster enlarged past 1.25x in output pixels (SVG is exempt).
+- Web requests are blocked. It then refuses visible text outside the safe insets or below the smallest size, overflowing code, a font or image that fails to load, and a raster enlarged past 1.25x in output pixels, SVG exempt.
 
-Two exported checks need no browser: `validateBrand(brand)` and `validateManifest(manifest, { manifestDirectory, templateExists, readTemplateSource })`. The last two are functions of a template's manifest-relative path; pass both, since the defaults skip the file and its kind. `validateBrand` stops at its first refusal. `validateManifest` lists its refusals together, by shot, slot and limit, but a malformed brand path, `vars` or `groups` hides others. Rerun each until it passes: first on a manifest you were handed, and last on your own when no browser is available. They check form alone: whether a claim is true, a brand rule is kept, an asset file exists inside the repo, a code range ends inside its file and holds text, a color is valid CSS, `x-article-cover` shows no text or text fits stays yours to check.
+Without a browser, `node <skill-dir>/scripts/render.mjs --manifest marketing/social/manifest.json --check` applies the renderer's form rules, finds every font file, `image`, `logo` and code line, and writes nothing. Once all pass, it prints each shot's filled, empty and unshown slots and CSS sizes. It replaces scripting a validation and, unless a refusal stays unclear, reading the source. Run it first on a manifest you were handed, last on your own when no browser is available. One refusal can hide another: rerun until it exits 0. Whether a claim is true, a brand rule is kept, a color is valid CSS, any other `<img>` loads, `x-article-cover` shows no text or text fits stays yours to check.
 
 Template picker, in [templates/](templates/):
 - `hook.html`: eyebrow, headline, subline and optional image.
@@ -60,7 +60,7 @@ Placement picker, with safe insets (top right bottom left) and the smallest text
 
 Code uses `"code": { "file": "../../src/example.ts", "startLine": 1, "endLine": 8 }` (inclusive) or a nonempty `command`, exclusively, each at most 12 lines. Commands use explicit newlines with trailing shell backslashes for continuations; tokens stay unwrapped. The longest line is shrunk to fit, down to the placement minimum. In a repo, excerpts come only from git-tracked files. Shorten copy instead of shrinking below that minimum. Before a render, judge fit by estimate: a character averages about half the font size, 0.6 in monospace and more in capitals, so leave a line a tenth spare and skip measuring glyphs. A character the font file lacks falls back to a machine font; `fc-query --format '%{charset}\n' <font file>` lists the covered code points in hex, else compare against the set its publisher states.
 
-Run `node <skill-dir>/scripts/render.mjs --manifest marketing/social/manifest.json --safe-zones --sheet`. Inspect every PNG and `out/review/preview.html` by eye, screenshot readability included; fix overlap, clipping, low contrast and unused space. Then change shot outputs to `out/final/` and render with `--sheet` alone. Both runs must exit 0. A PNG over 1,000,000 bytes (5,000,000 for `x-article-cover`) is refused. `alt.json` and sibling `sources.json` merge by filename. Rendering does not authorize publishing.
+Render with the same command, passing `--safe-zones --sheet` in place of `--check`. Inspect every PNG and `out/review/preview.html` by eye, screenshot readability included; fix overlap, clipping, low contrast and unused space. Then change shot outputs to `out/final/` and render with `--sheet` alone. Both runs must exit 0. A PNG over 1,000,000 bytes (5,000,000 for `x-article-cover`) is refused. `alt.json` and `sources.json` merge by filename. Rendering does not authorize publishing.
 
 ## Handoff
 
@@ -72,4 +72,6 @@ A clip shows what a still cannot: an animation, a transition, a state change. Lo
 
 ## Scripts
 
-- `scripts/render.mjs`: renders a manifest.
+- `scripts/render.mjs`: renders a manifest; run this one.
+- `scripts/check-manifest.mjs`: builds the `--check` report.
+- `scripts/manifest-rules.mjs`: holds the form rules.
