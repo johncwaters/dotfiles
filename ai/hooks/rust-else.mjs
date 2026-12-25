@@ -1,20 +1,10 @@
-import { languageOf, nonCodeSpansOf } from "./code-lexer.mjs";
+import { languageOf, maskNonCode, shownLineAt } from "./code-lexer.mjs";
 
 const VALUE_POSITION_RE = /(?:[=(,[:|+*&-]|=>|\breturn|\bbreak)$/;
 const STRUCT_PATH_RE = /(?:^|[;{}(,=&]|\breturn)\s*(?:\w+::)*[A-Z]\w*(?:::<[^<>]*>)?$/;
 const ELSE_KEYWORD_RE = new RegExp("\\belse\\b", "g");
 const ENDS_WITH_ELSE_RE = new RegExp("\\belse$");
 const LONGEST_LOOK_BACK = 200;
-
-function maskStringsAndComments(content) {
-  const codeParts = [];
-  let codeStart = 0;
-  for (const { start, end, isComment } of nonCodeSpansOf(content, languageOf("source.rs", "//"))) {
-    codeParts.push(content.slice(codeStart, start), content.slice(start, end).replace(/[^\n]/g, isComment ? " " : "_"));
-    codeStart = end;
-  }
-  return [...codeParts, content.slice(codeStart)].join("");
-}
 
 function outlineOf(code) {
   const openIndexes = [];
@@ -44,12 +34,6 @@ function codeEndingAt(code, endIndex, startIndex = 0) {
   return code.slice(Math.max(startIndex, endIndex + 1 - LONGEST_LOOK_BACK), endIndex + 1);
 }
 
-function shownLineAt(source, index) {
-  const [before] = source.slice(Math.max(0, index - LONGEST_LOOK_BACK), index).split("\n").slice(-1);
-  const [after] = source.slice(index, index + LONGEST_LOOK_BACK).split("\n");
-  return `${before}${after}`.trim();
-}
-
 function blockEnding(code, partnerByIndex, open, close) {
   const lastIndex = lastCodeIndexBefore(code, close);
   if (lastIndex <= open) return "statement";
@@ -77,7 +61,7 @@ function isPlainValue(code, { partnerByIndex, ifIndexByOpen }, elseIndex) {
 
 export function scanRustElseLines(content) {
   const source = String(content);
-  const code = maskStringsAndComments(source);
+  const code = maskNonCode(source, languageOf("source.rs"));
   const outline = outlineOf(code);
   return [...code.matchAll(ELSE_KEYWORD_RE)]
     .filter(({ index }) => code[lastCodeIndexBefore(code, index)] === "}" && !isPlainValue(code, outline, index))

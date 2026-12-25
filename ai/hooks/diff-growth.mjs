@@ -26,20 +26,10 @@ function readChange(repositoryTop, { repositoryPath, sides }) {
   return before === null || after === null ? [] : [{ repositoryPath, before, after }];
 }
 
-function occurrencesOf(document, line) {
-  return document.split("\n").filter((documentLine) => documentLine.trim() === line.trim()).length;
-}
-
-function newlyWrittenCount(samples, before, after) {
-  const distinctSamples = [...new Set(samples)];
-  return distinctSamples.reduce((total, sample) => total + Math.max(0, occurrencesOf(after, sample) - occurrencesOf(before, sample)), 0);
-}
-
 function fileGrowth(rule, { repositoryPath, before, after }) {
   const syntax = rule.syntaxFor(repositoryPath);
   if (!syntax) return { added: 0, samples: [] };
-  const { added: grownCount, samples } = growthBetween(rule, syntax, before, after);
-  const added = rule.needsSample ? Math.min(grownCount, newlyWrittenCount(samples, before, after)) : grownCount;
+  const { added, samples } = growthBetween(rule, syntax, before, after);
   return { added, samples: samples.map((sample) => ({ repositoryPath, sample })) };
 }
 

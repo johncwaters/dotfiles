@@ -75,7 +75,8 @@ Never shadow a name, reassign a parameter, or overwrite a loop variable in its b
 <code_limits>
 At most 500 lines per file, 60 per function, 4 nested blocks, complexity 15; no recursion (use a loop with an explicit stack), floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
 Every limit binds in every repo, above its own conventions; the review stamp refuses what a change adds.
-No `while (true)` or `for (;;)`; give every retry, poll, and paging loop a cap or deadline, and step every `for` counter toward its bound.
+No `while (true)` or `for (;;)`; give every retry, poll, and paging loop an attempt cap, and step every `for` counter toward its bound.
+No timers in any language, tests included: no `setTimeout`, `setInterval`, constant sleep, or loop that reads the clock, since each guesses when something happens. Await the event itself. A deadline passed to an outside call is fine, as is a wait whose length the other side or a backoff sets.
 Narrow a value that may be an object before `String()`.
 No `var` or Python `global`.
 Pass `check=` to every Python `subprocess.run`.

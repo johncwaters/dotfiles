@@ -96,7 +96,7 @@ function ruleDenial(rule, changes) {
     firstGrowingPath ||= filePath;
     samples.push(...(rule.hasMeasuredSamples ? judgement.samples : samplesSuppliedByCall(change.tool_input, judgement.samples)));
   }
-  if (addedCount === 0 || (rule.needsSample && samples.length === 0)) return [];
+  if (addedCount === 0) return [];
   return [[`${rule.title} blocked this write to ${path.basename(firstGrowingPath)}.`, ...growthReasonLines(rule, addedCount, samples)].join("\n")];
 }
 

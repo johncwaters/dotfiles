@@ -1,12 +1,13 @@
 import { commentSyntaxFor, everyCommentLine, scanCommentLines } from "./comment-lines.mjs";
 import {
-  buttonLabelSyntaxFor, commentLinesOnlyInAfter, elseSyntaxFor, fixedSleepSyntaxFor, scanElseLines, scanFixedSleepLines,
+  buttonLabelSyntaxFor, commentLinesOnlyInAfter, elseSyntaxFor, scanElseLines,
   scanStatefulButtonLines, scanSuppressionLines, scanUseEffectLines, statefulButtonReason, suppressionSyntaxFor,
   useEffectSyntaxFor,
 } from "./comment-scanner.mjs";
 import { functionSizeSyntaxFor, scanExcessFunctionLines } from "./lint-engines.mjs";
 import { namingSyntaxFor, scanVagueNameLines } from "./name-scanner.mjs";
 import { fileSizeSyntaxFor, scanExcessFileLines } from "./size-scanner.mjs";
+import { scanTimerLines, timerSyntaxFor } from "./timer-scanner.mjs";
 
 function shownSample(sample) {
   return sample.trim().slice(0, 100);
@@ -53,15 +54,15 @@ export const GROWTH_RULES = [
     ],
   },
   {
-    name: "fixedSleeps",
-    title: "No-fixed-sleep guard",
-    syntaxFor: fixedSleepSyntaxFor,
-    scanLines: scanFixedSleepLines,
-    needsSample: true,
-    why: (addedCount) => `it adds ${addedCount} net-new fixed-delay wait(s) followed by an assertion, which pass on a fast machine and flake on a slow runner`,
+    name: "timers",
+    title: "No-timer guard",
+    syntaxFor: timerSyntaxFor,
+    scanLines: scanTimerLines,
+    why: (addedCount) => `it adds ${addedCount} net-new timer(s), constant sleep(s), or loop(s) that read the clock, which guess when something happens and break when the guess is wrong`,
     fixLines: [
-      "Fix: await the operation itself or a signal it emits (the promise it returns, an event, a recorded call resolving a deferred), then assert.",
-      "Sleeps inside while/for poll loops and existing sleeps are not counted; there is no escape comment.",
+      "Fix: await the event itself: the promise the operation returns, an emitted event, a file watch, transitionend, a process exit, or in a test a recorded call resolving a deferred.",
+      "To bound an outside call, pass it a deadline: AbortSignal.timeout, a client's timeout option, asyncio.timeout, or timeout(1). To retry one, cap the attempts and await a length the other side or a backoff sets.",
+      "A schedule nothing emits, such as a heartbeat, belongs to the platform's scheduler; with none, stop and report it. Existing timers are not counted.",
     ],
   },
   {

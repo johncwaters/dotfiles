@@ -24,7 +24,7 @@ question with nothing to fence; `test/enforce-spawn-model.test.mjs` pins the exc
 | `load-agents-md.mjs` | SessionStart and PostToolUse(Read) injection of AGENTS.md files a CLAUDE.md shadows (Claude Code 2.1.287 loads AGENTS.md only when no CLAUDE.md sits between it and the repo root) | `test/load-agents-md.test.mjs` |
 | `report-parked-branches.mjs` | SessionStart commit-ledger report | `test/report-parked-branches.test.mjs` |
 | `retro-reminder.mjs` | SessionEnd incident count and nudge; SessionStart unreviewed-retro report | `test/retro-reminder.test.mjs` |
-| `growth-rules.mjs` | The else, useEffect, button-label, fixed-sleep, suppression, comment, name, file-size, and function-size rules, which bind in every repo so the agents' quality does not depend on where they work | `test/block-*.test.mjs` |
+| `growth-rules.mjs` | The else, useEffect, button-label, timer, suppression, comment, name, file-size, and function-size rules, which bind in every repo so the agents' quality does not depend on where they work | `test/block-*.test.mjs` |
 | `edit-judge.mjs` | PreToolUse edit guard running every growth rule and both validators in one process, since Node startup is most of a hook's cost | `test/block-*.test.mjs` |
 | `note-lint.mjs` | PostToolUse lint notes on the lines an edit changed, advice only because half-finished code must stay writable | `test/note-lint.test.mjs` |
 | `run-process-tree.mjs` | Runs Oxlint so that stopping it stops its type checker too, which otherwise outlives a timeout and keeps its memory; it stays in the caller's process group, so cancelling the caller stops it as well | `test/note-lint.test.mjs` |
@@ -33,7 +33,8 @@ question with nothing to fence; `test/enforce-spawn-model.test.mjs` pins the exc
 | `name-scanner.mjs` | Vague-name scanner for JS, TS and Python | `test/block-vague-names.test.mjs` |
 | `code-lexer.mjs`, `comment-lines.mjs` | Finds every comment outside strings, after code included, and exempts the ones a tool reads | `test/block-comments.test.mjs` |
 | `rust-else.mjs` | Tells a Rust `else` that runs statements from one that yields a value, since Rust has no ternary | `test/block-else.test.mjs` |
-| `comment-scanner.mjs` | Shared else, useEffect, fixed-sleep, button-label, and suppression scanners | `test/block-button-labels.test.mjs`, `test/block-else.test.mjs`, `test/block-use-effect.test.mjs`, `test/block-fixed-sleep.test.mjs`, `test/block-suppressions.test.mjs` |
+| `comment-scanner.mjs` | Shared else, useEffect, button-label, and suppression scanners | `test/block-button-labels.test.mjs`, `test/block-else.test.mjs`, `test/block-use-effect.test.mjs`, `test/block-suppressions.test.mjs` |
+| `timer-scanner.mjs` | Finds timers, constant sleeps, and loops that read the clock in scripts, Python, Rust, Go, Dart, and shell; a wait passes when its length is computed, since a server's retry-after has no event to await | `test/block-fixed-sleep.test.mjs` |
 | `edit-replay.mjs` | Shared Edit and MultiEdit reconstruction | `test/validate-file.test.mjs`, `test/block-comments.test.mjs` |
 | `irreversible-actions.mjs` | The one refusal of secret reads, lost work, force pushes, and outward or token-printing commands for Claude, Codex, and agy, subagents included, since Codex has no deny list of its own; credential paths come from `../protected-paths.mjs` | `test/guard-workflow.test.mjs` |
 | `shell-commands.mjs` | Splits a shell command into the simple commands it runs, since a regex over the whole text missed redirects, groups, comments, and substitutions and refused quoted prose | `test/guard-workflow.test.mjs` |

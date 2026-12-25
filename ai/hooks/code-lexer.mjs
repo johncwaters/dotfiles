@@ -1,5 +1,6 @@
 import path from "node:path";
 
+const LONGEST_SHOWN_SIDE = 200;
 const END_OF_TEXT = "(?![^])";
 const ESCAPED = String.raw`\\[^]`;
 const SLASH_COMMENT = String.raw`(?<comment>(?<!\b(?:https?|wss?|ftp|file):)\/\/[^\n]*|\/\*[^]*?(?:\*\/|${END_OF_TEXT}))`;
@@ -120,4 +121,20 @@ export function* nonCodeSpansOf(text, { codeToken, quotedToken, quote }) {
     if (span) yield span;
     index = span?.end ?? end;
   }
+}
+
+export function maskNonCode(text, language) {
+  const codeParts = [];
+  let codeStart = 0;
+  for (const { start, end, isComment } of nonCodeSpansOf(text, language)) {
+    codeParts.push(text.slice(codeStart, start), text.slice(start, end).replace(/[^\n]/g, isComment ? " " : "_"));
+    codeStart = end;
+  }
+  return [...codeParts, text.slice(codeStart)].join("");
+}
+
+export function shownLineAt(text, index) {
+  const [before] = text.slice(Math.max(0, index - LONGEST_SHOWN_SIDE), index).split("\n").slice(-1);
+  const [after] = text.slice(index, index + LONGEST_SHOWN_SIDE).split("\n");
+  return `${before}${after}`.trim();
 }
