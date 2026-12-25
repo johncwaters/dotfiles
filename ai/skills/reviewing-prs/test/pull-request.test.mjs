@@ -92,6 +92,9 @@ test("a finding keeps its side, and one the diff cannot anchor stays in the revi
   assert.match(rewordedPayload.body, /`a\.txt:40` Is this row meant to go\?\n/);
   const commands = runScript("reviewer", "split", pull.pullFile).stdout.trim().split("\n");
   assert.deepEqual(commands.map((command) => command.match(/pulls\/7\/(\w+)/)[1]), ["comments", "reviews"]);
+  const readingsOnly = draft(pull, reviewOf("APPROVE WITH NITS", range, [rowOf(2, "RIGHT").replace("ACTIONABLE", "AMBIGUOUS").replace("is wrong", "is meant, or `a?.b` is")]));
+  assert.equal(readingsOnly.status, 1);
+  assert.match(readingsOnly.stderr, /finding-1\.md: AMBIGUOUS with no question mark/);
 });
 
 test("a renamed file anchors as GitHub shows it, whatever the clone's diff settings", (context) => {

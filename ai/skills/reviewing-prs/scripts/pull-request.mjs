@@ -121,6 +121,8 @@ function reviewPayload({ verdict, truncated, findings }, pull, degraded) {
   };
 }
 
+const asksQuestion = ({ body }) => body.replace(/(`+)[\s\S]*?\1/g, "").includes("?");
+
 const postCommand = (pull, endpoint, bodyFile) => `gh api repos/${new URL(pull.url).pathname.split("/").slice(1, 3).join("/")}/pulls/${pull.number}/${endpoint} --method POST --input '${bodyFile}' --jq .html_url`;
 
 function draftReview(pullFile, reviewFile, { degraded, reworded }) {
@@ -135,10 +137,11 @@ function draftReview(pullFile, reviewFile, { degraded, reworded }) {
   const rankOf = ({ disposition, severity }) => (disposition === "NIT" ? "NIT" : severity);
   const counts = SEVERITIES.map((rank) => `${findings.filter((finding) => rankOf(finding) === rank).length} ${rank}`);
   console.log(`${payload.event}, ${payload.comments.length} inline + ${findings.length - payload.comments.length} in review body. Findings: ${counts.join(", ")}`);
-  const numbersWhere = (isMatch) => findings.flatMap((finding, index) => (isMatch(finding) ? [index + 1] : [])).join(", ") || "none";
-  if (findings.length > 0) console.log(`Reworded findings: ${numbersWhere(({ isChanged }) => isChanged)}. The rest keep their REVIEW_FILE wording. AMBIGUOUS, each to ask an open question with both readings stated: ${numbersWhere(({ disposition }) => disposition === "AMBIGUOUS")}`);
+  const rewordedNumbers = findings.flatMap(({ isChanged }, index) => (isChanged ? [index + 1] : [])).join(", ") || "none";
+  if (findings.length > 0) console.log(`Reworded findings: ${rewordedNumbers}. The rest keep their REVIEW_FILE wording.`);
   const lint = findings.length > 0 ? spawnSync(process.execPath, [DRAFT_LINTER, "--longform", ...findings.map((finding) => finding.wordingFile)], { encoding: "utf8" }) : { status: 0 };
-  if (lint.status !== 0) throw new Error(`${lint.stdout}${lint.stderr}Edit the finding files, then rerun with --reworded.`);
+  const unasked = findings.filter((finding) => finding.disposition === "AMBIGUOUS" && !asksQuestion(finding)).map(({ wordingFile }) => `${wordingFile}: AMBIGUOUS with no question mark outside code: ask the author which reading is meant, with both stated\n`);
+  if (lint.status !== 0 || unasked.length > 0) throw new Error(`${lint.stdout ?? ""}${lint.stderr ?? ""}${unasked.join("")}Edit the finding files, then rerun with --reworded.`);
   console.log(`Post with:\n${postCommand(pull, "reviews", bodyFile)}`);
 }
 
