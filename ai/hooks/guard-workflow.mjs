@@ -9,6 +9,7 @@ import { guardIrreversibleActions } from "./irreversible-actions.mjs";
 import { importOrReport } from "./lazy-import.mjs";
 import { declaredAgent, fileChangesOf } from "./agent-payload.mjs";
 import { maskLiteralHeredocBodies } from "./shell-commands.mjs";
+import { editedFileWords, simpleInPlaceSedFiles } from "./edited-file-words.mjs";
 import { childTemplateHandOffDenial, hasSkillRunInSession, isSkillRun } from "./skill-run.mjs";
 import { NO_UPSTREAM, specsDirectory } from "../skills/specifying/lib/spec-location.mjs";
 
@@ -140,12 +141,6 @@ const RUNTIME_REBINDING = /(?:^|[\s;&|(])(?:source|\.|eval|(?:declare|typeset|lo
 const TEXT_TOOL_PATTERN_ARGUMENT = /(?<=(?:^|[\s;&|(])(?:sed|grep|egrep|awk)(?:\s+(?:-[^\s']*|'[^'\n"]*'))*\s+)'[^'\n"]*'/g;
 const STATEMENT_SEPARATOR =/^(?:&&|\|\||;;|[;\n|&])/;
 const SHELL_RUNS_NEXT_WORD = /(?:\b(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-[A-Za-z]*c|\beval)\s*$/;
-const IN_PLACE_FLAG = /^(?:-[A-Za-z0-9]*i|--in-place)/;
-const SUFFIX_TAKING_IN_PLACE_FLAG = /^-[A-Za-z0-9]*i$/;
-const EMPTY_SINGLE_QUOTED_WORD = "''";
-const SCRIPT_TAKING_FLAG = /^(?:--expression|-f|--file)$/;
-const ATTACHED_SCRIPT_FLAG = /^(?:--(?:expression|file)=|-e.)/;
-const INLINE_SCRIPT_FLAG = /^-[A-Za-z0-9]*e$/;
 const UNRESOLVABLE_PATH_CHARACTERS = /[$`*?[{]/;
 const UNRESOLVED_TARGET_NAME = "unresolved-write-target";
 const LITERAL_WORD = /^[\w.:/@+=-]+$/;
@@ -900,36 +895,6 @@ function resolveShellPath(word, baseDirectory) {
   return path.resolve(baseDirectory, unquotedWord);
 }
 
-function editedFileWords(commandName, argumentWords, namesExistingPath) {
-  if (commandName === "tee") return argumentWords.filter((word) => !word.startsWith("-"));
-  const isInPlace = argumentWords.some((word) => IN_PLACE_FLAG.test(word));
-  if (!isInPlace) return [];
-  const positionalWords = [];
-  let hasInlineScript = false;
-  let hasEmptyBackupSuffix = false;
-  for (let index = 0; index < argumentWords.length; index += 1) {
-    const word = argumentWords[index];
-    if (ATTACHED_SCRIPT_FLAG.test(word)) {
-      hasInlineScript = true;
-      continue;
-    }
-    if (SCRIPT_TAKING_FLAG.test(word) || (INLINE_SCRIPT_FLAG.test(word) && !word.includes("i"))) {
-      hasInlineScript = true;
-      index += 1;
-      continue;
-    }
-    if (SUFFIX_TAKING_IN_PLACE_FLAG.test(word) && argumentWords[index + 1] === EMPTY_SINGLE_QUOTED_WORD) {
-      hasEmptyBackupSuffix = true;
-      index += 1;
-      continue;
-    }
-    if (!word.startsWith("-")) positionalWords.push(word);
-  }
-  const isScriptSlotAnExistingPath = hasEmptyBackupSuffix && positionalWords.length > 0 && namesExistingPath(positionalWords[0]);
-  const fileWords = hasInlineScript || isScriptSlotAnExistingPath ? positionalWords : positionalWords.slice(1);
-  return fileWords.length > 0 ? fileWords : [""];
-}
-
 function closingQuoteIndex(command, openingIndex) {
   const quote = command[openingIndex];
   for (let index = openingIndex + 1; index < command.length; index += 1) {
@@ -1178,7 +1143,7 @@ function bashWriteTargets(command, sessionDirectory) {
       const resolvedTarget = resolveShellPath(expandAssignedVariables(candidate, valueByName), folder);
       return resolvedTarget !== null && fs.existsSync(resolvedTarget);
     });
-    for (const word of editedFileWords(commandName, argumentWords, namesExistingPath)) targets.push(...targetsOf(word, writingCommand.index));
+    for (const word of simpleInPlaceSedFiles(scannedCommand, writingCommand, argumentText) ?? editedFileWords(commandName, argumentWords, namesExistingPath)) targets.push(...targetsOf(word, writingCommand.index));
   }
   return { targets: [...new Set(targets)].filter((target) => !isInsideDirectory(target, "/dev")), hasUnresolvableTarget };
 }
