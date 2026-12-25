@@ -468,10 +468,11 @@ test('a renamed template copy keeps the rules of the kind it declares', () => {
     assert.throws(() => validateManifest(createManifest(), { readTemplateSource: () => '<html data-template="poster">' }), /unknown template kind: poster/)
 })
 
-test('every shipped template declares the kind its file name names', () => {
+test('every shipped template declares the kind its file name names and closes its styles on one line of its own, where SKILL.md adds rules', () => {
     for (const kind of templateKinds) {
         const templateSource = readFileSync(new URL(`../templates/${kind}.html`, import.meta.url), 'utf8')
         assert.equal(readTemplateKind(templateSource, 'templates/renamed.html'), kind)
+        assert.equal(templateSource.match(/^<\/style>$/gm)?.length, 1)
     }
     assert.equal(readTemplateKind('<html lang="en">', 'templates/custom.html'), undefined)
 })
