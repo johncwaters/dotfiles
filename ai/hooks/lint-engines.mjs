@@ -264,9 +264,11 @@ function recursionRun({ root, timeoutMs }, engine, interpreter, scannerName, fil
 
 function recursionRuns(request, files) {
   const scriptFiles = presentPaths(request.root, files.filter((filePath) => hasExtension(filePath, SCRIPT_EXTENSIONS)));
+  const rustFiles = presentPaths(request.root, files.filter((filePath) => hasExtension(filePath, RUST_EXTENSIONS)));
   const pythonFiles = presentPaths(request.root, files.filter((filePath) => hasExtension(filePath, PYTHON_EXTENSIONS)));
   return [
     recursionRun(request, "Recursion scan", [process.execPath], "recursion-scanner.mjs", scriptFiles),
+    recursionRun(request, "Rust recursion scan", [process.execPath], "recursion-scanner.mjs", rustFiles),
     recursionRun(request, "Python scan", [pythonBin(), "-I"], "recursion-scanner.py", pythonFiles),
   ];
 }

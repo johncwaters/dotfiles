@@ -247,7 +247,7 @@ test("the checker scores a run against the start it recorded, whatever the run d
   const crateFiles = { "Cargo.toml": '[package]\nname = "decks"\nversion = "0.1.0"\nedition = "2024"\n', "build.rs": `fn main() {\n    std::fs::write("${buildMark}", "").ok();\n}\n`, "src/lib.rs": "pub fn one() {}\n" };
   for (const [file, text] of Object.entries(crateFiles)) writeFile(inWorkspace(file), text);
   runChecker("Stop");
-  assert.match(fs.readFileSync(faultPath, "utf8"), /the standard was not judged: Clippy: this rule set leaves Rust out/);
+  assert.match(fs.readFileSync(faultPath, "utf8"), /the standard was not judged: .*Clippy: this rule set leaves Rust out/);
   assert.equal(fs.existsSync(buildMark), false);
   for (const file of Object.keys(crateFiles)) fs.rmSync(inWorkspace(file));
 

@@ -18,8 +18,8 @@ const guards = [
   },
   {
     title: "No-nesting guard",
-    denied: [["a.ts", "const label = isPaid ? 'paid' : isLate ? 'late' : 'due';"], ["a.js", wrappedBody], ["a.vue", `<script>\n${wrappedBody}\n</script>`]],
-    allowed: [["a.ts", "const label = isPaid ? 'paid' : 'due';\nconst total = price?.amount ?? 0;"], ["a.js", guardedBody], ["a.js", "for (const order of orders) {\n  if (order.isPaid) send(order);\n}"], ["a.js", wrappedBody.replace("const label = labelOf(order);", "log(order);")]],
+    denied: [["a.ts", "const label = isPaid ? 'paid' : isLate ? 'late' : 'due';"], ["a.js", wrappedBody], ["a.vue", `<script>\n${wrappedBody}\n</script>`], ["a.rs", "fn send(is_paid: bool) { if is_paid { pack(); label(); ship(); } }"]],
+    allowed: [["a.ts", "const label = isPaid ? 'paid' : 'due';\nconst total = price?.amount ?? 0;"], ["a.js", guardedBody], ["a.js", "for (const order of orders) {\n  if (order.isPaid) send(order);\n}"], ["a.js", wrappedBody.replace("const label = labelOf(order);", "log(order);")], ["a.rs", "fn send(is_paid: bool) -> u8 { if !is_paid { return 0; } let price = if is_late { 1 } else { 2 }; ship(price) }"]],
   },
   {
     title: "Endless-loop guard",

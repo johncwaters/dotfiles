@@ -1,5 +1,6 @@
 [tools]
 node = "24"
+"npm:@ast-grep/lang-rust" = "latest"
 "npm:@ast-grep/napi" = "latest"
 "npm:@biomejs/biome" = "latest"
 "npm:@openai/codex" = "latest"

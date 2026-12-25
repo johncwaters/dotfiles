@@ -15,7 +15,7 @@ function decisionOf(filePath, content) {
   return { decision: permissionDecision, reason: permissionDecisionReason };
 }
 
-test("vague and single-letter bindings in an owned repo are denied in JavaScript, TypeScript and Python", () => {
+test("vague and single-letter bindings in an owned repo are denied in JavaScript, TypeScript, Python and Rust", () => {
   const vagueWrites = [
     ["load.ts", "const data = fetchInvoices();"],
     ["load.js", "function parse(tmp, count) { return count; }"],
@@ -37,6 +37,12 @@ test("vague and single-letter bindings in an owned repo are denied in JavaScript
     ["load.py", "try:\n    run()\nexcept ValueError as e:\n    pass"],
     ["load.py", "with open(path) as f:\n    pass"],
     ["load.py", "if (data := fetch()):\n    pass"],
+    ["load.rs", "fn load() { let data = fetch(); }"],
+    ["load.rs", "fn load(rows: &[Row]) { rows.iter().map(|x| x.total); }"],
+    ["load.rs", "fn load() { match row { Ok(row) => 1, Err(e) => 2 }; }"],
+    ["load.rs", "fn load(ready: bool, timeout: u64) {}"],
+    ["load.rs", "fn load() { let timeout = 30_u64; }"],
+    ["load.rs", "fn load() { let ready = !(rows == 1 && cards == 2); }"],
   ];
   for (const [fileName, content] of vagueWrites) {
     const { decision, reason } = decisionOf(path.join(ownedRepository, fileName), content);
@@ -58,6 +64,9 @@ test("domain names, loop counters, destructuring, strings and keyword arguments 
     ["load.py", "for i in range(rows):\n    send(payload=rows[i], data=None)"],
     ["load.py", "response = requests.post(\n    invoice_url,\n    data=encoded_invoice,\n)"],
     ["load.md", "const data = 1;"],
+    ["load.rs", "impl Load for Deck { fn load(&self, is_ready: bool, timeout_ms: u64) { for i in 0..3 { self.data.push(\"let data = 1\"); } } }"],
+    ["load.rs", "fn load() { let mask = !(alignment - 1); let mut checksum = !0u32; }"],
+    ["load.rs", "fn load() { match color { Color::Red => 1, Card { name, .. } => 2 }; }"],
   ];
   for (const [fileName, content] of namedWrites) {
     assert.equal(decisionOf(path.join(ownedRepository, fileName), content).decision, "allow", content);

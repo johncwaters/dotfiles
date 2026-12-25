@@ -1,11 +1,14 @@
 import path from "node:path";
 import { codeLinesOf, syntaxFor } from "./comment-scanner.mjs";
+import { rustBindingsIn } from "./rust-names.mjs";
+import { parsedRootOf } from "./syntax-scanner.mjs";
 import { isShortened, isUnclearBinding, scanUnclearBindingLines } from "./unclear-names.mjs";
 
 const VAGUE_NAMES = new Set(["data", "tmp", "temp", "info", "result", "res", "val", "obj"]);
 const LOOP_COUNTER_NAMES = new Set(["i", "j"]);
 const JS_EXTENSIONS = new Set([".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"]);
 const NON_FUNCTION_WORDS = new Set(["if", "for", "while", "switch", "catch", "function", "return", "with", "typeof", "await", "new", "super", "import", "else", "do"]);
+const NAMING_LANGUAGE_BY_EXTENSION = { ".py": "python", ".rs": "rust", ...Object.fromEntries([...JS_EXTENSIONS].map((extension) => [extension, "javascript"])) };
 const MAX_STATEMENT_LINES = 40;
 const IDENTIFIER = String.raw`[A-Za-z_$][\w$]*`;
 
@@ -31,8 +34,8 @@ const PYTHON_LOOP_COUNTER_RE = /\bfor\s+([ij])\s+in\b/g;
 
 function namingSyntaxFor(filePath) {
   const extension = path.extname(String(filePath)).toLowerCase();
-  if (!JS_EXTENSIONS.has(extension) && extension !== ".py") return null;
-  return { ...syntaxFor(filePath), filePath, namingLanguage: extension === ".py" ? "python" : "javascript" };
+  const namingLanguage = NAMING_LANGUAGE_BY_EXTENSION[extension];
+  return namingLanguage ? { ...syntaxFor(filePath), filePath, namingLanguage } : null;
 }
 
 function topLevelPartsOf(text, stopAtSemicolon = false) {
@@ -159,7 +162,17 @@ function lineDeclaring(name, statementLines) {
   return declaringLine.line.trim();
 }
 
+function scanRustNameLines(content, filePath) {
+  const root = parsedRootOf(content, filePath);
+  if (!root) return [];
+  const contentLines = String(content).split("\n");
+  return rustBindingsIn(root)
+    .filter((binding) => isVagueName(binding.name, binding.isLoopCounter ? LOOP_COUNTER_NAMES : new Set()) || isUnclearBinding(binding))
+    .map(({ lineIndex }) => contentLines[lineIndex].trim());
+}
+
 function scanVagueNameLines(content, syntax) {
+  if (syntax.namingLanguage === "rust") return scanRustNameLines(content, syntax.filePath);
   const isPython = syntax.namingLanguage === "python";
   const found = isPython ? [] : scanUnclearBindingLines(content, syntax.filePath);
   for (const statementLines of statementsOf(content, syntax)) {

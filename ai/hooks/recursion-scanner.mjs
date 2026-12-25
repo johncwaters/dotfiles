@@ -1,5 +1,8 @@
 import fs from "node:fs";
-import { extensionOf, languageNameOf, loadParser, scriptTextIn } from "./syntax-scanner.mjs";
+import { callsInCycles } from "./call-cycles.mjs";
+import { rustRecursiveCallsIn } from "./rust-recursion.mjs";
+import { parserFor } from "./syntax-parser.mjs";
+import { extensionOf, languageNameOf, scriptTextIn } from "./syntax-scanner.mjs";
 
 const MAX_FUNCTIONS_PER_FILE = 2000;
 const FUNCTION_KINDS = ["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition"];
@@ -189,55 +192,27 @@ function resolvedCallsIn(entries, names) {
   });
 }
 
-function reachableFrom(startId, targetIdsByCaller) {
-  const reached = new Set();
-  const pending = [...(targetIdsByCaller.get(startId) ?? [])];
-  while (pending.length > 0) {
-    const nextId = pending.pop();
-    if (reached.has(nextId)) continue;
-    reached.add(nextId);
-    pending.push(...(targetIdsByCaller.get(nextId) ?? []));
-  }
-  return reached;
-}
-
-function messageOf(callerName, targetName) {
-  const cycle = callerName === targetName ? `${callerName} calls itself` : `${callerName} calls ${targetName}, which calls back into ${callerName}`;
-  return `${cycle}; use a loop with an explicit stack`;
-}
-
 function recursiveCallsIn(root, languageName) {
   const entries = nestedEntriesOf(root, languageName);
   const functionEntries = entries.filter(({ kind }) => FUNCTION_KINDS.includes(kind));
   if (functionEntries.length > MAX_FUNCTIONS_PER_FILE) throw new Error(`more than ${MAX_FUNCTIONS_PER_FILE} functions`);
   const names = declaredNamesOf(root, entries, functionEntries);
   const calls = resolvedCallsIn(entries, names);
-  const targetIdsByCaller = new Map([...Map.groupBy(calls, ({ callerId }) => callerId)].map(([callerId, callerCalls]) => [callerId, callerCalls.map(({ targetId }) => targetId)]));
-  const reachedByTarget = new Map();
-  return calls.filter(({ callerId, targetId }) => {
-    if (!reachedByTarget.has(targetId)) reachedByTarget.set(targetId, reachableFrom(targetId, targetIdsByCaller));
-    return callerId === targetId || reachedByTarget.get(targetId).has(callerId);
-  }).map(({ callerId, targetId, line }) => ({ line, message: messageOf(names.labelById.get(callerId), names.labelById.get(targetId)) }));
+  return callsInCycles(calls, names.labelById);
 }
 
-function scannedFile(parser, filePath) {
+function scannedFile(filePath) {
   const languageName = languageNameOf(filePath);
   if (!languageName) return [];
   try {
-    const syntaxRoot = parser.parse(parser.Lang[languageName], scriptTextIn(fs.readFileSync(filePath, "utf8"), extensionOf(filePath))).root();
-    return recursiveCallsIn(syntaxRoot, languageName).map((call) => ({ ...call, path: filePath }));
+    const parse = parserFor(languageName);
+    if (!parse) return [{ unread: `the parser for ${languageName} is not installed` }];
+    const syntaxRoot = parse(scriptTextIn(fs.readFileSync(filePath, "utf8"), extensionOf(filePath)));
+    const recursiveCalls = languageName === "rust" ? rustRecursiveCallsIn(syntaxRoot, filePath) : recursiveCallsIn(syntaxRoot, languageName);
+    return recursiveCalls.map((call) => ({ ...call, path: filePath }));
   } catch (scanError) {
     return [{ unread: `${filePath}: ${scanError.message}` }];
   }
 }
 
-function scannedRows(filePaths) {
-  try {
-    const parser = loadParser();
-    return parser ? filePaths.flatMap((filePath) => scannedFile(parser, filePath)) : [{ unread: "@ast-grep/napi not installed" }];
-  } catch (loadError) {
-    return [{ unread: `@ast-grep/napi does not load: ${loadError.message}` }];
-  }
-}
-
-process.stdout.write(JSON.stringify(scannedRows(process.argv.slice(2))));
+process.stdout.write(JSON.stringify(process.argv.slice(2).flatMap(scannedFile)));

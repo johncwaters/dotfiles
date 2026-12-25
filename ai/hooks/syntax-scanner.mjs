@@ -1,8 +1,7 @@
-import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
+import { rustNestingNodesIn } from "./rust-syntax.mjs";
 import { hasGeneratedHeader, isGeneratedPath } from "./size-scanner.mjs";
-import { npmGlobalRoots } from "./validate-file.mjs";
+import { parserFor } from "./syntax-parser.mjs";
 
 const FEWEST_WRAPPED_STATEMENTS = 3;
 const MOST_PARSED_KEPT = 2;
@@ -11,7 +10,7 @@ const NESTING_KINDS = ["ternary_expression", "function_declaration", "generator_
 const LANGUAGE_NAME_BY_EXTENSION = {
   ".js": "JavaScript", ".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript",
   ".ts": "TypeScript", ".mts": "TypeScript", ".cts": "TypeScript", ".tsx": "Tsx",
-  ".vue": "TypeScript", ".svelte": "TypeScript", ".astro": "TypeScript",
+  ".vue": "TypeScript", ".svelte": "TypeScript", ".astro": "TypeScript", ".rs": "rust",
 };
 const COMPONENT_EXTENSIONS = new Set([".vue", ".svelte", ".astro"]);
 const FRONT_MATTER_RE = /^---\r?\n[\s\S]*?\r?\n(?=---)/;
@@ -48,17 +47,11 @@ export function scriptTextIn(source, extension) {
   return scriptText;
 }
 
-export function loadParser() {
-  const packagePath = npmGlobalRoots().map((globalRoot) => path.join(globalRoot, "@ast-grep", "napi")).find((candidate) => fs.existsSync(candidate));
-  return packagePath ? createRequire(import.meta.url)(packagePath) : null;
-}
-
 const parsedRootByText = new Map();
 
 function parse(languageName, source) {
   try {
-    const parser = loadParser();
-    return parser ? parser.parse(parser.Lang[languageName], source).root() : null;
+    return parserFor(languageName)?.(source) ?? null;
   } catch {
     return null;
   }
@@ -101,6 +94,11 @@ function wrappingBranchesOf(bodyOwner) {
   return statements.slice(0, -1).every((statement) => DECLARATION_KINDS.has(statement.kind())) ? [last] : [];
 }
 
+function scriptNestingNodesIn(root) {
+  return root.findAll({ rule: { any: NESTING_KINDS.map((kind) => ({ kind })) } })
+    .flatMap((node) => (node.kind() === "ternary_expression" ? ternariesInBranchesOf(node) : wrappingBranchesOf(node)));
+}
+
 export function nestingSyntaxFor(filePath) {
   return languageNameOf(filePath) && !isGeneratedPath(filePath) ? { filePath } : null;
 }
@@ -110,7 +108,6 @@ export function scanNestingLines(content, { filePath }) {
   const root = hasGeneratedHeader(source) ? null : parsedRootOf(source, filePath);
   if (!root) return [];
   const sourceLines = source.split("\n");
-  return root.findAll({ rule: { any: NESTING_KINDS.map((kind) => ({ kind })) } })
-    .flatMap((node) => (node.kind() === "ternary_expression" ? ternariesInBranchesOf(node) : wrappingBranchesOf(node)))
-    .map((node) => sourceLines[node.range().start.line].trim());
+  const nestingNodes = languageNameOf(filePath) === "rust" ? rustNestingNodesIn(root) : scriptNestingNodesIn(root);
+  return nestingNodes.map((node) => sourceLines[node.range().start.line].trim());
 }
