@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { callsInCycles } from "./call-cycles.mjs";
 import { judgedCodeOf, judgedPathOf } from "./judged-code.mjs";
+import { overwrittenLoopVariablesIn } from "./loop-variables.mjs";
 import { rustRecursiveCallsIn } from "./rust-recursion.mjs";
 import { parserFor } from "./syntax-parser.mjs";
 import { languageNameOf } from "./syntax-scanner.mjs";
@@ -210,8 +211,8 @@ function scannedFile(filePath) {
     const parse = parserFor(languageName);
     if (!parse) return [{ unread: `the parser for ${languageName} is not installed` }];
     const syntaxRoot = parse(judgedCodeOf(filePath, source));
-    const recursiveCalls = languageName === "rust" ? rustRecursiveCallsIn(syntaxRoot, filePath) : recursiveCallsIn(syntaxRoot, languageName);
-    return recursiveCalls.map((call) => ({ ...call, path: filePath }));
+    const rows = languageName === "rust" ? rustRecursiveCallsIn(syntaxRoot, filePath) : [...recursiveCallsIn(syntaxRoot, languageName), ...overwrittenLoopVariablesIn(syntaxRoot)];
+    return rows.map((row) => ({ ...row, path: filePath }));
   } catch (scanError) {
     return [{ unread: `${filePath}: ${scanError.message}` }];
   }

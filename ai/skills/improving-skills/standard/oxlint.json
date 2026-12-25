@@ -72,6 +72,7 @@
     "no-unused-expressions": "error",
     "array-callback-return": "error",
     "typescript/no-explicit-any": "error",
+    "typescript/no-unsafe-function-type": "error",
     "typescript/no-non-null-assertion": "error",
     "typescript/no-unsafe-argument": "error",
     "typescript/no-unsafe-assignment": "error",

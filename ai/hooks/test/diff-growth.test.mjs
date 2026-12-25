@@ -227,3 +227,16 @@ test("a review stamp reads the shebang of a script without an extension, test fo
   assert.equal(refused.status, 32, refused.stderr);
   assert.match(refused.stderr, /No-else guard \(e2e\/deploy\)/);
 });
+
+test("a review stamp blames no old problem on a shebang or a link the change adds to a script", () => {
+  const owned = makeCommittedRepository(true);
+  writeInto(owned, "plain", "echo $1\n");
+  writeInto(owned, "deploy.sh", "#!/bin/sh\necho $1\n");
+  runGit(owned, ["add", "-A"]);
+  runGit(owned, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "scripts"]);
+  writeInto(owned, "plain", "#!/bin/sh\necho $1\n");
+  fs.symlinkSync("deploy.sh", path.join(owned, "deploy"));
+  assert.equal(stamp(owned).status, 0);
+  writeInto(owned, "plain", "#!/bin/sh\necho $1\necho $2\n");
+  assert.match(stamp(owned).stderr, /1 net-new SC2086/);
+});

@@ -1,5 +1,5 @@
 {
-  "limitRules": ["C901", "PLR0912", "PLR0915", "PLR1702", "BLE001", "S110", "S112", "E722", "RUF006", "ASYNC", "PLW0603", "PLW1510", "PLW2901", "PLR0913", "ANN401"],
+  "limitRules": ["C901", "PLR0912", "PLR0915", "PLR1702", "BLE001", "S110", "E722", "RUF006", "ASYNC", "PLW0603", "PLW1510", "PLW2901", "PLR0913", "ANN401", "A001", "A002", "A004", "A006"],
   "generalRules": ["F", "E4", "E7", "E9", "B", "ANN"],
   "limits": {
     "lint.mccabe.max-complexity": 15,
@@ -7,5 +7,9 @@
     "lint.pylint.max-args": 5,
     "lint.pylint.max-branches": 12,
     "lint.pylint.max-statements": 50
+  },
+  "settings": {
+    "lint.flake8-bandit.check-typed-exception": true,
+    "lint.flake8-builtins.ignorelist": ["id"]
   }
 }

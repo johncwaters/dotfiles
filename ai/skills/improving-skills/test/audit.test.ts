@@ -16,7 +16,7 @@ const ORIGINAL_ALPHA = "# Alpha\n\nfirst rule\n\nmiddle\n\nlast rule\n";
 const RULES_FILES = {
   "ai/AGENTS.md": "<scope>\nkeep scope\n</scope>\n\n<code_limits>\nAt most 60 lines per function.\n</code_limits>\n",
   "ai/lint/oxlint.json": JSON.stringify({ rules: { complexity: ["error", 15] } }),
-  "ai/lint/ruff-rules.json": JSON.stringify({ limitRules: ["C901"], generalRules: ["F"], limits: { "lint.mccabe.max-complexity": 15 } }),
+  "ai/lint/ruff-rules.json": JSON.stringify({ limitRules: ["C901"], generalRules: ["F"], limits: { "lint.mccabe.max-complexity": 15 }, settings: { "lint.flake8-builtins.ignorelist": ["id"] } }),
 };
 
 const git = (...args: string[]): string => execFileSync("git", args, { cwd: checkout, env, encoding: "utf8" });
@@ -200,6 +200,7 @@ test("a coding-rules change may only tighten the code rules, and is tracked, fla
     ["ai/lint/oxlint.json", "15]", '15],"no-unused-vars":["error",{"varsIgnorePattern":".*"}]', /no-unused-vars is always on/],
     ["ai/lint/ruff-rules.json", "15}", '15,"lint.per-file-ignores={\\"*\\"=[\\"C901\\"]} #":-1}', /not a limit Ruff knows/],
     ["ai/lint/oxlint.json", "15]", '15],"no-constant-condition":["error",{"checkLoops":"all"}]', /coding-rules has no held-out keep/],
+    ["ai/lint/ruff-rules.json", '["id"]', '["id","list"]', /the settings in ai\/lint\/ruff-rules\.json changed/],
     ["ai/lint/oxlint.json", "15", "10", /coding-rules has no held-out keep/],
   ];
   refusals.forEach(([file, before, after, reason], index) => {
@@ -207,7 +208,7 @@ test("a coding-rules change may only tighten the code rules, and is tracked, fla
     assert.match(audit("change").stderr, reason);
   });
 
-  git("switch", "-q", "coding-rules-16");
+  git("switch", "-q", "coding-rules-17");
   fs.writeFileSync(path.join(checkout, "empty.sh"), "");
   git("add", "-A");
   git("commit", "-q", "--amend", "--no-edit");
@@ -219,11 +220,11 @@ test("a coding-rules change may only tighten the code rules, and is tracked, fla
   commitAll("refactor(gamma): retire\n\nTicket: skill-loop/gamma-7");
   assert.match(audit("change").stderr, /a skill change may not touch the code rules/);
 
-  changeRules("coding-rules-17", "ai/AGENTS.md", "At most 60 lines", "60 lines");
+  changeRules("coding-rules-19", "ai/AGENTS.md", "At most 60 lines", "60 lines");
   fs.writeFileSync(path.join(checkout, "ai", "AGENTS.md"), fs.readFileSync(path.join(checkout, "ai", "AGENTS.md"), "utf8").replace("keep scope", "scope changed by hand"));
   commitAll("docs(rules): change another section by hand");
   git("push", "-q", "origin", "HEAD:main");
-  assert.deepEqual(audit("verify").stdout.match(/^UNAUDITED.*/gm)?.map((line) => line.split(" ")[2]), ["coding-rules-17:"]);
+  assert.deepEqual(audit("verify").stdout.match(/^UNAUDITED.*/gm)?.map((line) => line.split(" ")[2]), ["coding-rules-19:"]);
   assert.equal(audit("rollback", "coding-rules").status, 0);
   assert.equal(git("show", "origin/main:ai/AGENTS.md"), RULES_FILES["ai/AGENTS.md"].replace("keep scope", "scope changed by hand"));
   assert.match(audit("verify").stdout, /VERIFIED/);

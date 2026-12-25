@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { lintFindings } from "../lint-engines.mjs";
 import { removeAll, runGrowthRule } from "./harness.mjs";
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "rule-coverage-"));
@@ -177,4 +178,29 @@ test("an edit inside a script without an extension is judged by the shebang on d
 test("a denial in a component quotes the line the call supplied", () => {
   const reason = denialOf("No-else guard", "Write", { file_path: path.join(folder, "card.vue"), content: "<script>if (ready) { start(); } else { stop(); }</script>" });
   assert.match(reason, /\} else \{ stop\(\); \}/);
+});
+
+test("the stamp's linters judge scripts without an extension and the forms no edit rule sees", () => {
+  const refusedRulesByFile = {
+    "converge": ["#!/usr/bin/env bash\necho $1\n", ["SC2086"]],
+    "sync-deck": ["#!/usr/bin/env python3\ndef run(is_paid: bool) -> None:\n    if is_paid:\n        print(1)\n        print(2)\n        print(3)\n", ["house(no-wrapped-body)"]],
+    "swallow.py": ["try:\n    print(1)\nexcept ValueError:\n    pass\n", ["S110"]],
+    "shadow.py": ["def run(list: str, id: int) -> str:\n    return list * id\n", ["A002"]],
+    "loop.ts": ["export function run(rows: string[]): void {\n  for (let row of rows) {\n    row = row.trim();\n  }\n}\n", ["house(no-loop-variable-reassign)"]],
+    "swap.ts": ["export function spans(pairs: [number, number][]): number[] {\n  const widths: number[] = [];\n  for (let [low, high] of pairs) {\n    if (low > high) [low, high] = [high, low];\n    widths.push(high - low);\n  }\n  return widths;\n}\n", ["house(no-loop-variable-reassign)"]],
+    "pages.ts": ["export function pages(text: string): string[] {\n  const parts: string[] = [];\n  for (let offset = 0; offset < text.length; ) {\n    parts.push(text.slice(offset, offset + 9));\n    offset += 9;\n  }\n  return parts;\n}\n", []],
+    "rows.py": ["def numbers(rows: list[str]) -> list[int]:\n    parsed: list[int] = []\n    for row in rows:\n        try:\n            parsed.append(int(row))\n        except ValueError:\n            continue\n    return parsed\n", []],
+    "imported.py": ["from os import open\n\nopen(\"a\", 0)\nprint(sorted([[1]], key=lambda list: len(list)))\n", ["A004", "A006"]],
+    "card.vue": ["<script setup lang=\"ts\">\nconst run = (callback: Function): void => { callback(); };\nrun(() => 1);\n</script>\n", ["typescript(no-unsafe-function-type)"]],
+    "callback.ts": ["export const run = (callback: Function): void => { callback(); };\n", ["typescript(no-unsafe-function-type)"]],
+    "sum.ts": ["export function sum(rows: string[]): number {\n  let total = 0;\n  for (const row of rows) {\n    total += row.length;\n  }\n  return total;\n}\n", []],
+    "guarded.py": ["def run(is_paid: bool) -> None:\n    if not is_paid:\n        return\n    print(1)\n\n\nif __name__ == \"__main__\":\n    run(True)\n", []],
+  };
+  const root = fs.mkdtempSync(path.join(folder, "linted-"));
+  for (const [filePath, [content]] of Object.entries(refusedRulesByFile)) fs.writeFileSync(path.join(root, filePath), content);
+  const { findings, unjudged } = lintFindings({ root, files: Object.keys(refusedRulesByFile), timeoutMs: 60000 });
+  assert.deepEqual(unjudged, []);
+  for (const [filePath, [, expectedRules]] of Object.entries(refusedRulesByFile)) {
+    assert.deepEqual([...new Set(findings.filter((finding) => finding.path === filePath).map(({ rule }) => rule))], expectedRules, filePath);
+  }
 });

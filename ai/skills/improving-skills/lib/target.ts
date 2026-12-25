@@ -30,7 +30,7 @@ const RUFF_DEFAULT_LIMITS: Record<string, number> = {
 };
 
 type OxlintConfig = { plugins?: string[]; rules?: Record<string, unknown> } & Record<string, unknown>;
-type RuffRules = { limitRules: string[]; generalRules: string[]; limits: Record<string, number> };
+type RuffRules = { limitRules: string[]; generalRules: string[]; limits: Record<string, number>; settings?: Record<string, unknown> };
 type FileTexts = Map<string, string>;
 
 const codeSections = (agentsText: string): string[] => Array.from(agentsText.matchAll(CODE_SECTION), ([section]) => section);
@@ -219,7 +219,7 @@ function loosenedOxlintRules(base: OxlintConfig, candidate: OxlintConfig): strin
 }
 
 function loosenedRuffRules(base: RuffRules, candidate: RuffRules): string[] {
-  const { limitRules, generalRules, limits, ...unknownSettings } = candidate;
+  const { limitRules, generalRules, limits, settings, ...unknownSettings } = candidate;
   const droppedCodes = [...base.limitRules.filter((code) => !limitRules.includes(code)), ...base.generalRules.filter((code) => !generalRules.includes(code))];
   const highestLimit = (name: string): number => base.limits[name] ?? RUFF_DEFAULT_LIMITS[name] ?? -1;
   return [
@@ -227,6 +227,7 @@ function loosenedRuffRules(base: RuffRules, candidate: RuffRules): string[] {
     ...[...limitRules, ...generalRules].filter((code) => !RUFF_CODE.test(code)).map((code) => `${code} is not a Ruff rule code`),
     ...Object.keys(base.limits).filter((name) => !Object.hasOwn(limits, name)).map((name) => `the limit ${name} was dropped`),
     ...Object.entries(limits).filter(([name, limit]) => !isLimit(limit) || limit > highestLimit(name)).map(([name]) => `${name} is higher than now, no whole number, or not a limit Ruff knows`),
+    ...(JSON.stringify(settings) === JSON.stringify(base.settings) ? [] : [`the settings in ${RUFF_RULES_PATH} changed; only its rules and limits may`]),
     ...Object.keys(unknownSettings).map((name) => `${RUFF_RULES_PATH} has an unknown setting ${name}`),
   ];
 }

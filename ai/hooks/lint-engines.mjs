@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { clippyRuns } from "./clippy-engine.mjs";
 import { explanationLineOf, runEngine, STOPPABLE_TREE_COMMAND } from "./engine-process.mjs";
+import { extensionOf, judgedPathOf } from "./judged-code.mjs";
 import { hasGeneratedHeader, isSizeExemptPath, isTestPath, lineCountOf } from "./size-scanner.mjs";
 import { biomeCmd, miseDataDirectory, npmGlobalRoots, pythonBin, pythonToolCommand } from "./validate-file.mjs";
 
@@ -20,7 +21,7 @@ const SHELL_CODES_GUESSING_INTENT = ["SC2016"];
 const SHELL_PARSE_CODES = new Set([1072, 1073]);
 const UNSUPPORTED_SHELL_CODE = 1071;
 const SHELL_CHECKER_MEMORY_KILOBYTES = 3_000_000;
-const LEAKED_ANY_RULE_PATTERN = /^typescript\(no-unsafe-/;
+const LEAKED_ANY_RULE_PATTERN = /^typescript\(no-unsafe-(?:argument|assignment|call|member-access|return)\)$/;
 const ERROR_TYPED_PATTERN = /error typed|`error` type|of type error|error array type/;
 const COMPILER_RULE_PATTERN = /^typescript\((TS\d+)\)$/;
 const UNRESOLVED_TYPE_CODES = new Set(["TS2304", "TS2305", "TS2307", "TS2318", "TS2503", "TS2580", "TS2583", "TS2584", "TS2591", "TS2592", "TS2593", "TS2688", "TS2732", "TS2792", "TS7016"]);
@@ -45,8 +46,8 @@ export function isTypeConfigPath(filePath) {
 }
 
 export function ruleSetIn(directory) {
-  const { limitRules, generalRules, limits } = JSON.parse(fs.readFileSync(path.join(directory, "ruff-rules.json"), "utf8"));
-  return { directory, oxlintConfigPath: path.join(directory, "oxlint.json"), pythonLimitRules: limitRules, pythonGeneralRules: generalRules, pythonLimits: limits };
+  const { limitRules, generalRules, limits, settings } = JSON.parse(fs.readFileSync(path.join(directory, "ruff-rules.json"), "utf8"));
+  return { directory, oxlintConfigPath: path.join(directory, "oxlint.json"), pythonLimitRules: limitRules, pythonGeneralRules: generalRules, pythonSettings: { ...limits, ...settings } };
 }
 
 function hasExtension(filePath, extensions) {
@@ -58,7 +59,7 @@ export function isLintablePath(filePath) {
 }
 
 export function isStampLintedPath(filePath) {
-  return isLintablePath(filePath) || hasExtension(filePath, SHELL_EXTENSIONS) || hasExtension(filePath, RUST_EXTENSIONS);
+  return isLintablePath(filePath) || extensionOf(filePath) === "" || hasExtension(filePath, SHELL_EXTENSIONS) || hasExtension(filePath, RUST_EXTENSIONS);
 }
 
 function hasAnyFile(root, fileNames) {
@@ -126,7 +127,7 @@ function biomeRun({ root, files, timeoutMs }) {
 function ruffRun({ root, files, timeoutMs, rules, ruleSet }) {
   const ruleArguments = rules === null ? ["--force-exclude"] : [
     "--isolated", "--preview", "--select", rules.join(","),
-    ...Object.entries(ruleSet.pythonLimits).flatMap(([setting, limit]) => ["--config", `${setting}=${limit}`]),
+    ...Object.entries(ruleSet.pythonSettings).flatMap(([setting, value]) => ["--config", `${setting}=${JSON.stringify(value)}`]),
   ];
   return runEngine({
     engine: "Ruff",
@@ -152,12 +153,12 @@ function tyRun({ root, targets, timeoutMs }) {
   });
 }
 
-function shellCheckRuns({ root, timeoutMs }, files) {
+function shellCheckRuns({ root, timeoutMs }, engine, files) {
   if (files.length === 0) return [];
   const miseBinary = path.join(miseDataDirectory(), "installs", "shellcheck", "latest", ".mise-bins", "shellcheck");
   const excludedCodes = [...SHELL_CODES_NEEDING_OTHER_FILES, ...SHELL_CODES_GUESSING_INTENT].join(",");
   const { findings, unjudged } = runEngine({
-    engine: "ShellCheck",
+    engine,
     root,
     timeoutMs,
     command: [
@@ -170,7 +171,7 @@ function shellCheckRuns({ root, timeoutMs }, files) {
   const isUnsupported = ({ rule }) => rule === `SC${UNSUPPORTED_SHELL_CODE}`;
   return [{
     findings: findings.filter((finding) => !isUnsupported(finding)),
-    unjudged: [...unjudged, ...findings.filter(isUnsupported).map(({ engine, path: filePath }) => ({ engine, explanation: `${filePath} is written for a shell it cannot read` }))],
+    unjudged: [...unjudged, ...findings.filter(isUnsupported).map(({ path: filePath }) => ({ engine, explanation: `${filePath} is written for a shell it cannot read` }))],
   }];
 }
 
@@ -280,6 +281,11 @@ function limitRuns(request, files) {
   ];
 }
 
+function pythonScriptRuns(request, scripts) {
+  if (scripts.length === 0) return [];
+  return [...ruffRuns(request, scripts), recursionRun(request, "Python scan", [pythonBin(), "-I"], "recursion-scanner.py", scripts)];
+}
+
 function judgedRuns(root, engineRuns) {
   const { judged, unresolvedPaths } = withoutUnprovenLeaks(root, engineRuns.flatMap(({ findings }) => findings));
   return {
@@ -289,11 +295,26 @@ function judgedRuns(root, engineRuns) {
   };
 }
 
+function shebangPathIn(root, filePath) {
+  const absolutePath = path.join(root, filePath);
+  if (!fs.lstatSync(absolutePath, { throwIfNoEntry: false })?.isFile()) return null;
+  const content = fs.readFileSync(absolutePath, "utf8");
+  return content.startsWith("#!") ? judgedPathOf(filePath, content) : null;
+}
+
+function shebangScriptsIn({ root, comparedRoots = [root] }, files) {
+  const plainFiles = files.filter((filePath) => extensionOf(filePath) === "" && fs.lstatSync(path.join(root, filePath), { throwIfNoEntry: false })?.isFile());
+  const scripts = plainFiles.map((filePath) => ({ filePath, judgedPath: [root, ...comparedRoots].map((comparedRoot) => shebangPathIn(comparedRoot, filePath)).find((judgedPath) => judgedPath !== null) ?? "" }));
+  const scriptsWith = (extensions) => scripts.filter(({ judgedPath }) => hasExtension(judgedPath, extensions)).map(({ filePath }) => filePath);
+  return { shellScripts: scriptsWith(SHELL_EXTENSIONS), pythonScripts: scriptsWith(PYTHON_EXTENSIONS) };
+}
+
 export function lintFindings({ root, files, targets, isTypeAware, timeoutMs, buildDirectory, comparedRoots, ruleSet = ruleSetIn(RULE_DIRECTORY) }) {
   const request = { root, targets, isTypeAware, timeoutMs, buildDirectory, comparedRoots, ruleSet };
+  const { shellScripts, pythonScripts } = shebangScriptsIn(request, files);
   const shellFiles = presentPaths(root, files.filter((filePath) => hasExtension(filePath, SHELL_EXTENSIONS)));
   const rustFiles = files.filter((filePath) => hasExtension(filePath, RUST_EXTENSIONS));
-  return judgedRuns(root, [...limitRuns(request, files), ...recursionRuns(request, files), ...shellCheckRuns(request, shellFiles), ...clippyRuns(request, rustFiles)]);
+  return judgedRuns(root, [...limitRuns(request, files), ...recursionRuns(request, files), ...pythonScriptRuns(request, pythonScripts), ...shellCheckRuns(request, "ShellCheck", shellFiles), ...shellCheckRuns(request, "ShellCheck on scripts without an extension", shellScripts), ...clippyRuns(request, rustFiles)]);
 }
 
 export function functionSizeSyntaxFor(filePath) {

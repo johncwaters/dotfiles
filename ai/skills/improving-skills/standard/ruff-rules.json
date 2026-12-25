@@ -6,7 +6,6 @@
     "PLR1702",
     "BLE001",
     "S110",
-    "S112",
     "E722",
     "RUF006",
     "ASYNC",
@@ -16,7 +15,11 @@
     "PLW1510",
     "PLW2901",
     "PLR0913",
-    "ANN401"
+    "ANN401",
+    "A001",
+    "A002",
+    "A004",
+    "A006"
   ],
   "generalRules": [
     "F",
@@ -32,5 +35,9 @@
     "lint.pylint.max-args": 5,
     "lint.pylint.max-branches": 12,
     "lint.pylint.max-statements": 50
+  },
+  "settings": {
+    "lint.flake8-bandit.check-typed-exception": true,
+    "lint.flake8-builtins.ignorelist": ["id"]
   }
 }
