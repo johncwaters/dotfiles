@@ -53,6 +53,9 @@ const deniedScenarios = [
   { name: "shell elif counts", payload: writePayload(".sh", "if ready; then\nstart\nelif waiting; then\nstop\nfi"), sample: "elif waiting; then" },
   { name: "Ruby elsif counts", payload: writePayload(".rb", "if ready\n  start\nelsif waiting\n  stop\nend"), sample: "elsif waiting" },
   { name: "two occurrences on one line both count", payload: writePayload(".js", `${branch} ${branch}`), sample: branch, count: 2 },
+  { name: "a Rust else that runs statements counts", payload: writePayload(".rs", "fn run(ready: bool) {\n    if ready { start(); } else { stop(); }\n}"), sample: "else { stop(); }" },
+  { name: "a Rust else that runs statements counts behind a binding", payload: writePayload(".rs", "let _ = if ready { start(); } else { stop(); };"), sample: "else { stop(); }" },
+  { name: "a Rust else-if chain counts even as a value", payload: writePayload(".rs", "let size = if a { 1 } else if b { 2 } else { 3 };"), sample: "else if b", count: 2 },
   { name: "a branch after a closed block comment counts", payload: writePayload(".js", `/* else\nelse */ ${branch}`), sample: branch },
   { name: "a branch after a closed template counts", payload: writePayload(".js", `const banner = \`else\`; ${branch}`), sample: branch },
   { name: "a branch after a heredoc counts", payload: writePayload(".sh", "cat <<'EOF'\nelse\nEOF\nif ready; then start; else stop; fi"), sample: "else stop; fi" },
@@ -96,7 +99,7 @@ for (const scenario of deniedScenarios) {
     assert.ok(decision.permissionDecisionReason.includes(scenario.sample));
     assert.ok(decision.permissionDecisionReason.includes(`adds ${scenario.count ?? 1} net-new else statement(s):`));
     assert.match(decision.permissionDecisionReason, /Fix: invert the condition and return, continue, break, or throw early/);
-    assert.match(decision.permissionDecisionReason, /Ternaries, Rust let-else, Python for\/while\/try\/except else, and Ruby begin\/rescue else are exempt/);
+    assert.ok(decision.permissionDecisionReason.includes("Ternaries, Rust let-else, one plain Rust if-else value, Python for/while/try/except else, and Ruby begin/rescue else are exempt"));
   });
 }
 
@@ -107,6 +110,9 @@ const allowedWrites = [
   { name: "Python triple quoted strings pass", extension: ".py", content: "message = \"\"\"\nelse:\nCan't do anything else\n\"\"\"\nother = '''elif\nelse'''\n# else" },
   { name: "shell heredocs pass", extension: ".bash", content: "cat <<'FIRST' <<\\SECOND\nelse\nFIRST\nelif ready\nSECOND\ncat <<-LAST\n\telse\n\tLAST" },
   { name: "multiline quoted shell strings pass", extension: ".zsh", content: "message=\"ready\nelse\nwaiting\"\n# elif" },
+  { name: "a multiline Rust let-else passes", extension: ".rs", content: "let Some(value) = candidate\n    .find(|x| x.is_ready())\nelse {\n    return;\n};" },
+  { name: "a Rust if-else value passes", extension: ".rs", content: "let size = if is_wide {\n    '{'.len_utf8()\n} else {\n    2\n};\nfn pick(ready: bool) -> &'static str {\n    if ready { \"else {\" } else { \"b\" }\n}" },
+  { name: "a Rust if-else value of struct literals, or with one early exit, passes", extension: ".rs", content: "fn pick(is_wide: bool) -> Size {\n    if is_wide {\n        Size { width: 2 }\n    } else {\n        Size { width: 1 }\n    }\n}\nlet size = if ready {\n    measure()\n} else {\n    return;\n};" },
   { name: "Rust let-else passes", extension: ".rs", content: "let Some(value) = candidate else { return; };" },
   { name: "Python for and while else pass", extension: ".py", content: "for item in items:\n    consume(item)\nelse:\n    finish()\nwhile ready:\n    consume()\nelse:\n    finish()" },
   { name: "Python try-except else passes", extension: ".py", content: "try:\n    start()\nexcept Failure:\n    stop()\nelse:\n    finish()\nfinally:\n    cleanup()" },

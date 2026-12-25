@@ -1,12 +1,11 @@
-import path from "node:path";
+import { commentSyntaxFor, everyCommentLine, scanCommentLines } from "./comment-lines.mjs";
 import {
-  buttonLabelSyntaxFor, elseSyntaxFor, fixedSleepSyntaxFor, scanCommentLines, scanElseLines, scanFixedSleepLines,
+  buttonLabelSyntaxFor, commentLinesOnlyInAfter, elseSyntaxFor, fixedSleepSyntaxFor, scanElseLines, scanFixedSleepLines,
   scanStatefulButtonLines, scanSuppressionLines, scanUseEffectLines, statefulButtonReason, suppressionSyntaxFor,
-  syntaxFor, useEffectSyntaxFor,
+  useEffectSyntaxFor,
 } from "./comment-scanner.mjs";
 import { functionSizeSyntaxFor, scanExcessFunctionLines } from "./lint-engines.mjs";
 import { namingSyntaxFor, scanVagueNameLines } from "./name-scanner.mjs";
-import { isPathOwned } from "./repo-ownership.mjs";
 import { fileSizeSyntaxFor, scanExcessFileLines } from "./size-scanner.mjs";
 
 function shownSample(sample) {
@@ -26,7 +25,8 @@ export const GROWTH_RULES = [
     why: (addedCount) => `it adds ${addedCount} net-new else statement(s)`,
     fixLines: [
       "Fix: invert the condition and return, continue, break, or throw early; replace else-if chains with guard clauses, a lookup map, or a switch with early returns.",
-      "Ternaries, Rust let-else, Python for/while/try/except else, and Ruby begin/rescue else are exempt.",
+      "The happy path runs straight down: if (deck.isEmpty) return; then the work.",
+      "Ternaries, Rust let-else, one plain Rust if-else value, Python for/while/try/except else, and Ruby begin/rescue else are exempt.",
     ],
   },
   {
@@ -72,20 +72,19 @@ export const GROWTH_RULES = [
     why: (addedCount) => `it adds ${addedCount} net-new check suppression(s), empty catch handler(s), or focused or skipped test(s)`,
     fixLines: [
       "Fix: find the root cause of the lint, type, or test failure and fix it instead of silencing the check; handle, report, or rethrow a caught error.",
-      "A workaround a real upstream blocker forces passes when the suppression's own line links the upstream issue (an http(s) URL) and names the removal trigger.",
+      "Blocked by a real upstream bug: change how the code uses the dependency, or stop and report the issue; no link or reason excuses a suppression.",
     ],
   },
   {
     name: "comments",
     title: "No-comments guard",
-    syntaxFor,
+    syntaxFor: commentSyntaxFor,
     scanLines: scanCommentLines,
-    isOwnedOnly: true,
+    scanKnownLines: everyCommentLine,
     why: (addedCount) => `it adds ${addedCount} net-new comment line(s)`,
     fixLines: [
       "Fix: delete the comment(s) and put the intent into names and structure instead.",
-      "JSDoc @tag lines with their /** and */ delimiters, and the shebang line, are exempt; rewriting or deleting existing comments always passes.",
-      "If a why-comment is genuinely load-bearing (external anchor, cross-file invariant), ask the operator to add it themselves.",
+      "A comment after code counts too. JSDoc @tag lines with their /** and */ delimiters, licence headers, the shebang, generated files, and directives a tool reads are exempt; rewriting or deleting existing comments always passes.",
     ],
   },
   {
@@ -93,7 +92,7 @@ export const GROWTH_RULES = [
     title: "Naming guard",
     syntaxFor: namingSyntaxFor,
     scanLines: scanVagueNameLines,
-    isOwnedOnly: true,
+    isJudgedAlone: true,
     why: (addedCount) => `it adds ${addedCount} net-new binding(s) named data, tmp, temp, info, result, res, val, obj, or a single letter`,
     fixLines: [
       "Fix: name what the value is in domain words (remainingRetryBudget, parsedInvoice); i and j pass only as for-loop counters, _ passes as a discard and $ as a framework handle.",
@@ -105,7 +104,7 @@ export const GROWTH_RULES = [
     title: "File-size guard",
     syntaxFor: fileSizeSyntaxFor,
     scanLines: scanExcessFileLines,
-    isOwnedOnly: true,
+    isJudgedAlone: true,
     hasMeasuredSamples: true,
     why: (addedCount) => `it adds ${addedCount} net-new line(s) past the file limit`,
     fixLines: [
@@ -118,7 +117,7 @@ export const GROWTH_RULES = [
     title: "Function-size guard",
     syntaxFor: functionSizeSyntaxFor,
     scanLines: scanExcessFunctionLines,
-    isOwnedOnly: true,
+    isJudgedAlone: true,
     isEditOnly: true,
     hasMeasuredSamples: true,
     why: (addedCount) => `it grows functions by ${addedCount} past the limit of 60 lines, or 50 statements in Python`,
@@ -129,8 +128,11 @@ export const GROWTH_RULES = [
   },
 ];
 
-export function isRuleInScope(rule, filePath) {
-  return !rule.isOwnedOnly || isPathOwned(path.resolve(filePath));
+export function growthBetween(rule, syntax, before, after) {
+  const beforeLines = rule.scanLines(before, syntax);
+  const afterLines = rule.scanLines(after, syntax);
+  const samples = commentLinesOnlyInAfter(rule.scanKnownLines?.(before, syntax) ?? beforeLines, afterLines);
+  return { added: Math.min(afterLines.length - beforeLines.length, samples.length), samples };
 }
 
 export function growthReasonLines(rule, addedCount, samples) {

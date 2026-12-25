@@ -1,5 +1,6 @@
 import path from "node:path";
 import { emptyCatchOffsetsOf } from "./empty-catch.mjs";
+import { scanRustElseLines } from "./rust-else.mjs";
 
 const SLASH_BLOCK = {
   line: "//",
@@ -28,24 +29,6 @@ const SYNTAX_BY_EXT = new Map([
   ...[".sql", ".lua", ".hs", ".elm"].map((ext) => [ext, DASH]),
 ]);
 
-const JSDOC_TAG_RE =
-  /^[ \t]*(?:\/\*\*[ \t]*)?(?:\*[ \t]*)?@(param|returns?|type|typedef|template|property|prop|callback|this|typeParam|satisfies|import|deprecated|override|internal|public|private|protected|readonly)\b/m;
-const TOOL_PRAGMA_RE =
-  /^(?<opener>\/\/|\/\*\*?|\*)[ \t]*@(?<name>[\w-]+)[ \t]+(?<value>[^\s*]+)[ \t]*(?:\*\/)?$/;
-const MAX_TOOL_PRAGMA_VALUE_LENGTH = 64;
-const PRAGMA_WORDS = "[a-z0-9][a-z0-9_]*(?:[.-][a-z0-9_]+){0,2}";
-const ENVIRONMENT_VALUE_RE =
-  /^(?:[a-z][a-z0-9]*(?:-[a-z0-9]+){0,2}|(?:\.{1,2}\/)+\w+(?:[.-]\w+){0,3}(?:\/\w+(?:[.-]\w+){0,3})*)$/;
-const JSX_FACTORY_VALUE_RE = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?$/;
-const PACKAGE_SPECIFIER_RE = new RegExp(`^(?:@${PRAGMA_WORDS}\\/)?${PRAGMA_WORDS}(?:\\/${PRAGMA_WORDS})?$`);
-const TOOL_PRAGMA_VALUE_RE_BY_NAME = new Map([
-  ["vitest-environment", ENVIRONMENT_VALUE_RE],
-  ["jest-environment", ENVIRONMENT_VALUE_RE],
-  ["jsx", JSX_FACTORY_VALUE_RE],
-  ["jsxFrag", JSX_FACTORY_VALUE_RE],
-  ["jsxImportSource", PACKAGE_SPECIFIER_RE],
-  ["jsxRuntime", /^(?:classic|automatic)$/],
-]);
 const HEREDOC_OPEN_RE = /^<<-?(?!<)[ \t]*(['"]?)\\?([A-Za-z_][A-Za-z0-9_]*)\1/;
 const TRIPLE_QUOTES = ['"""', "'''"];
 
@@ -268,59 +251,6 @@ function makeHeredocTracker() {
   };
 }
 
-function isToolPragma(trimmed, insideDocBlock) {
-  const pragma = TOOL_PRAGMA_RE.exec(trimmed);
-  if (!pragma) return false;
-  if (pragma.groups.opener === "*" && !insideDocBlock) return false;
-  const valueGrammar = TOOL_PRAGMA_VALUE_RE_BY_NAME.get(pragma.groups.name);
-  if (!valueGrammar) return false;
-  return pragma.groups.value.length <= MAX_TOOL_PRAGMA_VALUE_LENGTH && valueGrammar.test(pragma.groups.value);
-}
-
-function isExemptDocLine(trimmed, insideDocBlock, syntax) {
-  if (syntax.allowsToolPragmas && isToolPragma(trimmed, insideDocBlock)) return true;
-  if (!insideDocBlock) return false;
-  if (trimmed === "/**" || trimmed === "*/") return true;
-  return JSDOC_TAG_RE.test(trimmed);
-}
-
-function scanCommentLines(content, syntax) {
-  const lines = String(content).split("\n");
-  const strings = (syntax.stringTracker ?? makeNoStringRegions)();
-  const found = [];
-  let inBlock = false;
-  let insideDocBlock = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const trimmed = line.trim();
-    if (strings.startsInsideString()) {
-      strings.advance(line);
-      continue;
-    }
-    if (inBlock) {
-      if (!isExemptDocLine(trimmed, insideDocBlock, syntax)) found.push(trimmed);
-      if (syntax.blockClose && trimmed.includes(syntax.blockClose)) inBlock = false;
-      continue;
-    }
-    if (i === 0 && trimmed.startsWith("#!")) continue;
-    if (syntax.blockOpen && trimmed.startsWith(syntax.blockOpen)) {
-      const opensDocBlock = trimmed.startsWith("/**");
-      if (!isExemptDocLine(trimmed, opensDocBlock, syntax)) found.push(trimmed);
-      if (!trimmed.includes(syntax.blockClose)) {
-        inBlock = true;
-        insideDocBlock = opensDocBlock;
-      }
-      continue;
-    }
-    if (syntax.line && trimmed.startsWith(syntax.line)) {
-      if (!isExemptDocLine(trimmed, false, syntax)) found.push(trimmed);
-      continue;
-    }
-    strings.advance(line);
-  }
-  return found;
-}
-
 function commentLinesOnlyInAfter(beforeLines, afterLines) {
   const unmatchedBefore = new Map();
   for (const line of beforeLines) {
@@ -402,13 +332,11 @@ function* codeLinesOf(content, syntax) {
 }
 
 function scanElseLines(content, syntax) {
+  if (syntax.statementLanguage === ".rs") return scanRustElseLines(content);
   const openersByIndent = new Map();
   const found = [];
-  for (const { line, code: rawCode } of codeLinesOf(content, syntax)) {
-    if (isExemptIndentedElse(rawCode, syntax.statementLanguage, openersByIndent)) continue;
-    const code = syntax.statementLanguage === ".rs"
-      ? rawCode.replace(/^(\s*let\b[^;]*?=[^;]*?)\belse(?=\s*\{)/, "$1")
-      : rawCode;
+  for (const { line, code } of codeLinesOf(content, syntax)) {
+    if (isExemptIndentedElse(code, syntax.statementLanguage, openersByIndent)) continue;
     found.push(...Array.from(statementElsesIn(code, syntax.statementLanguage), () => line.trim()));
   }
   return found;
@@ -645,7 +573,6 @@ function scanStatefulButtonLines(content) {
 const SUPPRESSION_DIRECTIVE_RE = new RegExp(String.raw`@ts-(?:ignore|expect-error|nocheck)\b|\b(?:eslint|oxlint|tslint)-disable\b|\beslint\s+[\w/@-]+\s*:\s*(?:off|0)\b|\b(?:biome|deno-lint)-ignore\b|#\s*noqa\b|#\s*(?:type|pyright|ty):\s*ignore\b|\bpylint:\s*disable\b|\/\/\s*nolint\b|\bshellcheck\s+disable=|\brubocop:\s*disable\b|@SuppressWarnings\b|#!?\[allow\(|#pragma\s+warning\s+disable\b`, "g");
 const FOCUSED_OR_SKIPPED_TEST_RE = new RegExp(String.raw`(?:^|[^\w$])(?:it|test|describe|context|suite)(?:\.\w+)*\.(?:only|skip|skipIf)\b|(?:^|[^\w$.])(?:x(?:it|test|describe)|f(?:it|describe))\s*\(|[{,]\s*(?:only|skip)\s*:(?!\s*false\b)|@pytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip\w*\b`, "g");
 const SUPPRESSION_TEST_PATH_RE = /(?:^|\/)(?:tests?|__tests__|spec)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]*\.py$|_test\.py$/;
-const ISSUE_LINK_RE = /https?:\/\/\S+/;
 
 function suppressionSyntaxFor(filePath) {
   const syntax = syntaxFor(filePath);
@@ -673,7 +600,6 @@ function* linesOutsideStringsOf(content, syntax) {
 function emptyCatchLinesOf(content, syntax) {
   if (!syntax.canSwallowErrors || !content.includes("catch")) return [];
   const codeLines = [...codeLinesOf(content, syntax)];
-  const linkedLines = new Set([...linesOutsideStringsOf(content, syntax)].filter(({ text }) => ISSUE_LINK_RE.test(text)).map(({ line }) => line));
   const found = [];
   let lineIndex = 0;
   let lineStart = 0;
@@ -682,8 +608,7 @@ function emptyCatchLinesOf(content, syntax) {
       lineStart += codeLines[lineIndex].code.length + 1;
       lineIndex++;
     }
-    const { line } = codeLines[lineIndex];
-    if (!linkedLines.has(line)) found.push(line.trim());
+    found.push(codeLines[lineIndex].line.trim());
   }
   return found;
 }
@@ -691,7 +616,7 @@ function emptyCatchLinesOf(content, syntax) {
 function scanSuppressionLines(content, syntax) {
   const found = [];
   for (const { line, text } of linesOutsideStringsOf(content, syntax)) {
-    const directiveCount = ISSUE_LINK_RE.test(text) ? 0 : (text.match(SUPPRESSION_DIRECTIVE_RE) ?? []).length;
+    const directiveCount = (text.match(SUPPRESSION_DIRECTIVE_RE) ?? []).length;
     const focusedTestCount = syntax.isTestFile ? (text.match(FOCUSED_OR_SKIPPED_TEST_RE) ?? []).length : 0;
     for (let i = 0; i < directiveCount + focusedTestCount; i++) found.push(line.trim());
   }
@@ -699,7 +624,7 @@ function scanSuppressionLines(content, syntax) {
 }
 
 export {
-  commentLinesOnlyInAfter, scanCommentLines, syntaxFor, elseSyntaxFor, scanElseLines,
+  commentLinesOnlyInAfter, syntaxFor, elseSyntaxFor, scanElseLines,
   useEffectSyntaxFor, scanUseEffectLines, fixedSleepSyntaxFor, scanFixedSleepLines,
   buttonLabelSyntaxFor, scanStatefulButtonLines, statefulButtonReason, suppressionSyntaxFor, scanSuppressionLines, codeLinesOf,
 };

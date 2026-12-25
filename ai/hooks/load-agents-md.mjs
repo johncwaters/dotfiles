@@ -325,14 +325,14 @@ function emitContext(hookEventName, framing, claimDirectory, agentsPaths, owners
 function ownershipLineFor(workingDirectory) {
   const sessionOwnership = describeSessionOwnership(workingDirectory);
   if (!sessionOwnership) return "";
-  const foreignRule = "no repo-level enforcement, lint adoption, comment purge, or refactor of existing code beyond the task there; your code_style rules still bind every line you write.";
+  const foreignRule = "no lint adoption, comment purge, or refactor of existing code beyond the task there. The growth checks and every coding rule still refuse what you add.";
   if (sessionOwnership.ownership === "owned") {
-    return "Repo ownership: owned by the carbon unit. Repo-level enforcement (growth checks, comment audits, retro-driven checks) and refactors of existing code are on here.";
+    return "Repo ownership: owned by the carbon unit. Comment audits, retro-driven checks, and refactors of existing code are on here.";
   }
   if (sessionOwnership.ownedPaths.length === 0) {
     return `Repo ownership: foreign, owned by another team: ${foreignRule}`;
   }
-  return `Repo ownership: foreign except ${sessionOwnership.ownedPaths.join(", ")}, which the carbon unit owns and where repo-level enforcement is on. Outside those paths: ${foreignRule}`;
+  return `Repo ownership: foreign except ${sessionOwnership.ownedPaths.join(", ")}, which the carbon unit owns and where refactors of existing code are on. Outside those paths: ${foreignRule}`;
 }
 
 function trustedRepositoryRootFor(payload) {

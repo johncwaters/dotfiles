@@ -1,7 +1,5 @@
-import path from "node:path";
-import { commentLinesOnlyInAfter } from "./comment-scanner.mjs";
 import { readGitOutput } from "./git-probes.mjs";
-import { growthReasonLines, GROWTH_RULES, isRuleInScope } from "./growth-rules.mjs";
+import { growthBetween, growthReasonLines, GROWTH_RULES } from "./growth-rules.mjs";
 
 const STAMP_RULES = GROWTH_RULES.filter((rule) => !rule.isEditOnly);
 const MAX_SCANNED_FILE_BYTES = 1024 * 1024;
@@ -37,21 +35,16 @@ function newlyWrittenCount(samples, before, after) {
   return distinctSamples.reduce((total, sample) => total + Math.max(0, occurrencesOf(after, sample) - occurrencesOf(before, sample)), 0);
 }
 
-function fileGrowth(rule, repositoryTop, { repositoryPath, before, after }) {
+function fileGrowth(rule, { repositoryPath, before, after }) {
   const syntax = rule.syntaxFor(repositoryPath);
   if (!syntax) return { added: 0, samples: [] };
-  const beforeLines = rule.scanLines(before, syntax);
-  const afterLines = rule.scanLines(after, syntax);
-  const samples = commentLinesOnlyInAfter(beforeLines, afterLines);
-  const grownCount = afterLines.length - beforeLines.length;
+  const { added: grownCount, samples } = growthBetween(rule, syntax, before, after);
   const added = rule.needsSample ? Math.min(grownCount, newlyWrittenCount(samples, before, after)) : grownCount;
-  const hasDifference = added !== 0 || samples.length > 0;
-  if (!hasDifference || !isRuleInScope(rule, path.join(repositoryTop, repositoryPath))) return { added: 0, samples: [] };
   return { added, samples: samples.map((sample) => ({ repositoryPath, sample })) };
 }
 
-function ruleGrowth(rule, repositoryTop, changes) {
-  const growths = changes.map((change) => fileGrowth(rule, repositoryTop, change));
+function ruleGrowth(rule, changes) {
+  const growths = changes.map((change) => fileGrowth(rule, change));
   const added = growths.reduce((total, growth) => total + growth.added, 0);
   const samples = growths.flatMap((growth) => growth.samples);
   if (added <= 0) return [];
@@ -64,5 +57,5 @@ export function grownRules(repositoryTop, beforeTree, afterTree) {
   const changes = changedEntries(repositoryTop, beforeTree, afterTree)
     .filter(({ repositoryPath }) => STAMP_RULES.some((rule) => rule.syntaxFor(repositoryPath)))
     .flatMap((entry) => readChange(repositoryTop, entry));
-  return STAMP_RULES.flatMap((rule) => ruleGrowth(rule, repositoryTop, changes));
+  return STAMP_RULES.flatMap((rule) => ruleGrowth(rule, changes));
 }

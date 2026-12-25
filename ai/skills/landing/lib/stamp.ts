@@ -379,7 +379,6 @@ function refuseGrowth(git: Git, pinnedTree: string): string[] {
   const lint = lintGrowth(repoRoot, headTree, pinnedTree);
   const reasons = [...grownRules(repoRoot, headTree, pinnedTree).map(({ reason }) => reason), ...lint.refusals];
   if (reasons.length > 0) throw new GrowthFound(reasons);
-  if (lint.advice.length > 0) process.stderr.write(`LINT_ADVICE: this repo is not owned, so nothing is refused; fix what fits its conventions\n${lint.advice.join("\n")}\n`);
   return lint.unjudged.map((explanation) => `lint gate did not judge: ${explanation}`);
 }
 

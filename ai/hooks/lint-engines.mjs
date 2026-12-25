@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isPathOwned } from "./repo-ownership.mjs";
 import { hasGeneratedHeader, isSizeExemptPath, isTestPath, lineCountOf } from "./size-scanner.mjs";
 import { biomeCmd, npmGlobalRoots, pythonBin, pythonToolCommand } from "./validate-file.mjs";
 
@@ -231,7 +230,7 @@ export function lintFindings({ root, files, targets, isTypeAware, timeoutMs, rul
 }
 
 export function functionSizeSyntaxFor(filePath) {
-  return isLintablePath(filePath) && !isSizeExemptPath(filePath) && isPathOwned(path.resolve(filePath)) ? { filePath } : null;
+  return isLintablePath(filePath) && !isSizeExemptPath(filePath) ? { filePath } : null;
 }
 
 export function scanExcessFunctionLines(content, { filePath }) {

@@ -64,14 +64,14 @@ test("domain names, loop counters, destructuring, strings and keyword arguments 
   }
 });
 
-test("a vague name kept by an edit, or added in a repo the carbon unit does not own, passes", () => {
+test("a vague name kept by an edit passes, and one added in a repo the carbon unit does not own is denied", () => {
   const keptName = runGrowthRule("Naming guard", {
     tool_name: "Edit",
     tool_input: { file_path: path.join(ownedRepository, "missing.ts"), old_string: "const data = load(a);", new_string: "const data = load(b);" },
   });
   assert.equal(keptName.stdout, "");
   const foreignRepository = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "block-vague-names-foreign-")));
-  assert.equal(decisionOf(path.join(foreignRepository, "load.ts"), "const data = load();").decision, "allow");
+  assert.equal(decisionOf(path.join(foreignRepository, "load.ts"), "const data = load();").decision, "deny");
 });
 
 test("an agy write adding a vague name to an owned repo is denied in agy's reply shape", () => {

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
-import { scanCommentLines, syntaxFor } from "../comment-scanner.mjs";
+import { commentSyntaxFor, scanCommentLines } from "../comment-lines.mjs";
 import { makeOwnedRepository, runGrowthRule } from "./harness.mjs";
 
 const ownedRepository = makeOwnedRepository("block-comments-owned-");
@@ -562,7 +562,7 @@ test("tool pragma lines are allowed", () => {
 
 test("prose after a tool pragma and silencing directives are denied", () => {
   const smuggledComments = "// @vitest-environment happy-dom because the dom is needed\n// @ts-ignore\nconst a = 1;\n";
-  assert.equal(scanCommentLines(smuggledComments, syntaxFor("smuggle.ts")).length, 2);
+  assert.equal(scanCommentLines(smuggledComments, commentSyntaxFor("smuggle.ts")).length, 2);
 
   const joinedProsePragmas = [
     ["retry.go", "// @jsx retries-three-times-because-the-upstream-api-flakes-under-load-see-INC-4521"],
@@ -612,7 +612,7 @@ test("a backtick inside a same-line block comment does not open a template liter
   assert.match(output.hookSpecificOutput.permissionDecisionReason, /explain the count/);
 });
 
-test("a comment added to a repo the carbon unit does not own passes, while agy's write to an owned repo is denied", () => {
+test("a comment added to a repo the carbon unit does not own is denied, as is agy's write", () => {
   const foreignRepository = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "block-comments-foreign-")));
   spawnSync("git", ["init", "-q", foreignRepository]);
   spawnSync("git", ["-C", foreignRepository, "remote", "add", "origin", "https://github.com/someone-else/library.git"]);
@@ -620,11 +620,77 @@ test("a comment added to a repo the carbon unit does not own passes, while agy's
     tool_name: "Write",
     tool_input: { file_path: path.join(foreignRepository, "a.js"), content: "// upstream keeps comments\nconst x = 1;\n" },
   });
-  assert.equal(foreignWrite.stdout, "");
+  assert.equal(JSON.parse(foreignWrite.stdout).hookSpecificOutput.permissionDecision, "deny");
   const agyOwnedWrite = runGrowthRule("No-comments guard", {
     hookEventName: "PreToolUse",
     conversationId: "agy-conversation",
     toolCall: { name: "write_file", args: { Path: path.join(ownedRepository, "a.js"), Content: "// increment counter\nconst x = 1;\n" } },
   }, {}, process.cwd(), ["--agent=agy"]);
   assert.equal(JSON.parse(agyOwnedWrite.stdout).decision, "deny");
+});
+
+function commentsIn(fileName, content) {
+  return scanCommentLines(content, commentSyntaxFor(fileName));
+}
+
+test("a comment after code counts in every language, and text that only looks like one does not", () => {
+  const foundByCase = [
+    ["a.ts", "const x = 1; // why\nconst y = `${load(/* deep */ x)} // text`;", ["// why", "/* deep */"]],
+    ["a.tsx", "return <p>Don't {/* hidden */}<a href=\"x\">https://a.dev</a></p>;", ["/* hidden */"]],
+    ["a.js", "const url = 'http://a.dev'; const quote = /[/`'\"]\\/\\/x/g;\nconst half = total / 2; // half", ["// half"]],
+    ["a.sh", "count=${#names[@]}; echo \"$(date # now\n) # text\" 'a # b' # tail\ncat <<EOF # opener\n# body it's\nEOF\nls # end", ["# now", "# tail", "# opener", "# end"]],
+    ["a.py", "x = \"# text\" # why\ny = '''\n# text\n'''#tight", ["# why", "#tight"]],
+    ["a.rs", "fn name<'a>(x: &'a str) -> char { '\"' } // why\nlet raw = r#\"// \"text\"#; // raw", ["// why", "// raw"]],
+    ["a.go", "path := `// text` // why", ["// why"]],
+    ["a.css", "a { color: red; /* why */ }", ["/* why */"]],
+    ["a.sql", "select '-- text' -- why", ["-- why"]],
+    ["b.tsx", "return <p>Press the ` key, or <kbd>`</kbd></p>;\n// why", ["// why"]],
+    ["b.ts", "const limits = { retries:// why\n  3 };", ["// why"]],
+    ["b.rb", "items << item\n# why\nitem\nsql = <<~SQL\n  # text\nSQL", ["# why"]],
+    ["b.sh", "mode=\"$(\n  case \"$1\" in\n    a) echo fast ;; # why\n  esac\n)\"\nmask=$((1 << shift))\n# next\nshift", ["# why", "# next"]],
+    ["b.rs", "#![no_std] // why", ["// why"]],
+  ];
+  for (const [fileName, content, expected] of foundByCase) assert.deepEqual(commentsIn(fileName, content), expected, fileName);
+});
+
+test("directives a tool reads and a licence header pass, and prose beside them does not", () => {
+  const passingFiles = [
+    ["a.ts", "/// <reference types=\"vite/client\" />\nconst page = import(/* webpackChunkName: \"page\" */ \"./page\");\nconst node = /* @__PURE__ */ make(/** @type {Node} */ (input));"],
+    ["a.sh", "#!/bin/bash\n# shellcheck source=script/lib/log.sh\nsource \"$1\""],
+    ["a.go", "//go:build linux\npackage main"],
+    ["a.rs", "// Copyright 2026 The Authors.\n//\n// Licensed under the Apache License, Version 2.0\nfn main() {}"],
+    ["a.js", "/*\n * SPDX-License-Identifier: MIT\n */\nrun();"],
+    ["b.ts", "const page = import(\n  /* webpackChunkName: \"page\" */ \"./page\"\n);"],
+    ["a.py", "# /// script\n# requires-python = \">=3.12\"\n# dependencies = [\n#   \"httpx\",\n# ]\n# ///\nrun()"],
+    ["a.sql", "-- +goose Up\nselect 1;\n-- name: GetPlayer :one\nselect 2;"],
+    ["b.go", "// #include <stdio.h>\nimport \"C\"\n\n//export Run\nfunc Run() {}"],
+    ["run_test.go", "func ExampleRun() {\n\tRun()\n\t// Output:\n\t// ran once\n}"],
+    ["gen/a.go", "// Code generated by protoc-gen-go. DO NOT EDIT.\n\n// Player is a message.\ntype Player struct{}"],
+  ];
+  assert.equal(commentSyntaxFor("src/generated/schema.ts"), null);
+  for (const [fileName, content] of passingFiles) assert.deepEqual(commentsIn(fileName, content), [], fileName);
+  assert.deepEqual(commentsIn("a.rs", "// Copyright 2026 The Authors.\n\n// explains main\nfn main() {}"), ["// explains main"]);
+  const disguisedProse = [
+    ["a.sh", "# shellcheck source=a.sh because it moves"],
+    ["a.ts", "//go:note why this retries"],
+    ["a.ts", "/* webpackNote: why this retries */"],
+    ["a.ts", "/// <reference why this retries />"],
+    ["a.ts", "// Strips the copyright line before upload."],
+  ];
+  for (const [fileName, prose] of disguisedProse) assert.deepEqual(commentsIn(fileName, `${prose}\nrun`), [prose]);
+  assert.deepEqual(commentsIn("a.ts", "// SPDX-License-Identifier: MIT\n// why this retries\nrun();"), ["// why this retries"]);
+});
+
+test("moving or trimming an existing licence header adds no comment", () => {
+  const filePath = path.join(ownedRepository, "licensed.ts");
+  const header = "// Copyright 2026 Acme Corp.\n// Terms are in the\n// root folder.\n";
+  fs.writeFileSync(filePath, `${header}run();\n`);
+  for (const content of [`"use client";\n${header}run();\n`, `${header.split("\n").slice(1).join("\n")}run();\n`]) {
+    assert.equal(runGrowthRule("No-comments guard", { tool_name: "Write", tool_input: { file_path: filePath, content } }).stdout, "");
+  }
+});
+
+test("two megabytes built to make the lexer rescan still finish", () => {
+  const hostileUnits = [["a.jsx", "=/["], ["a.sql", "\\'"], ["a.py", "\\\"\"\"\n"], ["a.sh", "<<A\n"], ["a.rs", "r#\"a\""]];
+  for (const [fileName, unit] of hostileUnits) assert.deepEqual(commentsIn(fileName, unit.repeat(2_000_000 / unit.length)), []);
 });

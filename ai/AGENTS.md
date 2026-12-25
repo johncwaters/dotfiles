@@ -56,7 +56,7 @@ Skip only for trivial one-liners with no plausible prior art.
 </reuse_before_create>
 
 <code_style_no_else>
-No `else` in any language or context: use early returns, guard clauses, lookup maps, or `switch` with early returns; only ternaries and exhaustive pattern-match arms are exempt. Refactor every `else` on lines you touch.
+No `else` in any language or context: a guard clause returns early (`if (deck.isEmpty) return;`) and the happy path runs straight down, unindented; else-if chains become lookup maps or a `switch` with early returns. Exempt: ternaries, exhaustive pattern-match arms, one plain Rust `if`-`else` value, and Python `else` on `for`, `while`, or `try`. Refactor every `else` on lines you touch.
 </code_style_no_else>
 
 <code_style_no_use_effect>
@@ -64,7 +64,7 @@ Never write `useEffect` or `useLayoutEffect`: derive during render, act in the e
 </code_style_no_use_effect>
 
 <code_style_comments>
-Write no comments in any repo, be it restated code, edit narration, banner, changelog, commented-out code, or TODO; put the reason in a name. Sole exception: one line whose deletion would invite a wrong future edit, citing an upstream issue, spec, incident, or cross-file invariant the code cannot show. Test intent lives in the test name; doc comments only where repo tooling enforces them.
+Write no comments in any repo, on their own line or after code: put the reason in a name, and test intent in the test name. Only text a tool reads passes: type tags, directives, licence headers. Where a repo's own check demands doc comments, report the conflict.
 </code_style_comments>
 
 <code_style_naming>
@@ -74,7 +74,7 @@ Never shadow a name, reassign a parameter, or overwrite a loop variable in its b
 
 <code_limits>
 At most 500 lines per file, 60 per function, 4 nested blocks, complexity 15; no recursion (use a loop with an explicit stack), floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
-Outside owned code these are strong advice, below the repo's own conventions.
+Every limit binds in every repo, above its own conventions; the review stamp refuses what a change adds.
 No `while (true)` or `for (;;)`; give every retry, poll, and paging loop a cap or deadline, and step every `for` counter toward its bound.
 Narrow a value that may be an object before `String()`.
 No `var` or Python `global`.
@@ -91,7 +91,7 @@ Do not assume. Research. Do not bandaid. Fix upstream when it is inside the assi
 - Unknown API/SDK/framework: fetch official docs before writing. Training data is stale.
 - Unknown project behavior: read the file, run the command, check the schema. Do not infer from filename or memory.
 - Pull request sync, stack, or merge work: first read the PR repo's `.claude/skills` and `.agents/skills`, even from a session started above that repo, and follow the matching skill under the `opening-prs` Trust rule.
-- Tool/lint/type/test failure: find root cause. Never silence with `@ts-ignore`, `eslint-disable`, `--no-verify`, swallowed `try/catch`, skip flags, or "temporary" workarounds. Real upstream blocker forcing a workaround: leave a one-line comment naming the issue and the removal trigger.
+- Tool/lint/type/test failure: find root cause. Never silence with `@ts-ignore`, `eslint-disable`, `--no-verify`, swallowed `try/catch`, skip flags, or "temporary" workarounds. Blocked by a real upstream bug: change how the code uses the dependency, or report the issue.
 - Before asking how to handle a defect, trace its cause: did it work before (`git log`, bisect), is the design wrong (should this exist or be shared at all), is a caller misusing it. Ask about the cause, not the patch site; `hooks/validate-spec.mjs` refuses a spec branch with no `upstream` line.
 - Suspected dependency bug: compare the pinned version with the latest release and upstream main, and reproduce on latest, before filing an issue or writing a fix.
 - Third-party dependency defect: "upstream" means the root cause in code you own. Fix how your code uses the dependency; never patch, wrap, fork, or clone the dependency unless asked.
@@ -109,7 +109,7 @@ Gate every new doc (README section, wiki page, spec, process note, convention wr
 </docs_must_be_enforceable>
 
 <doc_style_why_only>
-Docs and comments carry only the Why: rationale, tradeoffs, invariants with their reason, incident lessons. Never restate what code shows; that prose drifts and is never read.
+Docs carry only the Why: rationale, tradeoffs, invariants with their reason, incident lessons. Never restate what code shows; that prose drifts and is never read.
 - Architecture reference is allowed as a lean map: file/module, one-line role, pointers. Navigation, not narration.
 - Never narrate mechanisms, data flow, or behavior a reader gets from the code or its tests. A test pins behavior better than a paragraph.
 - Project instruction files (AGENTS.md, CLAUDE.md) are instruction-tier: conventions, invariants plus why, lean map. Feature rationale stays out unless it changes how an agent must act.

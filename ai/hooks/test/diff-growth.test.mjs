@@ -38,7 +38,7 @@ function stamp(repository, gate = "gating-reviews") {
 
 const ELSE_BRANCH = ["if (x) { a(); }", "e" + "lse { b(); }"].join(" ");
 
-test("a review stamp refuses a diff that grows a rule by any write route and judges comments only in owned code", () => {
+test("a review stamp refuses a diff that grows a rule by any write route, in every repo", () => {
   const owned = makeCommittedRepository(true);
   writeInto(owned, "new file.ts", `${ELSE_BRANCH}\n// two\n`);
   const refused = stamp(owned);
@@ -63,7 +63,7 @@ test("a review stamp refuses a diff that grows a rule by any write route and jud
   const foreign = makeCommittedRepository(false);
   writeInto(foreign, "kept.ts", "a();\n// one\n// two\n");
   const foreignComment = stamp(foreign);
-  assert.equal(foreignComment.status, 0, foreignComment.stderr);
+  assert.equal(foreignComment.status, 32, foreignComment.stderr);
   writeInto(foreign, "kept.ts", `${ELSE_BRANCH}\n`);
   assert.equal(stamp(foreign).status, 32);
 });
@@ -101,12 +101,12 @@ test("a review stamp refuses lint problems the change adds, callers in untouched
   for (const expectedText of ["BLE001", "job.py:4", "ty(invalid-assignment)"]) assert.ok(python.stderr.includes(expectedText), python.stderr);
 });
 
-test("a review stamp only advises on lint problems in foreign code", () => {
+test("a review stamp refuses lint problems in a repo the carbon unit does not own", () => {
   const foreign = makeLintedRepository(false);
   writeInto(foreign, "caller.ts", "async function send(): Promise<void> {}\nvoid send();\n");
-  const advised = stamp(foreign);
-  assert.equal(advised.status, 0, advised.stderr);
-  assert.match(advised.stderr, /LINT_ADVICE[^]*caller\.ts:2 /);
+  const refused = stamp(foreign);
+  assert.equal(refused.status, 32, refused.stderr);
+  assert.match(refused.stderr, /caller\.ts:2 /);
 });
 
 test("a repo cannot loosen, hide from, or replace the engines that judge its own change", () => {

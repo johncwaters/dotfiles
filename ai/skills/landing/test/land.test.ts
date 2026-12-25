@@ -824,7 +824,7 @@ test("a nested denylisted file is not staged through its parent directory", () =
   const repo = makeRepo("feature");
   try {
     commitFile(repo, "a.txt", "one\n");
-    writeFile(repo, "feature/index.ts", "export const x = 1;\n");
+    writeFile(repo, "feature/index.ts", "export const feature = 1;\n");
     writeFile(repo, "feature/.env.local", "SECRET=1\n");
     writeFile(repo, "feature/debug.log", "noise\n");
 

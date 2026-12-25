@@ -7,7 +7,6 @@ import { changedLineRanges, isWithinRanges } from "./check-finding-scope.mjs";
 import { readGitOutput } from "./git-probes.mjs";
 import { emitPostToolText, nearestExistingDirectory, readPayload } from "./hook-io.mjs";
 import { isLintablePath, lintFindings } from "./lint-engines.mjs";
-import { isPathOwned } from "./repo-ownership.mjs";
 
 const MAX_NOTED_FINDINGS = 8;
 const NOTE_TIMEOUT_MS = 5000;
@@ -66,22 +65,20 @@ function findingsOnChangedLines(root, editedFiles) {
     .map((finding) => [`  ${finding.path}:${finding.line} ${finding.rule} ${finding.message.split("\n")[0]}`, finding]));
 }
 
-function noteFor(root, findingByText) {
+function noteFor(findingByText) {
   if (findingByText.size === 0) return "";
   const hiddenCount = findingByText.size - MAX_NOTED_FINDINGS;
-  const notedPaths = new Set([...findingByText.values()].map((finding) => finding.path));
-  const isOwned = [...notedPaths].some((notedPath) => isPathOwned(path.join(root, notedPath)));
   return [
     "Lint notes on the lines you changed; the edit is saved:",
     ...[...findingByText.keys()].slice(0, MAX_NOTED_FINDINGS),
     ...(hiddenCount > 0 ? [`  and ${hiddenCount} more`] : []),
-    isOwned ? "The review stamp refuses the ones this change adds." : "Strong advice; this repo's own conventions win.",
+    "The review stamp refuses the ones this change adds.",
   ].join("\n");
 }
 
 function noteOrNothing(root, editedFiles) {
   try {
-    return noteFor(root, findingsOnChangedLines(root, editedFiles));
+    return noteFor(findingsOnChangedLines(root, editedFiles));
   } catch {
     return "";
   }

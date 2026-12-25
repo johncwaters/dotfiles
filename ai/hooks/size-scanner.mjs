@@ -5,8 +5,9 @@ import { pathInRepositoryOf } from "./repo-ownership.mjs";
 export const MAX_FILE_LINES = 500;
 const COMPONENT_EXTENSIONS = new Set([".astro", ".vue", ".svelte"]);
 const TEST_PATH_PATTERN = /(?:^|\/)(?:tests?|__tests__|spec|e2e)\/|[._-](?:test|spec)\.[^/]+$|(?:^|\/)(?:test_[^/]*|conftest)\.py$/;
-const GENERATED_PATH_PATTERN = /(?:^|\/)(?:generated|__generated__|vendor|dist|migrations)\/|\.(?:gen|generated|min|pb)\.[^/]+$|\.d\.[cm]?ts$|_pb2(?:_grpc)?\.py$/;
-const GENERATED_HEADER_PATTERN = /^\s*(?:\/\/|\/?\*|#|--|<!--).*(?:@generated\b|\bDO NOT EDIT\b|\bauto-?generated\b)/im;
+const GENERATED_PATH_PATTERN = /(?:^|\/)(?:generated|__generated__|vendor|dist)\/|\.(?:gen|generated|min|pb)\.[^/]+$|\.d\.[cm]?ts$|_pb2(?:_grpc)?\.py$/;
+const MIGRATION_PATH_PATTERN = /(?:^|\/)migrations\//;
+const GENERATED_HEADER_PATTERN = /^\s*(?:\/\/|\/?\*|#|--|<!--).*(?:@generated\b|\bDO NOT EDIT\b|\bauto-?generated\b(?: (?:by|from|file|code|using|via|with)\b|[.!:;,)]|\s*(?:\*\/|-->)?\s*$))/im;
 const HEADER_LINES = 5;
 
 export function isTestPath(filePath) {
@@ -14,7 +15,11 @@ export function isTestPath(filePath) {
 }
 
 function hasSizeExemptName(filePath) {
-  return isTestPath(filePath) || GENERATED_PATH_PATTERN.test(filePath);
+  return isTestPath(filePath) || GENERATED_PATH_PATTERN.test(filePath) || MIGRATION_PATH_PATTERN.test(filePath);
+}
+
+export function isGeneratedPath(filePath) {
+  return GENERATED_PATH_PATTERN.test(filePath) && GENERATED_PATH_PATTERN.test(pathInRepositoryOf(filePath));
 }
 
 export function isSizeExemptPath(filePath) {

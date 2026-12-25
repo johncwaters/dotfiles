@@ -92,7 +92,7 @@ export function agyStep(stepIndex, type, content, toolCalls = [], status = "DONE
 
 function assertRuleWasReached(ruleTitle, denialReason) {
   const askedIndex = GROWTH_RULES.findIndex((rule) => rule.title === ruleTitle);
-  const isStoppedBefore = GROWTH_RULES[askedIndex].isOwnedOnly
+  const isStoppedBefore = GROWTH_RULES[askedIndex].isJudgedAlone
     && GROWTH_RULES.slice(0, askedIndex).some((rule) => denialReason.includes(`${rule.title} blocked`));
   if (isStoppedBefore) throw new Error(`an earlier rule denied before ${ruleTitle} ran: ${denialReason}`);
 }

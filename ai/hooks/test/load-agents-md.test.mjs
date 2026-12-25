@@ -354,6 +354,6 @@ test("Codex session start carries the ownership line but no AGENTS.md, which Cod
 
 test("session start names an owned repo, a foreign repo, and the owned paths inside a foreign monorepo", () => {
   assert.match(sessionStartInCloneOf("git@github.com:me/project.git"), /^Repo ownership: owned by the carbon unit\./);
-  assert.match(sessionStartInCloneOf("https://github.com/other/project.git"), /^Repo ownership: foreign, owned by another team: no repo-level enforcement.*code_style rules still bind/);
+  assert.match(sessionStartInCloneOf("https://github.com/other/project.git"), /^Repo ownership: foreign, owned by another team: no lint adoption.*every coding rule still refuse what you add/);
   assert.match(sessionStartInCloneOf("https://github.com/team/mono.git"), /^Repo ownership: foreign except apps\/mine\/\*\*, which the carbon unit owns/);
 });

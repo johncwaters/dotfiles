@@ -94,10 +94,10 @@ test("a file the recursion scan cannot read, or a parser that cannot load, leave
   assert.match(noteAfter(claudeEdit, [], { npm_config_prefix: brokenPrefix }).hookSpecificOutput.additionalContext, /save\.ts:3 typescript\(no-floating-promises\)/);
 });
 
-test("a foreign repo gets the note as advice, and a clean edit gets none", () => {
+test("a repo the carbon unit does not own gets the same note, and a clean edit gets none", () => {
   const emptyListPath = path.join(ownedRepository, "no-owned-repos.txt");
   fs.writeFileSync(emptyListPath, "");
-  assert.match(noteAfter(claudeEdit, [], { DOTFILES_OWNED_REPOS_FILE: emptyListPath }).hookSpecificOutput.additionalContext, /Strong advice/);
+  assert.match(noteAfter(claudeEdit, [], { DOTFILES_OWNED_REPOS_FILE: emptyListPath }).hookSpecificOutput.additionalContext, /The review stamp refuses/);
   const cleanPath = path.join(ownedRepository, "clean.ts");
   fs.writeFileSync(cleanPath, "export const limit = 1;\n");
   assert.equal(noteAfter({ ...claudeEdit, tool_input: { file_path: cleanPath } }), null);

@@ -1,9 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { replayEdits } from "./edit-replay.mjs";
-import { commentLinesOnlyInAfter } from "./comment-scanner.mjs";
 import { fileChangesOf } from "./agent-payload.mjs";
-import { growthReasonLines, GROWTH_RULES, isRuleInScope } from "./growth-rules.mjs";
+import { growthBetween, growthReasonLines, GROWTH_RULES } from "./growth-rules.mjs";
 import { allow, denyPreToolUse, readPayload } from "./hook-io.mjs";
 import { fileFormatDenials } from "./validate-file.mjs";
 
@@ -16,20 +15,11 @@ function readBaseline(filePath) {
   }
 }
 
-function compareDocuments(before, after, syntax, scanLines) {
-  const beforeLines = scanLines(before, syntax);
-  const afterLines = scanLines(after, syntax);
-  return {
-    added: afterLines.length - beforeLines.length,
-    samples: commentLinesOnlyInAfter(beforeLines, afterLines),
-  };
-}
-
-function judgeWrite(toolInput, syntax, scanLines) {
+function judgeWrite(toolInput, syntax, rule) {
   const before = readBaseline(toolInput.baseline_path ?? toolInput.file_path);
   if (before === null) return null;
   const content = typeof toolInput.content === "string" ? toolInput.content : "";
-  return compareDocuments(before, content, syntax, scanLines);
+  return growthBetween(rule, syntax, before, content);
 }
 
 function editsOf(toolInput) {
@@ -37,13 +27,13 @@ function editsOf(toolInput) {
   return edits.filter((edit) => edit && typeof edit === "object");
 }
 
-function judgeFragments(edits, syntax, scanLines) {
+function judgeFragments(edits, syntax, rule) {
   let added = 0;
   const samples = [];
   for (const edit of edits) {
     const oldString = typeof edit.old_string === "string" ? edit.old_string : "";
     const newString = typeof edit.new_string === "string" ? edit.new_string : "";
-    const fragment = compareDocuments(oldString, newString, syntax, scanLines);
+    const fragment = growthBetween(rule, syntax, oldString, newString);
     added += fragment.added;
     samples.push(...fragment.samples);
   }
@@ -60,16 +50,16 @@ function samplesSuppliedByCall(toolInput, samples) {
   return samples.filter((line) => supplied.includes(line));
 }
 
-function judgeEdits(toolInput, syntax, scanLines) {
+function judgeEdits(toolInput, syntax, rule) {
   const edits = editsOf(toolInput);
   const baseline = readBaseline(toolInput.file_path);
   if (baseline === null) return null;
   if (baseline === "" || edits.some((edit) => typeof edit.old_string !== "string" || edit.old_string === "")) {
-    return judgeFragments(edits, syntax, scanLines);
+    return judgeFragments(edits, syntax, rule);
   }
   const replay = replayEdits({ edits }, toolInput.file_path, { shouldFlagUnmatchedReplaceAll: false });
-  if (replay.hasUnmatchedOldString) return judgeFragments(edits, syntax, scanLines);
-  return compareDocuments(baseline, replay.content, syntax, scanLines);
+  if (replay.hasUnmatchedOldString) return judgeFragments(edits, syntax, rule);
+  return growthBetween(rule, syntax, baseline, replay.content);
 }
 
 function hasValidEditStrings(edit) {
@@ -85,10 +75,10 @@ function isJudgeableChange(change) {
   return Array.isArray(toolInput.edits) && toolInput.edits.every(hasValidEditStrings);
 }
 
-function judgeChange(change, syntax, scanLines) {
+function judgeChange(change, syntax, rule) {
   const toolInput = change.tool_input;
-  if (change.tool_name === "Write") return judgeWrite(toolInput, syntax, scanLines);
-  return judgeEdits(toolInput, syntax, scanLines) ?? judgeFragments(editsOf(toolInput), syntax, scanLines);
+  if (change.tool_name === "Write") return judgeWrite(toolInput, syntax, rule);
+  return judgeEdits(toolInput, syntax, rule) ?? judgeFragments(editsOf(toolInput), syntax, rule);
 }
 
 function ruleDenial(rule, changes) {
@@ -100,8 +90,8 @@ function ruleDenial(rule, changes) {
     const filePath = change.tool_input.file_path;
     const syntax = rule.syntaxFor(filePath);
     if (!syntax) continue;
-    const judgement = judgeChange(change, syntax, rule.scanLines);
-    if (!judgement || judgement.added <= 0 || !isRuleInScope(rule, filePath)) continue;
+    const judgement = judgeChange(change, syntax, rule);
+    if (!judgement || judgement.added <= 0) continue;
     addedCount += judgement.added;
     firstGrowingPath ||= filePath;
     samples.push(...(rule.hasMeasuredSamples ? judgement.samples : samplesSuppliedByCall(change.tool_input, judgement.samples)));
@@ -145,8 +135,8 @@ try {
   const payload = readPayload();
   if (!payload || typeof payload !== "object") allow();
   const changes = fileChangesOf(payload);
-  denyAny(GROWTH_RULES.filter((rule) => !rule.isOwnedOnly).flatMap((rule) => ruleDenialOrNone(rule, changes)));
-  for (const ownedOnlyRule of GROWTH_RULES.filter((rule) => rule.isOwnedOnly)) denyAny(ruleDenialOrNone(ownedOnlyRule, changes));
+  denyAny(GROWTH_RULES.filter((rule) => !rule.isJudgedAlone).flatMap((rule) => ruleDenialOrNone(rule, changes)));
+  for (const slowRule of GROWTH_RULES.filter((rule) => rule.isJudgedAlone)) denyAny(ruleDenialOrNone(slowRule, changes));
   const specJudgement = await specGraphJudgement(changes);
   denyAny([...denialsOrNone(() => fileFormatDenials(changes)), ...specJudgement.denials]);
   if (specJudgement.hasLoadFailed) process.exit(1);
