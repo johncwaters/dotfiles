@@ -27,6 +27,7 @@ const YAML = commentLanguage([VERSION_OF_PINNED_HASH, HASH_COMMENT, WRAPPED_YAML
 const TOML = commentLanguage([TOML_BLOCK, String.raw`(?<comment>#[^\n]*)`, DOUBLE_QUOTED, SINGLE_QUOTED]);
 const MAKE = commentLanguage([TARGET_HELP, String.raw`\\#`, HASH_COMMENT, DOUBLE_QUOTED, SINGLE_QUOTED]);
 const DOCKER = commentLanguage([LINE_START_HASH]);
+const IGNORE_FILE = commentLanguage([String.raw`(?<comment>(?<=^|\n)#[^\n]*)`]);
 const JSONC = commentLanguage([DOUBLE_QUOTED, ESCAPED_SINGLE_QUOTED, SLASH_COMMENT]);
 const NESTED_STYLE = commentLanguage([STYLE_URL, DOUBLE_QUOTED, SINGLE_QUOTED, SLASH_COMMENT]);
 
@@ -35,6 +36,7 @@ const LANGUAGE_BY_NAME_PATTERN = [
   [/\.toml$/, TOML],
   [MAKEFILE_NAME_RE, MAKE],
   [DOCKERFILE_NAME_RE, DOCKER],
+  [/^\.\w*ignore$|\.dockerignore$/, IGNORE_FILE],
   [/(?:\.jsonc|\.json5|^[jt]sconfig(?:\.[\w-]+)*\.json)$/, JSONC],
   [/\.(?:scss|less)$/, NESTED_STYLE],
 ];
@@ -54,14 +56,20 @@ function blockScalarIndentOf(line) {
   return lead.includes("-") ? lead.lastIndexOf("-") : lead.length - 1;
 }
 
-function withoutBlockScalars(source) {
+export function yamlLinesOf(source) {
+  let scalarHeader = null;
   let scalarIndent = null;
   return source.split("\n").map((line) => {
     const isInScalar = scalarIndent !== null && (line.trim() === "" || line.search(/\S/) > scalarIndent);
-    if (isInScalar) return " ".repeat(line.length);
+    if (isInScalar) return { line, scalarHeader };
     scalarIndent = blockScalarIndentOf(line);
-    return line;
-  }).join("\n");
+    scalarHeader = line;
+    return { line, scalarHeader: null };
+  });
+}
+
+function withoutBlockScalars(source) {
+  return yamlLinesOf(source).map(({ line, scalarHeader }) => (scalarHeader === null ? line : " ".repeat(line.length))).join("\n");
 }
 
 function withoutHeredocs(source) {

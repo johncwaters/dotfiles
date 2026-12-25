@@ -1,5 +1,6 @@
 import { languageOf, maskNonCode, shownLineAt } from "./code-lexer.mjs";
 import { extensionOf } from "./judged-code.mjs";
+import { runStepsIn } from "./run-steps.mjs";
 import { hasGeneratedHeader, isGeneratedPath } from "./size-scanner.mjs";
 
 const LONGEST_ARGUMENTS = 600;
@@ -16,6 +17,9 @@ const PARAMETER_LIST_RE = /\(([^()]{0,400})\)(?=[^(){}=;\n]{0,80}(?:=>|\{|:[ \t]
 const PROMISE_OPENING_RE = /\bnew\s+Promise(?:<[^()]{0,80}>)?$/;
 const EXECUTOR_RESOLVER_RE = /^\s*(?:async\s+)?(?:function\b\s*)?\(?\s*([\w$]+)/;
 const CLOCK_RE = /\b(?:Date|performance|DateTime|Instant|SystemTime|Clock)(?:\.|::)now\(|\bnew\s+Date\(\s*\)|\bprocess\.hrtime\b|\b(?:time|loop)\.time(?:_ns)?\(|\b(?:monotonic|perf_counter)(?:_ns)?\(|\b(?:datetime|timezone)\.(?:now|utcnow)\(|\btime\.(?:Now|Since|Until)\(|\.elapsed(?:\(|Milliseconds|Microseconds)|\b(?:EPOCH)?SECONDS\b|\bdate\s+(?:-u\s+)?["'_]?\+/;
+const SHELL_ASSIGNMENT_RE = /^[ \t]*(?:(?:readonly|local|declare -\w+)[ \t]+)?(?<name>[A-Z_][A-Z0-9_]*)=(?<number>["']?\.?\d)?/gm;
+const RUBY_TEXT_RE = /^=begin\b[^]*?(?:^=end\b|(?![^]))|^__END__$[^]*/gm;
+const UNFINISHED_LENGTH_RE = /[-+*/%,.([{|&<>=?:\\]$/;
 const SHELL_LENGTH_RE = /^["']?(?:(?<number>\d*\.?\d+)[smhd]?|\$\{?(?<variable>[A-Z_][A-Z0-9_]*)\}?)["']?(?=[\s;&|)]|$)/;
 
 const parenthesisedHeader = (code, start) => {
@@ -42,9 +46,12 @@ const SCRIPT = {
   isTimerAllowed: isComputedWait,
 };
 const SHELL = { hasShellSleeps: true, loops: /(?<![\w$-])(?:while|until|for)(?=[ \t])/g, headerAt: shellHeader };
+const RUN_STEPS = { ...SHELL, language: languageOf("step.sh"), sourcesIn: runStepsIn };
 const RULES_BY_EXTENSION = new Map([
   ...[".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"].map((extension) => [extension, SCRIPT]),
   ...[".sh", ".bash", ".zsh"].map((extension) => [extension, SHELL]),
+  ...[".yml", ".yaml"].map((extension) => [extension, RUN_STEPS]),
+  [".rb", { sourcesIn: (text) => [text.replace(RUBY_TEXT_RE, "")], sleeps: /(?<![\w.:@$/]|%\w?[([{|<]|\bdef\s)(?:Kernel(?:\.|::))?sleep(?:\(|[ \t]+(?<bareLength>(?:\.?\d|[A-Z(])(?:[^\n;#}](?!(?:if|unless|while|until|end|and|or|rescue)\b))*))/g }],
   [".py", { timers: /\bthreading\.Timer\(|\.call_(?:later|at)\(/g, importedTimers: /(?<![\w.])Timer\(/g, timerImport: /^[ \t]*from[ \t]+threading[ \t]+import\b[^\n]*\bTimer\b/m, sleeps: /(?<!\bdef\s)\bsleep\(/g, loops: /\bwhile\b/g, headerAt: headerUntil(":") }],
   [".rs", { timers: /\btime::interval(?:_at)?\(|(?<![\w.:])interval(?:_at)?\((?=\s*(?:\w+::)*Duration::)/g, sleeps: /(?<!\bfn\s)\bsleep(?:_until)?\(/g, loops: /\bwhile\b/g, headerAt: headerUntil("{") }],
   [".go", { timers: /\btime\.(?:AfterFunc|NewTicker|Tick)\(/g, sleeps: /\btime\.Sleep\(|(?<=(?:^|[{;])[ \t]{0,40})<-time\.After\(/gm, loops: /\bfor\b/g, headerAt: headerUntil("{") }],
@@ -128,14 +135,22 @@ function isRefusedTimer(code, call, { isTimerAllowed }, constantNames) {
 function isConstantSleep(code, { index, 0: call, groups }, constantNames) {
   const wordsBefore = code.slice(Math.max(0, index - LONGEST_WORDS_BEFORE), index);
   if (groups?.delay && !/(?:\bawait\s|\breturn\s|=>|[[,])\s*(?:\w+\.)?$/.test(wordsBefore)) return false;
-  const length = argumentsAt(code, index + call.length)?.parts[0] ?? "";
+  const length = groups?.bareLength?.trim() ?? argumentsAt(code, index + call.length)?.parts[0] ?? "";
+  if (UNFINISHED_LENGTH_RE.test(length)) return false;
   return length !== "" && !ZERO_LENGTH_RE.test(length) && isFixedLength(length, constantNames);
 }
 
-function isConstantShellSleep(source, { index, 0: call }) {
+function numericShellVariablesIn(source) {
+  const assignments = [...source.matchAll(SHELL_ASSIGNMENT_RE)].map(({ groups }) => groups);
+  const names = new Set(assignments.map(({ name }) => name));
+  for (const { name, number } of assignments) if (number === undefined) names.delete(name);
+  return names;
+}
+
+function isConstantShellSleep(source, { index, 0: call }, numericVariables) {
   const { number, variable } = SHELL_LENGTH_RE.exec(source.slice(index + call.length, index + call.length + LONGEST_WORDS_BEFORE))?.groups ?? {};
   if (number !== undefined) return Number(number) > 0;
-  return variable !== undefined && new RegExp(String.raw`^[ \t]*(?:(?:readonly|local|declare -\w+)[ \t]+)?${variable}=["']?\.?\d`, "m").test(source);
+  return numericVariables.has(variable);
 }
 
 function readsClock(text, { index, 0: keyword }, headerAt) {
@@ -148,21 +163,27 @@ function readsClock(text, { index, 0: keyword }, headerAt) {
 
 export function timerSyntaxFor(filePath) {
   const rules = RULES_BY_EXTENSION.get(extensionOf(filePath));
-  return rules && !isGeneratedPath(filePath) ? { ...rules, language: languageOf(filePath) } : null;
+  return rules && !isGeneratedPath(filePath) ? { language: languageOf(filePath), ...rules } : null;
 }
 
-export function scanTimerLines(content, syntax) {
-  const source = String(content);
-  if (hasGeneratedHeader(source)) return [];
+function timerLinesOf(text, syntax) {
+  const source = syntax.hasShellSleeps ? text.replaceAll("\\\n", "  ") : text;
   const code = maskNonCode(source, syntax.language);
   const constantNames = constantNamesIn(code);
   const matchesOf = (pattern) => (pattern ? [...code.matchAll(pattern)] : []);
   const importedTimers = syntax.timerImport?.test(code) ? matchesOf(syntax.importedTimers) : [];
   const timers = [...matchesOf(syntax.timers), ...importedTimers].filter((call) => isRefusedTimer(code, call, syntax, constantNames));
   const sleeps = matchesOf(syntax.sleeps).filter((call) => isConstantSleep(code, call, constantNames));
-  const shellSleeps = syntax.hasShellSleeps ? matchesOf(SHELL_SLEEP_RE).filter((call) => isConstantShellSleep(source, call)) : [];
+  const numericVariables = syntax.hasShellSleeps ? numericShellVariablesIn(source) : new Set();
+  const shellSleeps = syntax.hasShellSleeps ? matchesOf(SHELL_SLEEP_RE).filter((call) => isConstantShellSleep(source, call, numericVariables)) : [];
   const clockLoops = matchesOf(syntax.loops).filter((loop) => readsClock(syntax.hasShellSleeps ? source : code, loop, syntax.headerAt));
   return [...timers, ...sleeps, ...shellSleeps, ...clockLoops]
     .sort((first, second) => first.index - second.index)
     .map(({ index }) => shownLineAt(source, index));
+}
+
+export function scanTimerLines(content, syntax) {
+  const text = String(content);
+  if (hasGeneratedHeader(text)) return [];
+  return (syntax.sourcesIn?.(text) ?? [text]).flatMap((source) => timerLinesOf(source, syntax));
 }

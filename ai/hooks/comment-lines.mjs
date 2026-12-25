@@ -39,6 +39,7 @@ const TOOL_DIRECTIVES = [
   [ANY_EXTENSION, /^#[ \t]*-\*- coding: [\w-]+ -\*-$/],
   [ANY_EXTENSION, /^#[ \t]*(?:shellcheck (?:source|shell|source-path)=\S+|yaml-language-server: \$schema=\S+)$/],
   [ANY_EXTENSION, /^#cloud-config$/],
+  [/^\.gcloudignore$/, /^#!include:\S+$/],
   [ANY_EXTENSION, /^#[ \t]*(?:renovate: \w+=\S.*|:schema \S+)$/],
   [DOCKERFILE_NAME_RE, /^#[ \t]*(?:syntax|escape|check)[ \t]*=[ \t]*\S+$/i],
   [MAKEFILE_NAME_RE, /^##@[ \t]*\S.*$/],
