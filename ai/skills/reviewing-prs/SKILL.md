@@ -18,13 +18,18 @@ No file edits, no fixes, no checkout, and no `git` write beyond the fetch in Ste
 node ${CLAUDE_SKILL_DIR}/scripts/pull-request.mjs resolve [<number or URL>] --repo <clone>
 ```
 
-Given a number or URL and no finished review, invoke `/reviewing-code` in the same message, naming the PR and clone: its instructions load meanwhile, and its work waits for what `resolve` prints. With no number, `resolve` runs alone on the current branch's PR, since there may be none.
+Given a number or URL and no finished review, send these in the same message, since their work only waits for what `resolve` prints:
+
+- `/reviewing-code`, naming the PR and clone
+- with no Workflow tool and no mapping for one, a read of `~/.claude/workflows/qa-swarm.js`, which its Step 2 then needs
+
+With no number, `resolve` runs alone on the current branch's PR, since there may be none.
 
 No PR found: say so and stop, leaving local changes unreviewed. On any other failure, start no review until `resolve` succeeds.
 
 ## Step 2: Review
 
-Follow `/reviewing-code`, invoked now if Step 1 did not, on `baseSha` (the merge base, so later commits on the base stay out), `headSha`, the repo path, and the changed files. Its context is the PR's title, body, author, and target branch verbatim, the only record of the change's intent.
+Follow `/reviewing-code`, invoked now if Step 1 did not, on `baseSha` (the merge base, so later commits on the base stay out), `headSha`, the repo path, and the changed files. The `ruleLanes:` JSON is its Step 2 router's output for this range, so go straight to the lanes; run the router only when that line says `none` or all lanes are asked for. Its context is the PR's title, body, author, and target branch verbatim, the only record of the change's intent.
 
 `VERDICT: FAILED`: run it once more, since the usual cause is a dead lane process. Failing twice, report the failure and post nothing: a partial review posted as complete misstates how much was looked at.
 
@@ -67,4 +72,4 @@ Posted: <yes, as APPROVE or COMMENT, N inline + M in review body, link | no, rev
 
 ## Scripts
 
-- `scripts/pull-request.mjs`: fetches, checks anchors, lints, and builds the JSON, so none of that needs a second look.
+- `scripts/pull-request.mjs`: fetches, routes lanes, checks anchors, lints, and builds the JSON, so none of that needs a second look.

@@ -12,9 +12,21 @@ const APPROVING_VERDICTS = VERDICTS.slice(0, 2);
 const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "NIT"];
 const DISPOSITIONS = ["ACTIONABLE", "NIT", "AMBIGUOUS"];
 const DRAFT_LINTER = fileURLToPath(new URL("../../writing-in-voice/scripts/lint-draft.mjs", import.meta.url));
+const LANE_ROUTER = fileURLToPath(new URL("../../reviewing-code/scripts/route-lanes.mjs", import.meta.url));
+const MAX_PRINTED_DIFF_BYTES = 8000;
 
 const run = (program, programArguments, cwd) => execFileSync(program, programArguments, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28 }).trim();
 const writeJson = (filePath, value) => fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`);
+
+function ruleLanesLine(range, repoPath, changedPaths) {
+  const routed = spawnSync(process.execPath, [LANE_ROUTER, "--review-cmd", `git diff ${range}`, "--repo", repoPath, "--", ...changedPaths.split("\n").filter(Boolean)], { encoding: "utf8", maxBuffer: 1 << 28 });
+  return routed.status === 0 ? `ruleLanes: ${routed.stdout.trim()}` : "ruleLanes: none, the router failed here";
+}
+
+function printableDiff(range, repoPath) {
+  const shown = spawnSync("git", ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", range], { cwd: repoPath, encoding: "utf8", maxBuffer: MAX_PRINTED_DIFF_BYTES });
+  return shown.status === 0 && !shown.error ? `diff:\n${shown.stdout}` : `diff: not printed, over ${MAX_PRINTED_DIFF_BYTES} bytes or unreadable`;
+}
 
 function resolvePullRequest(requested, repoPath) {
   const fields = "number,url,title,body,baseRefName,headRefOid,author,isDraft";
@@ -32,7 +44,7 @@ function resolvePullRequest(requested, repoPath) {
   const pullFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), `pr-${number}-`)), "pull.json");
   const pull = { number, url, title, body, author: viewed.author.login, isOwn, isDraft, base, baseSha, headSha, repoPath, pullFile };
   writeJson(pullFile, pull);
-  console.log(`${JSON.stringify(pull, null, 2)}\n${diffTotals}\nchanged files:\n${changedPaths}`);
+  console.log(`${JSON.stringify(pull, null, 2)}\n${diffTotals}\n${ruleLanesLine(range, repoPath, changedPaths)}\nchanged files:\n${changedPaths}\n${printableDiff(range, repoPath)}`);
 }
 
 function headerField(reviewText, name) {

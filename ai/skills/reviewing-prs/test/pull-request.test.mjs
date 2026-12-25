@@ -39,6 +39,7 @@ function publishPullRequest(context) {
   const resolve = (viewer) => {
     const resolved = runScript(viewer, "resolve", "7", "--repo", clone);
     assert.equal(resolved.status, 0, resolved.stderr);
+    assert.match(resolved.stdout, /^ruleLanes: \{"lanes":\["code"\],[\s\S]*^diff:\n[\s\S]*^\+three$/m);
     return JSON.parse(resolved.stdout.split("\n2 files changed")[0]);
   };
   const draft = (pull, reviewText, degraded = "none") => {
