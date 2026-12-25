@@ -115,6 +115,12 @@ export function askPreToolUse(reason) {
   decidePreToolUse("ask", reason);
 }
 
+export function denyPermissionRequest(message) {
+  hookDecision = "deny";
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message } } }));
+  process.exit(0);
+}
+
 export function emitPostToolText(text, { result: toolOutput }) {
   if (payloadAgent === "agy") {
     const canAppend = text !== "" && typeof toolOutput === "string";
