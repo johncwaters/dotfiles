@@ -128,8 +128,7 @@ test("a review stamp refuses a change that closes a short import circle, and pas
   writeInto(foreign, "tsconfig.json", tsconfigWith("@"));
   writeInto(foreign, "app/deck.ts", "export type Deck = string[];\nexport const deckSize = (): number => 60;\n");
   writeInto(foreign, "app/(shop)/card.ts", "import { deckSize } from \"@/deck\";\nexport type Card = string;\nexport const cardCount = (): number => deckSize();\n");
-  runGit(foreign, ["add", "."]);
-  runGit(foreign, ["commit", "-qm", "cards"]);
+  commitAll(foreign);
   writeInto(foreign, "app/deck.ts", "import { Card } from \"./(shop)/card\";\nexport type Deck = Card[];\nexport const deckSize = (): number => 60;\n");
   const typesOnly = stamp(foreign);
   assert.equal(typesOnly.status, 0, typesOnly.stderr);
@@ -140,8 +139,7 @@ test("a review stamp refuses a change that closes a short import circle, and pas
   assert.equal(circular.status, 32, circular.stderr);
   assert.match(circular.stderr, /1 net-new house\(no-import-circle\)\n {2}app\/deck\.ts:1 app\/\(shop\)\/card\.ts and app\/deck\.ts and app\/shop\.ts import each other/);
 
-  runGit(foreign, ["add", "."]);
-  runGit(foreign, ["commit", "-qm", "circle"]);
+  commitAll(foreign);
   writeInto(foreign, "tsconfig.json", tsconfigWith("~"));
   writeInto(foreign, "app/deck.ts", "export { isFull } from \"~/shop\";\nexport const deckSize = (): number => 60;\n");
   writeInto(foreign, "app/(shop)/card.ts", "import { deckSize } from \"~/deck\";\nexport type Card = string;\nexport const cardCount = (): number => deckSize();\n");
