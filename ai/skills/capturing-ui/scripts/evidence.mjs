@@ -235,10 +235,37 @@ function printGridMarkdown(flags) {
     console.log(renderGridMarkdown(flags.area, urlsByStem, flags.heading))
 }
 
+const helpText = `evidence.mjs <command> [options], where <command> is one of:
+
+grid      --url --selector --state before|after --area <slug> --out <dir>
+          Shoots the first match of --selector four times, narrow (640px) and wide (1440px) in both themes, each in
+          a fresh context, cut without a warning to 860px of height, as <state>-<area>-<light|dark>-<narrow|wide>.png, and prints {"consoleErrors": [...]}.
+gif       --url --selector --target --out <file>.gif, into an existing directory
+          Rests, hovers --target, clicks it, leaves; writes <file>-frame8.png, -frame20.png and -frame30.png beside it.
+          Optional: --mode light|dark (light), --width <px> (1100).
+sheet     --dir <dir> [--title <text>]
+          Writes <dir>/preview.html: each area's before/after pairs, missing shots named, other PNGs and GIFs below.
+markdown  --uploaded <file> --area <slug> [--heading <text>]
+          Prints the before/after table, four rows with pictures at width 300. --uploaded holds one
+          ![<shot name without .png>](<url>) per shot; a missing one is an error.
+
+grid and gif also take:
+  --local-storage '<json object>'  set before the page loads; {mode} becomes light or dark
+  --dismiss '<selector>'           clicks the first match, if any, before the shot
+  --hydration-ms <ms>              longest wait for the page to go quiet (9000)
+  --padding <px>                   space kept around the selector (grid 24, gif 90)
+
+A selector that is not visible fails the run. Runs in the installed Google Chrome. A Linux machine that has none needs
+chrome-headless-shell, from: npx playwright-core install --only-shell chromium`
+
 const commands = { grid: captureGrid, gif: recordGif, sheet: writeContactSheet, markdown: printGridMarkdown }
 
 if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
     const [commandName, ...rest] = process.argv.slice(2)
+    if (commandName === '--help' || rest.includes('--help')) {
+        console.log(helpText)
+        process.exit(0)
+    }
     const command = commands[commandName]
     if (!command) {
         console.error(`usage: evidence.mjs <${Object.keys(commands).join('|')}> --flag value ...`)

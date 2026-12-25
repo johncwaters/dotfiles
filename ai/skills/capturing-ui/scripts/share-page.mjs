@@ -135,7 +135,20 @@ function parseSharePageArguments(argumentList) {
     return flags
 }
 
+const helpText = `usage: share-page.mjs --clip <file.mp4> --captions <file.json> --title <name> --out <file.html>
+
+captions  [{ "label": "<shown heading>", "text": "<copied text>" }, ...], 1 to ${maxCaptionCount} entries, each its own copy block
+out       its directory is created; an existing page is replaced
+
+The page embeds the whole clip, plays it muted, and saves it under its own file name through the Artifact downloads
+capability; without that capability Save stays disabled and says so. Copy falls back to selecting the text.
+A page over ${maxSharePageBytes} bytes is refused. Prints the written path and size.`
+
 function main() {
+    if (process.argv.includes('--help')) {
+        console.log(helpText)
+        return
+    }
     const flags = parseSharePageArguments(process.argv.slice(2))
     const page = buildSharePage({
         title: flags.title,

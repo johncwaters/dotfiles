@@ -8,7 +8,7 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { getPlacement, isNonemptyString, resolveInsideProjectRoot, writeFileRefusingSymlink } from '../../../lib/capture-files.mjs'
+import { getPlacement, isNonemptyString, placements, resolveInsideProjectRoot, writeFileRefusingSymlink } from '../../../lib/capture-files.mjs'
 import { launchCaptureBrowser } from '../../../lib/headless-chrome.mjs'
 
 const defaultFramesPerSecond = 60
@@ -290,6 +290,23 @@ async function recordClip(manifestPath) {
     return { outputPath, frameCount: frames.length, seconds: frames.length / manifest.framesPerSecond, bytes: statSync(outputPath).size, reviewFramePaths }
 }
 
+const helpText = `usage: record-clip.mjs --manifest <clip.json>
+
+clip.json, its paths relative to its own directory and inside the project:
+  harness          directory with an index.html, served as the site root on loopback; symlinked files work
+  placement        ${Object.keys(placements).join(', ')}
+  cssWidth         viewport width in CSS px; must give the placement a whole CSS height
+  out              path ending in .mp4; an existing clip is replaced
+  framesPerSecond  optional, 1 to 60 (${defaultFramesPerSecond})
+  scenes           [{ "run": "<expression>", "durationMs": <integer> }, ...]
+
+Scenes share one page, in order. run is evaluated at its scene's first frame and not awaited. Page timers follow clip
+time. A page error, a failed request or a font that does not load fails the recording.
+There is no pointer. An animation already seen running plays on through pause(), animation-play-state: paused or a
+:hover rule. One paused before its first frame is captured stays held at its currentTime.
+The manifest is checked before the browser loads, so a run without Chrome still reports manifest mistakes.
+Writes an H.264 MP4 and <out>.scene-<n>.png, each scene's middle frame. Uses installed Google Chrome, else Playwright's Chromium.`
+
 function parseRecordArguments(argumentList) {
     const usage = 'usage: node record-clip.mjs --manifest <path>'
     let parsedArguments
@@ -303,6 +320,10 @@ function parseRecordArguments(argumentList) {
 }
 
 async function main() {
+    if (process.argv.includes('--help')) {
+        console.log(helpText)
+        return
+    }
     const flags = parseRecordArguments(process.argv.slice(2))
     const clip = await recordClip(flags.manifest)
     console.log(`wrote ${clip.outputPath}: ${clip.frameCount} frames, ${clip.seconds.toFixed(1)}s, ${clip.bytes} bytes`)
