@@ -56,7 +56,7 @@ Skip only for trivial one-liners with no plausible prior art.
 </reuse_before_create>
 
 <code_style_no_else>
-No `else` statements in any language or context: use early returns, guard clauses, lookup maps, or `switch` with early returns; ternaries and exhaustive pattern-match arms are the only exceptions. Refactor every `else` on lines your change touches.
+No `else` in any language or context: use early returns, guard clauses, lookup maps, or `switch` with early returns; only ternaries and exhaustive pattern-match arms are exempt. Refactor every `else` on lines you touch.
 </code_style_no_else>
 
 <code_style_no_use_effect>
