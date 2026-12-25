@@ -5,12 +5,12 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { escapeHtml, findProjectRoot, getPlacement, isNonemptyString, placements, resolveInsideProjectRoot, writeFileRefusingSymlink } from '../../../lib/capture-files.mjs'
 import { launchCaptureBrowser } from '../../../lib/headless-chrome.mjs'
-import { checkManifest } from './check-manifest.mjs'
-import { fitCopy } from './fit-copy.mjs'
-import { isRecord, maxCodeLines, readCodeSlot, readTemplateKind, validateBrand, validateManifest } from './manifest-rules.mjs'
+import { checkManifest } from './lib/check-manifest.mjs'
+import { fitCopy } from './lib/fit-copy.mjs'
+import { isRecord, maxCodeLines, readCodeSlot, readTemplateKind, validateBrand, validateManifest } from './lib/manifest-rules.mjs'
 
 export { findProjectRoot, getPlacement, placements, resolveInsideProjectRoot }
-export { chartRefusedSlots, chartWordCaps, maxCodeLines, readCodeSlot, readTemplateKind, templateKinds, validateBrand, validateManifest } from './manifest-rules.mjs'
+export { chartRefusedSlots, chartWordCaps, maxCodeLines, readCodeSlot, readTemplateKind, templateKinds, validateBrand, validateManifest } from './lib/manifest-rules.mjs'
 
 async function launchBrowser() {
     const { chromium } = await import('playwright-core')

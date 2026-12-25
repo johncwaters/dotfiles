@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { getPlacement, resolveInsideProjectRoot } from '../../../lib/capture-files.mjs'
+import { getPlacement, resolveInsideProjectRoot } from '../../../../lib/capture-files.mjs'
 import { isRecord, readCodeSlot, validateBrand } from './manifest-rules.mjs'
-import { buildCssVariables, getRenderScale, isVectorImageSource, maxImageUpscale, parsePngSize, readManifest, resolveAssetUrl } from './render.mjs'
+import { buildCssVariables, getRenderScale, isVectorImageSource, maxImageUpscale, parsePngSize, readManifest, resolveAssetUrl } from '../render.mjs'
 
 function readOrRefuse(refusals, label, read) {
     try {

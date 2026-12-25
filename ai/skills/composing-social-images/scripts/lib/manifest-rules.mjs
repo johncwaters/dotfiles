@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { basename, relative, sep } from 'node:path'
-import { findProjectRoot, isGitWorktreeRoot, isLocalPath, isNonemptyString, placements, resolveInsideProjectRoot } from '../../../lib/capture-files.mjs'
+import { findProjectRoot, isGitWorktreeRoot, isLocalPath, isNonemptyString, placements, resolveInsideProjectRoot } from '../../../../lib/capture-files.mjs'
 
 export function isRecord(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
