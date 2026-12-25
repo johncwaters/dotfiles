@@ -65,7 +65,7 @@ Never write `useEffect` or `useLayoutEffect`: derive during render, act in the e
 
 <code_style_comments>
 Write no comments; put the reason in a name. Sole exception: one line whose deletion would invite a wrong future edit, citing an upstream issue, spec, incident, or cross-file invariant the code cannot show. Never restate code, narrate an edit, add banners, changelogs, commented-out code, or TODO essays. Test intent lives in the test name; doc comments only where repo tooling enforces them.
-`ai/hooks/growth-rules.mjs` judges new comments in owned repos; elsewhere the rule still binds what you write.
+This binds in every repo.
 </code_style_comments>
 
 <code_style_naming>
@@ -79,6 +79,7 @@ Outside owned code these are strong advice, below the repo's own conventions.
 No `while (true)` or `for (;;)`; give every retry, poll, and paging loop a cap or deadline, and step every `for` counter toward its bound.
 Narrow a value that may be an object before `String()`.
 No `var` or Python `global`.
+Pass `check=` to every Python `subprocess.run`.
 </code_limits>
 
 <ui_button_labels>
