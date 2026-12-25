@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { deflateSync } from 'node:zlib'
 import { runInNewContext } from 'node:vm'
-import { buildCssVariables, buildPngViolations, calculateImageUpscale, fitCodeFont, collectPageViolations, getPlacement, getRenderScale, isVectorImageSource, parsePngSize, parseRenderArguments, placements, maxCodeLines, readCodeSlot, readTemplateKind, findProjectRoot, renderContactSheet, resolveInsideProjectRoot, templateKinds, validateBrand, validateManifest, writeAltTextAndSheet } from '../scripts/render.mjs'
+import { chartRefusedSlots, chartWordCaps, buildCssVariables, buildPngViolations, calculateImageUpscale, fitCodeFont, collectPageViolations, getPlacement, getRenderScale, isVectorImageSource, parsePngSize, parseRenderArguments, placements, maxCodeLines, readCodeSlot, readTemplateKind, findProjectRoot, renderContactSheet, resolveInsideProjectRoot, templateKinds, validateBrand, validateManifest, writeAltTextAndSheet } from '../scripts/render.mjs'
+const skillPage = readFileSync(new URL('../SKILL.md', import.meta.url), 'utf8')
 
 function createManifest(overrides = {}) {
     return { brand: 'brand.json', shots: [{ template: 'templates/hook.html', placement: 'instagram-square', out: 'out/hook.png', alt: 'A real project image.', vars: { headline: 'Keep a habit' }, ...overrides }] }
@@ -255,6 +256,18 @@ test('new placements reserve crop margins and the YouTube duration band', () => 
     for (const placement of ['landscape', 'github-social-preview', 'youtube-thumbnail']) assert.doesNotThrow(() => validateManifest(createManifest({ placement })))
 })
 
+test('SKILL.md states the size, safe insets and smallest text of every placement', () => {
+    for (const [name, { width, height, safeInsets, minTextPx }] of Object.entries(placements)) {
+        assert.ok(skillPage.includes(`\`${name}\` ${width}x${height} (safe ${safeInsets.top} ${safeInsets.right} ${safeInsets.bottom} ${safeInsets.left}, text ${minTextPx})`), name)
+        assert.equal(getRenderScale(placements[name]), 2)
+    }
+})
+
+test('the renderer imports from an inline script whose first argument names no file', () => {
+    const rendererUrl = new URL('../scripts/render.mjs', import.meta.url).href
+    assert.doesNotThrow(() => execFileSync(process.execPath, ['--input-type=module', '-e', `await import('${rendererUrl}')`, 'no-such-file.json'], { stdio: 'pipe' }))
+})
+
 test('list slots accept one through six nonempty strings and reject other arrays', () => {
     for (const items of [['<escaped>'], Array(6).fill('Feature')]) assert.doesNotThrow(() => validateManifest(createManifest({ vars: { items } })))
     for (const items of [[], Array(7).fill('Feature'), [''], ['  '], [1], ['Feature', null], [{}]]) {
@@ -279,6 +292,7 @@ test('stat cards and charts require a source, their slot shapes and chart copy c
     const chartShot = { template: 'templates/chart.html', source: 'harness/load-cost run at f9f5387d', vars: { headline: 'We lost. For now.', unit: 's', note: 'Their numbers from their published graphic.', series: ['glimmervoid', 't3code'], groups: [{ label: 'Cold connect', values: [39.7, 3.6] }, { label: 'Reconnect', values: [4.9, 1.3] }] } }
     assert.doesNotThrow(() => validateManifest(createManifest(chartShot)))
     assert.throws(() => validateManifest(createManifest({ ...chartShot, source: undefined })), /chart requires a cited repo source/)
+    assert.ok(skillPage.includes(`At most ${chartWordCaps.headline} words in \`headline\`, ${chartWordCaps.subline} in \`subline\`, ${chartWordCaps.note} in \`note\`, ${chartWordCaps.label} in a series or group label; ${chartRefusedSlots.map((name) => `\`${name}\``).join(', ')} are refused.`))
     const rejectedChartVars = [
         [{ headline: 'We ran their exact benchmark on our own dashboard and lost' }, /headline exceeds 8 words/],
         [{ subline: 'Four hundred kilobits per second, four hundred milliseconds round trip, median of three runs' }, /subline exceeds 10 words/],

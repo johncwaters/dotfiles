@@ -33,9 +33,9 @@ export const minScreenshotCoverage = 0.75
 
 export const templateKinds = Object.freeze(['hook', 'carousel', 'screenshot', 'stat', 'features', 'code', 'release', 'chart'])
 
-const chartWordCaps = Object.freeze({ headline: 8, subline: 10, note: 8, label: 3 })
+export const chartWordCaps = Object.freeze({ headline: 8, subline: 10, note: 8, label: 3 })
 
-const chartRefusedSlots = Object.freeze(['eyebrow', 'items', 'highlights', 'code', 'command'])
+export const chartRefusedSlots = Object.freeze(['eyebrow', 'items', 'highlights', 'code', 'command'])
 
 export function readTemplateKind(templateSource, templatePath) {
     const declaredKind = /<html\b[^>]*\bdata-template\s*=\s*["']?([\w-]+)/i.exec(templateSource)?.[1]
@@ -638,7 +638,7 @@ async function main() {
     await renderManifest(flags.manifest, { safeZones: flags['safe-zones'] === true, sheet: flags.sheet === true })
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
     main().catch((error) => {
         console.error(error.message)
         process.exitCode = 1
