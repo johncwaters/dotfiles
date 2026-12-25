@@ -299,6 +299,11 @@ function judgedRuns(root, engineRuns) {
   };
 }
 
+export function importCircleFindings(request, files) {
+  const scripts = presentPaths(request.root, files.filter((filePath) => hasExtension(filePath, SCRIPT_EXTENSIONS)));
+  return judgedRuns(request.root, [recursionRun(request, "Import circle scan", [process.execPath], "import-circles.mjs", scripts)]);
+}
+
 function shebangPathIn(root, filePath) {
   const absolutePath = path.join(root, filePath);
   if (!fs.lstatSync(absolutePath, { throwIfNoEntry: false })?.isFile()) return null;

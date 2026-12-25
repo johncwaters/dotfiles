@@ -191,6 +191,7 @@
           "ai/hooks/lint-growth.mjs",
           "ai/hooks/clippy-engine.mjs",
           "ai/hooks/recursion-scanner.mjs",
+          "ai/hooks/import-circles.mjs",
           "ai/hooks/test/block-loose-code.test.mjs",
           "ai/hooks/test/block-fixed-sleep.test.mjs",
           "ai/hooks/test/block-size.test.mjs",
@@ -273,18 +274,6 @@
         ]
       },
       "preserve-real-basenames-for-parser-input": {
-        "kind": "check",
-        "by": [
-          "ai/hooks/test/validate-file.test.mjs"
-        ]
-      },
-      "deny-instruction-file-growth-rather-than": {
-        "kind": "check",
-        "by": [
-          "ai/hooks/test/validate-file.test.mjs"
-        ]
-      },
-      "deny-only-skill-writes-that-add": {
         "kind": "check",
         "by": [
           "ai/hooks/test/validate-file.test.mjs"

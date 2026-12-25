@@ -77,7 +77,7 @@ Never shadow a name, reassign a parameter, or overwrite a loop variable in its b
 </code_style_naming>
 
 <code_limits>
-At most 500 lines per file, 60 per function, 5 parameters, 4 nested blocks, complexity 15, and in Python 50 statements and 12 branches; no recursion (use a loop with an explicit stack), floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
+At most 500 lines per file, 60 per function, 5 parameters, 4 nested blocks, complexity 15, and in Python 50 statements and 12 branches; no recursion (use a loop with an explicit stack), import circle (move what both files share into a third), floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
 Every limit binds in every repo, above its own conventions; the review stamp refuses what a change adds.
 No `any` or non-null `!` in TypeScript, nor `Any` in Python: take `unknown` or `object` from outside and narrow it.
 Shell passes ShellCheck.

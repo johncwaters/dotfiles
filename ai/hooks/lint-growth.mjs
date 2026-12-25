@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { crateFolderOf } from "./clippy-engine.mjs";
 import { readGitOutput } from "./git-probes.mjs";
-import { isLeakedAny, isLinterConfigPath, isStampLintedPath, isTypeConfigPath, lintFindings, UNPARSED_RULE } from "./lint-engines.mjs";
+import { importCircleFindings, isLeakedAny, isLinterConfigPath, isStampLintedPath, isTypeConfigPath, lintFindings, UNPARSED_RULE } from "./lint-engines.mjs";
 import { describeSessionOwnership } from "./repo-ownership.mjs";
 
 const ENGINE_TIMEOUT_MS = 60_000;
@@ -160,12 +160,21 @@ function makeWorkDirectory(changedPaths) {
   return fs.realpathSync(fs.mkdtempSync(path.join(ownerOnlyRoot, `${process.pid}-`)));
 }
 
+function compareCircles([beforeDirectory, afterDirectory], changedPaths) {
+  const circlesIn = (root) => importCircleFindings({ root, timeoutMs: ENGINE_TIMEOUT_MS }, changedPaths);
+  const after = circlesIn(afterDirectory);
+  return after.findings.length === 0 ? { before: [], after: [], unjudged: after.unjudged } : comparePass(circlesIn(beforeDirectory), after);
+}
+
 function compareTrees(repositoryTop, trees, changedPaths, workDirectory, ruleSet) {
   const ignoredEntries = listed(readGitOutput(repositoryTop, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])).map((entry) => entry.replace(/\/$/, ""));
   const beforeDirectory = checkOutTree(repositoryTop, trees.before, path.join(workDirectory, "before"));
   const afterDirectory = checkOutTree(repositoryTop, trees.after, path.join(workDirectory, "after"));
   copyConfigs(beforeDirectory, afterDirectory, changedPaths.filter(isLinterConfigPath));
-  copyConfigs(afterDirectory, beforeDirectory, changedPaths.filter(isTypeConfigPath));
+  const typeConfigPaths = changedPaths.filter(isTypeConfigPath);
+  const committedConfigDirectory = path.join(workDirectory, "committed-configs");
+  copyConfigs(beforeDirectory, committedConfigDirectory, typeConfigPaths);
+  copyConfigs(afterDirectory, beforeDirectory, typeConfigPaths);
   const hasRust = changedPaths.some(isRust);
   const comparedRoots = [beforeDirectory, afterDirectory];
   for (const directory of comparedRoots) linkIgnoredEntries(repositoryTop, directory, ignoredEntries.filter((entry) => !hasRust || !isWithinReachOfBuildScripts(directory, entry)));
@@ -173,6 +182,8 @@ function compareTrees(repositoryTop, trees, changedPaths, workDirectory, ruleSet
   const passes = lintPasses(repositoryTop, changedPaths.filter(isStampLintedPath)).map((pass) => ({ pass, after: lintTree(afterDirectory, pass) }));
   const isClean = passes.every(({ after }) => after.findings.length === 0);
   const comparisons = passes.map(({ pass, after }) => (isClean ? { before: [], after: [], unjudged: after.unjudged } : comparePass(lintTree(beforeDirectory, pass), after)));
+  copyConfigs(committedConfigDirectory, beforeDirectory, typeConfigPaths);
+  comparisons.push(compareCircles(comparedRoots, changedPaths));
   const netNew = netNewRules(comparisons.flatMap(({ before }) => before), comparisons.flatMap(({ after }) => after));
   return {
     netNew,

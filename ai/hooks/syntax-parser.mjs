@@ -7,7 +7,7 @@ const GRAMMAR_PACKAGE_BY_LANGUAGE = { rust: "@ast-grep/lang-rust", go: "@ast-gre
 const loadInstalled = createRequire(import.meta.url);
 const registeredLanguages = new Set();
 
-function installedPackage(packageName) {
+export function installedPackage(packageName) {
   const packagePath = npmGlobalRoots().map((globalRoot) => path.join(globalRoot, packageName)).find((candidate) => fs.existsSync(candidate));
   return packagePath ? loadInstalled(packagePath) : null;
 }
