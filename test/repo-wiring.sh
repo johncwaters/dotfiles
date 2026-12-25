@@ -227,7 +227,7 @@ const profileHookDirectories = fs.readdirSync(`${repoRoot}/profiles`).map(profil
 const hookPaths = ["ai/hooks", ...profileHookDirectories].filter(directory => fs.existsSync(`${repoRoot}/${directory}`))
   .flatMap(directory => fs.readdirSync(`${repoRoot}/${directory}`, { withFileTypes: true })
     .filter(entry => entry.isFile() && !entry.name.endsWith(".md")).map(entry => `${directory}/${entry.name}`));
-const otherProgramStarters = new Set(["ai/hooks/engine-process.mjs", "ai/hooks/memory-judge.mjs", "ai/hooks/repo-ownership.mjs", "ai/hooks/run-process-tree.mjs", "ai/hooks/validate-file.mjs"]);
+const otherProgramStarters = new Set(["ai/hooks/engine-process.mjs", "ai/hooks/formatter-syntax.mjs", "ai/hooks/memory-judge.mjs", "ai/hooks/repo-ownership.mjs", "ai/hooks/run-process-tree.mjs", "ai/hooks/validate-file.mjs"]);
 const startsGit = /\b(?:spawn|exec|execFile)(?:Sync)?\(\s*["'`]git\b/;
 const strayHooks = hookPaths.filter(hookPath => hookPath !== "ai/hooks/git-probes.mjs").filter(hookPath => {
   const source = fs.readFileSync(`${repoRoot}/${hookPath}`, "utf8");

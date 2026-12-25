@@ -113,8 +113,8 @@ test("the review stamp finds Rust functions that re-enter themselves, and passes
 });
 
 test("a Rust grammar that does not load is reported under its own engine, and script recursion still counts", () => {
-  const brokenPrefix = path.join(ownedRepository, "broken-grammar");
-  const scopePath = path.join(brokenPrefix, "lib", "node_modules", "@ast-grep");
+  const firstSearchedFolder = path.join(ownedRepository, "broken-grammar");
+  const scopePath = path.join(firstSearchedFolder, "installs", "npm-ast-grep", "latest", "lib", "node_modules", "@ast-grep");
   const installedParser = npmGlobalRoots().map((globalRoot) => path.join(globalRoot, "@ast-grep", "napi")).find((candidate) => fs.existsSync(candidate));
   fs.mkdirSync(path.join(scopePath, "lang-rust"), { recursive: true });
   fs.symlinkSync(fs.realpathSync(installedParser), path.join(scopePath, "napi"));
@@ -123,7 +123,7 @@ test("a Rust grammar that does not load is reported under its own engine, and sc
   fs.writeFileSync(path.join(ownedRepository, "again.rs"), "fn again() { again() }\n");
   const lintScript = `import { lintFindings } from ${JSON.stringify(path.join(import.meta.dirname, "..", "lint-engines.mjs"))};
     process.stdout.write(JSON.stringify(lintFindings({ root: process.cwd(), files: ["again.js", "again.rs"], isTypeAware: false, timeoutMs: 20000 })));`;
-  const lintProcess = spawnSync(process.execPath, ["--input-type=module", "-e", lintScript], { cwd: ownedRepository, encoding: "utf8", env: { ...process.env, npm_config_prefix: brokenPrefix } });
+  const lintProcess = spawnSync(process.execPath, ["--input-type=module", "-e", lintScript], { cwd: ownedRepository, encoding: "utf8", env: { ...process.env, MISE_DATA_DIR: firstSearchedFolder } });
   const { findings, unjudged } = JSON.parse(lintProcess.stdout);
   assert.deepEqual(findings.filter(({ rule }) => rule === "house(no-recursion)").map(({ path: filePath }) => filePath), ["again.js"]);
   assert.deepEqual(unjudged.filter(({ explanation }) => explanation.includes("No parser found")).map(({ engine }) => engine), ["Rust recursion scan"]);

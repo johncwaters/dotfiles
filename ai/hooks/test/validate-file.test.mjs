@@ -8,7 +8,7 @@ import { commitFile, makeRepo, writeExecutable } from "../../skills/landing/test
 import { removeAll, runHook } from "./harness.mjs";
 
 const validatorHome = fs.mkdtempSync(path.join(os.tmpdir(), "validate-file-hook-"));
-const validatorEnvironment = { HOME: validatorHome, BIOME_BIN: validatorHome };
+const validatorEnvironment = { HOME: validatorHome, BIOME_BIN: validatorHome, RUSTUP_HOME: process.env.RUSTUP_HOME ?? path.join(os.homedir(), ".rustup") };
 after(() => removeAll(validatorHome));
 
 function validateWrite(toolInput, environment = validatorEnvironment) {
@@ -44,6 +44,13 @@ test("control characters are located before syntax validation", () => {
   const denialReason = readDenialReason(validateWrite({ file_path: "a.ts", content: invalidContent }));
   assert.match(denialReason, /line 2, column 7/);
   assert.match(denialReason, /NUL byte/);
+});
+
+test("Rust that no edition can parse is denied at its position, and code valid in any edition, an included expression, and U+FFFD pass", () => {
+  assert.match(readDenialReason(validateWrite({ file_path: "a.rs", content: "fn price() {\n    let price = ;\n}\n" })), /line 2, column 17[^]*invalid Rust: expected expression/);
+  for (const content of ["mod absent;\nfn gen() {}\n", "fn price() { if let Some(card) = found && is_paid {} }\n", "fn async() {}\n", "[1, 2, 3]\n", "fn is_lossy() -> bool { found.contains('\uFFFD') }\n"]) {
+    assert.equal(validateWrite({ file_path: "a.rs", content }).stdout, "", content);
+  }
 });
 
 test("ordinary text and allowed whitespace pass without a parser", () => {

@@ -12,6 +12,7 @@ question with nothing to fence; `test/enforce-spawn-model.test.mjs` pins the exc
 | Script | Role | Evidence |
 |--------|------|----------|
 | `validate-file.mjs` | Syntax, character, instruction-size, and skill-structure judge run by `edit-judge.mjs` | `test/validate-file.test.mjs` |
+| `formatter-syntax.mjs` | Dart and Rust syntax read from their formatters; Rust is refused only when no edition parses it, as a file or as an expression another file includes, since neither is known at edit time | `test/validate-file.test.mjs` |
 | `skill-lint.mjs` | Skill structure rules, shared by the guard and its CLI over every skill | `test/validate-file.test.mjs` |
 | `validate-spec.mjs` | Design graph contract judge `edit-judge.mjs` loads late, so a moved skill cannot take the other judges down | `test/validate-spec.test.mjs` |
 | `enforce-spawn-model.mjs` | PreToolUse model and scope guard; denies a Glimmervoid child prompt naming a skill whose SKILL.md holds a child template the session never ran (`guard-workflow.mjs` covers the CLI) | `test/enforce-spawn-model.test.mjs` |

@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { runGit } from "./git-probes.mjs";
 import { reconstruct } from "./edit-replay.mjs";
 import { addedViolations, lintSkillFile, skillDirectoryOf } from "./skill-lint.mjs";
+import { exists, loc, runStdin, SPAWN_OPTS, validateDart, validateRust } from "./formatter-syntax.mjs";
 
 const TEXT_EXTS = new Set([
   ".json", ".jsonc", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".mts", ".cts",
@@ -69,10 +70,6 @@ function posOf(content, index) {
     col++;
   }
   return { line, column: col };
-}
-
-function loc(line, column) {
-  return `line ${line}, column ${column}`;
 }
 
 function charScanError(text, classify) {
@@ -216,14 +213,6 @@ function skillStructureError(filePath, content) {
   };
 }
 
-function exists(p) {
-  try {
-    return !!p && fs.existsSync(p);
-  } catch {
-    return false;
-  }
-}
-
 export const miseDataDirectory = () => process.env.MISE_DATA_DIR || path.join(process.env.XDG_DATA_HOME || path.join(process.env.HOME || os.homedir(), ".local", "share"), "mise");
 export function npmGlobalRoots() {
   const miseInstalls = path.join(miseDataDirectory(), "installs");
@@ -256,16 +245,6 @@ export function biomeCmd() {
     if (exists(direct)) return [direct];
   }
   return null;
-}
-
-const SPAWN_OPTS = {
-  encoding: "utf8",
-  timeout: 10000,
-  maxBuffer: 16 * 1024 * 1024,
-};
-
-function runStdin(bin, args, input) {
-  return spawnSync(bin, args, { ...SPAWN_OPTS, input });
 }
 
 function validateJson(content) {
@@ -429,40 +408,6 @@ function validatePython(content) {
   };
 }
 
-// Flutter keeps its real dart under `cache/dart-sdk/bin`; null here means fail open for .dart.
-function dartBin() {
-  if (exists(process.env.DART_BIN)) return process.env.DART_BIN;
-  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
-    if (!dir) continue;
-    const direct = path.join(dir, "dart");
-    if (exists(direct)) return direct;
-    const flutter = path.join(dir, "cache", "dart-sdk", "bin", "dart");
-    if (exists(flutter)) return flutter;
-  }
-  return null;
-}
-
-function validateDart(content) {
-  const bin = dartBin();
-  if (!bin) return null;
-  const r = runStdin(bin, ["format", "--output=none", "--stdin-name=main.dart"], content);
-  if (r.error || r.status !== 65) return null;
-  const out = (r.stderr || r.stdout || "").trim();
-  const m = /line (\d+), column (\d+) of [^:]*:\s*(.*)/.exec(out);
-  if (m) {
-    return {
-      where: loc(m[1], m[2]),
-      why: "invalid Dart: " + m[3].trim(),
-      fix: "Check for a missing semicolon, brace, parenthesis, or bracket near the reported position.",
-    };
-  }
-  return {
-    where: null,
-    why: "invalid Dart (the file would not parse)",
-    fix: "Check near your last edit for an unbalanced brace, parenthesis, bracket, or a missing semicolon.",
-  };
-}
-
 function validate(filePath, content) {
   const ext = path.extname(filePath).toLowerCase();
   const size = docSizeError(filePath, content);
@@ -475,6 +420,7 @@ function validate(filePath, content) {
   }
   if (ext === ".py") return validatePython(content);
   if (ext === ".dart") return validateDart(content);
+  if (ext === ".rs") return validateRust(content);
   if (BIOME_EXTS.has(ext)) return validateWithBiome(content, ext, filePath);
   return null;
 }
