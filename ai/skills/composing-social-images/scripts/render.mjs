@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util'
 import { escapeHtml, findProjectRoot, getPlacement, isNonemptyString, placements, resolveInsideProjectRoot, writeFileRefusingSymlink } from '../../../lib/capture-files.mjs'
 import { launchCaptureBrowser } from '../../../lib/headless-chrome.mjs'
 import { checkManifest } from './check-manifest.mjs'
+import { fitCopy } from './fit-copy.mjs'
 import { isRecord, maxCodeLines, readCodeSlot, readTemplateKind, validateBrand, validateManifest } from './manifest-rules.mjs'
 
 export { findProjectRoot, getPlacement, placements, resolveInsideProjectRoot }
@@ -254,6 +255,12 @@ async function fitCodeSlots(page, placement, scale) {
     return fittedFonts.flatMap((font) => font.fits ? [] : [`code cannot fit without text below the ${placement.minTextPx}px placement minimum; add explicit newlines`])
 }
 
+async function fitPage(page, placement, scale) {
+    const codeViolations = await fitCodeSlots(page, placement, scale)
+    await fitCopy(page)
+    return codeViolations
+}
+
 export function buildScreenshotCoverageViolations(images, placement, scale) {
     const largestImage = images.reduce((largest, image) => (largest && largest.renderedArea >= image.renderedArea ? largest : image), undefined)
     if (!largestImage) return []
@@ -376,7 +383,7 @@ export async function renderManifest(manifestPath, { safeZones = false, sheet = 
                 await page.goto(pathToFileURL(templatePath).href, { waitUntil: 'load' })
                 await preparePage(page, { brand, placement, scale, manifestDirectory, shot, safeZones })
                 await page.evaluate(() => document.fonts.ready)
-                const codeViolations = await fitCodeSlots(page, placement, scale)
+                const codeViolations = await fitPage(page, placement, scale)
                 const pageViolations = [...codeViolations, ...await collectPageViolations(page, placement, scale, readTemplateKind(readFileSync(templatePath, 'utf8'), shot.template))]
                 if (pageViolations.length) {
                     violations.push(...pageViolations.map((violation) => `${shot.out}: ${violation}`))
