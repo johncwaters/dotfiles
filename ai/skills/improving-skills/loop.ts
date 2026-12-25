@@ -5,6 +5,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { showTraces } from "./lib/case-text.ts";
 import { ensureStartTag, fetchMainline, isHeld, MAINLINE, movedOnMainline, parseCommits, readHistory, repoRoot, skillFilesOnMainline, TICKET_PREFIX } from "./lib/landed.ts";
+import { KEEP_RULE } from "./lib/keep-rule.ts";
 import { appendLedger, EVERY_SKILL, foldSkillStatus, MEASURED_MODEL, nextSkill, readLedger, stateDirectory, type AttemptRow, type SkillStatus } from "./lib/ledger.ts";
 import { attemptDirectory, exportTree, git, OWN_SKILL, readAttempt, SKILLS_PATH, tracesDirectory, type Attempt } from "./lib/skill-tree.ts";
 import { recordedFailureCounts, RULES_SURFACE, RULES_TARGET, rulesChangeBetween, targetHash, touchedTargets } from "./lib/target.ts";
@@ -128,7 +129,7 @@ function record(attemptName: string, outcome: string, hypothesis: string, reason
   const { skill } = readAttempt(attemptName);
   fetchMainline();
   if (outcome === "kept" && !readHistory().commits.some((commit) => commit.attempt === attemptName)) throw new Error(`${attemptName} is not on main, so it was not kept; run audit.ts promote first`);
-  appendLedger({ kind: "attempt", attempt: attemptName, skill, outcome, hypothesis, reason, model: MEASURED_MODEL, treeId: skillFilesOnMainline().treeIdBySkill.get(skill) ?? null, failureCount: recordedFailureCounts([skill]).get(skill) ?? 0 });
+  appendLedger({ kind: "attempt", attempt: attemptName, skill, outcome, hypothesis, reason, model: MEASURED_MODEL, keepRule: KEEP_RULE, treeId: skillFilesOnMainline().treeIdBySkill.get(skill) ?? null, failureCount: recordedFailureCounts([skill]).get(skill) ?? 0 });
   const status = skillStatuses().find((candidate) => candidate.skill === skill);
   console.log(`RECORDED ${attemptName} ${outcome}; ${skill} is ${status?.state ?? "retired"}`);
 }

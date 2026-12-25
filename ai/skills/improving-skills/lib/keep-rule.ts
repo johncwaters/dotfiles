@@ -23,6 +23,9 @@ const RESAMPLES = 2000;
 const RELIABLE = 0.95;
 const RELIABLE_FOR_ONE_CASE = 0.99;
 const ROUNDING_SLACK = 1e-9;
+const ALLOWED_QUALITY_DIP = 0.02;
+const SMALLEST_SIZE_GAIN = 0.02;
+export const KEEP_RULE = `quality dip ${ALLOWED_QUALITY_DIP}, size gain ${SMALLEST_SIZE_GAIN}`;
 
 function mean(values: number[]): number {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -77,13 +80,17 @@ function brokenCaseCount(pairs: RunPair[]): number {
   return pairs.filter((pair) => bootstrap([pair], RELIABLE_FOR_ONE_CASE, scoreDifference).high < -ROUNDING_SLACK).length;
 }
 
+const isBeyondAllowedDip = (qualityDifference: number): boolean => qualityDifference < -ALLOWED_QUALITY_DIP - ROUNDING_SLACK;
+
 function gains(comparison: Comparison, quality: Interval, tokens: Interval, seconds: Interval): string[] {
   const areTokensUp = tokens.point > 1;
+  const hasQualityDipped = quality.point < -ROUNDING_SLACK;
+  const isClearlySmaller = comparison.candidateBytes <= comparison.currentBytes * (1 - SMALLEST_SIZE_GAIN);
   return [
     quality.low > ROUNDING_SLACK ? "quality is reliably higher" : "",
     tokens.high < 1 ? "it reliably uses fewer tokens" : "",
     !areTokensUp && seconds.high < 1 ? "it is reliably faster" : "",
-    !areTokensUp && comparison.candidateBytes < comparison.currentBytes ? "it is smaller and uses no more tokens" : "",
+    !hasQualityDipped && !areTokensUp && isClearlySmaller ? "it is smaller and uses no more tokens" : "",
   ].filter(Boolean);
 }
 
@@ -104,9 +111,9 @@ export function judgeCandidate(comparison: Comparison): Verdict {
 
   const runsPerCase = Math.min(...againstCurrent.flatMap((pair) => [pair.reference.length, pair.candidate.length]));
   if (runsPerCase < comparison.fullRuns) return decide("extend", [`${runsPerCase} of ${comparison.fullRuns} runs per case are in`]);
-  if (qualityDelta.point < -ROUNDING_SLACK) return decide("revert", ["average quality is below the current version"]);
-  if (againstAnchor.length > 0 && mean(againstAnchor.map(scoreDifference)) < -ROUNDING_SLACK) return decide("revert", ["average quality is below the version from before the loop"]);
+  if (isBeyondAllowedDip(qualityDelta.point)) return decide("revert", [`average quality is more than ${ALLOWED_QUALITY_DIP} below the current version`]);
+  if (againstAnchor.length > 0 && isBeyondAllowedDip(mean(againstAnchor.map(scoreDifference)))) return decide("revert", [`average quality is more than ${ALLOWED_QUALITY_DIP} below the version from before the loop`]);
   const provenGains = gains(comparison, qualityDelta, tokenRatio, secondsRatio);
-  if (provenGains.length === 0) return decide("revert", ["no measured gain, and a tie reverts"]);
+  if (provenGains.length === 0) return decide("revert", ["no measured gain that counts, and a tie reverts"]);
   return decide("keep", provenGains);
 }

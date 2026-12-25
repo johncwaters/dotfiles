@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { KEEP_RULE } from "./keep-rule.ts";
 
 export const MEASURED_MODEL = process.env.SKILL_LOOP_MODEL ?? "claude-opus-5-6";
 export const EVERY_SKILL = "*";
 const REJECTIONS_BEFORE_REST = 3;
 
-export type AttemptRow = { kind: "attempt"; at: string; attempt: string; skill: string; outcome: "kept" | "rejected"; hypothesis: string; reason: string; model: string; treeId: string | null; failureCount: number };
+export type AttemptRow = { kind: "attempt"; at: string; attempt: string; skill: string; outcome: "kept" | "rejected"; hypothesis: string; reason: string; model: string; keepRule?: string; treeId: string | null; failureCount: number };
 export type ComparisonRow = { kind: "comparison"; at: string; attempt: string; skill: string; caseSet: "tuning" | "heldout"; contentHash: string; verdict: "keep" | "revert" | "extend"; reasons: string[]; figures: Record<string, string>; qualityByCase: Record<string, string> };
 export type AppliedRow = { kind: "applied"; at: string; attempt: string; treeIdBySkill: Record<string, string> };
 export type AuditRow = { kind: "audit"; at: string; attempt: string; skills: string[]; commit: string; verdict: "PASS" | "BLOCK"; droppedRules: { rule: string; justification: string }[]; reasons: string[] };
@@ -52,7 +53,7 @@ export function foldSkillStatus(facts: SkillFacts, rows: LedgerRow[]): SkillStat
   const attempts = rows.filter((row): row is AttemptRow => row.kind === "attempt" && isAbout(row.skill));
   const releasedAt = rows.findLast((row) => row.kind === "release" && isAbout(row.skill))?.at ?? "";
   const isRejectionUnderPresentFacts = (attempt: AttemptRow): boolean =>
-    attempt.outcome === "rejected" && attempt.at > releasedAt && attempt.treeId === facts.treeId && attempt.model === MEASURED_MODEL && attempt.failureCount === facts.failureCount;
+    attempt.outcome === "rejected" && attempt.at > releasedAt && attempt.treeId === facts.treeId && attempt.model === MEASURED_MODEL && attempt.keepRule === KEEP_RULE && attempt.failureCount === facts.failureCount;
   const rejectionsInARow = attempts.length - 1 - attempts.findLastIndex((attempt) => !isRejectionUnderPresentFacts(attempt));
   const restingOrReady = rejectionsInARow >= REJECTIONS_BEFORE_REST ? "resting" : "ready";
   return { ...facts, state: facts.isHeld ? "held" : restingOrReady, rejectionsInARow, lastAttemptAt: attempts.at(-1)?.at ?? null };

@@ -10,7 +10,7 @@ No `cases/<skill>/frozen.json` in the state folder: spawn a fresh agent (`opus`)
 
 `node <skill-dir>/loop.ts start <skill>` prints the attempt and the proposer folder, an export of the repo: `ai/skills/` to edit, `tuning-cases/`, `traces/` of the current skill's runs, and `past-attempts.md`. Spawn a fresh agent (`opus`) with this brief:
 
-- Objective: make `ai/skills/<skill>` cost fewer tokens per task at the same or better quality, then less time, then fewer bytes. Test one hypothesis, and make it a different one from `past-attempts.md`.
+- Objective: make `ai/skills/<skill>` cost fewer tokens per task at the same or better quality, then less time, then at least 2% fewer bytes. Test one hypothesis, and make it a different one from `past-attempts.md`.
 - Where savings are: read the traces for wasted turns, needless reads, repeated output, and steps a script could do. Then drop text the model already knows, that repeats, or that changed nothing any run did. Move rare detail into a file read only when needed.
 - Keep every rule that guards against data loss, a leaked secret, a public mistake, or an irreversible action. Write nothing that only makes sense for a tuning case, and no example, name, or number seen in a case or a trace: they are private and the repo is public.
 - Let the description ask for the skill in the same situations as before, plus those of any skill merged into it: it sits in every session, and no case shows the cost of a skill loading when it is not wanted.

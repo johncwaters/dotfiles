@@ -1,6 +1,6 @@
 ---
 name: improving-skills
-description: "Improves the shared skills and the agent coding rules in an unattended loop: measures each edit on frozen cases, keeps it only when quality holds and cost drops, has agy Neon audit it, lands it, and can roll it back. Use for /improving-skills, \"run the skill loop\", or undoing a loop change."
+description: "Improves the shared skills and the agent coding rules in an unattended loop: measures each edit on frozen cases, keeps only what costs less at about equal quality, has agy Neon audit it, lands it, and can roll it back. Use for /improving-skills, \"run the skill loop\", or undoing a loop change."
 ---
 
 # Improve skills
