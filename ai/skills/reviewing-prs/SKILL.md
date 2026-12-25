@@ -10,112 +10,63 @@ hooks:
 
 # PR Review
 
-The pull request entry point of the review ladder. It reviews somebody's work and leaves a record; it leaves the work intact.
+Reviews somebody's pull request and leaves a record; the work stays intact. No file edits, no fixes, no checkout, and no `git` write beyond the fetch in Step 1: the working tree may hold work that is not yours. Uncommitted local work goes to `/gating-reviews` instead.
 
-## Input
-
-- Reviewing another carbon unit's pull request, which is the case this exists for
-- Leaving an audit record on a pull request the local flow already opened, when asked
-
-Reviewing your own uncommitted work is not this skill. That is `/gating-reviews`, which runs one review and a writer that re-runs each finding's proof.
+`${CLAUDE_SKILL_DIR}/scripts/pull-request.mjs` does the fetching, anchor checks, and JSON, so none of that needs a second look by hand.
 
 ## Step 1: Resolve the pull request
 
-Accept a PR number, a PR URL, or nothing (meaning the PR for the current branch).
-
 ```
-gh pr view <pr-or-blank> --json number,url,title,body,baseRefName,headRefName,headRefOid,author,isDraft
+node ${CLAUDE_SKILL_DIR}/scripts/pull-request.mjs resolve [<number or URL>] --repo <clone>
 ```
 
-Fetch the refs so the lanes can run git locally, keeping the working tree intact rather than running `gh pr checkout`: checkout mutates the working tree, and the tree may belong to work in progress that is not yours.
+With no number it takes the current branch's PR. It fetches the head and base, and prints the PR, `baseSha` (the merge base, so commits landed on the base since the fork stay out), `headSha`, the changed files, and `pullFile`.
 
-```
-git fetch origin "pull/<number>/head:refs/remotes/pr/<number>"
-git fetch origin "<baseRefName>"
-BASE_SHA=$(git merge-base "origin/<baseRefName>" "refs/remotes/pr/<number>")
-HEAD_SHA=<headRefOid>
-```
-
-`merge-base` and not the base branch tip: diffing against the tip includes every commit that landed on the base since the PR forked, and those are not this PR's changes to review.
-
-No PR found: say so and stop, keeping the working tree outside the review; it is a different thing than the carbon unit asked about.
+No PR found: say so and stop, leaving local changes unreviewed.
 
 ## Step 2: Review
 
-Invoke `/reviewing-code` with the base and head SHAs, the repo path, and context assembled from the PR itself: title, body, author, and target branch. That context is the only thing standing in for the intent behind a change you did not write, so pass it verbatim rather than summarized.
+Invoke `/reviewing-code` with `baseSha`, `headSha`, the repo path, the changed files, and the PR's title, body, author, and target branch verbatim, the only record of the intent behind the change.
 
-`/reviewing-code` returns a `VERDICT`, an `ACTIONABLE` count, a dispositioned `STRUCTURED_FINDINGS` block, and a summary. That is the whole review.
+`VERDICT: FAILED`: run it once more, since the usual cause is a dead lane process. Failing twice, report the failure and post nothing: a partial review posted as complete misstates how much was looked at.
 
-`VERDICT: FAILED` means the review did not complete. Re-run it once, since the usual cause is a dead lane process rather than anything about the code. Failing twice: report the failure and post nothing. Posting a partial review as though it were a complete one misrepresents how much of the pull request was actually looked at.
+## Step 3: Draft
 
-**The `ACTIONABLE` count and disposition change nothing here.** They gate a writer, and this skill has none: nothing is fixed. A disposition on somebody else's pull request is advice about what the author should do, and it becomes the tone of the comment rather than an instruction to this session.
+Post every completed review without asking, zero findings and draft PRs included: the carbon unit chose a posted record over being asked.
 
-`AMBIGUOUS` findings still get posted, phrased as the open question they are, with both readings stated. They are frequently the most useful comment on a pull request.
-
-## Step 3: Post without asking
-
-Post every completed review, with no question first, zero findings and draft PRs included: the carbon unit chose a posted record over being asked each run, and a clean pass leaves a visible "no findings" note on the PR.
-
-The review and its comments post as the agent under the Glimmervoid footer, so write each one with `writing-as-agent` on its GitHub path before posting.
-
-## Step 4: Post the review
-
-Post every finding with a real file and line as one batched review, not one API call per finding. Batching is not cosmetic: one review sends one notification, N individual comments send N.
-
-`gh api -f` only sets flat string fields, so the comment array must arrive as a real JSON body through `--input`, a `<body.json>` of this shape:
+The review and its comments post as the agent under the Glimmervoid footer, so write each one with `writing-as-agent` on its GitHub path before posting. Load that skill first, then run:
 
 ```
-{
-  "event": "<APPROVE or COMMENT>",
-  "body": "<review body>",
-  "commit_id": "<HEAD_SHA>",
-  "comments": [
-    { "path": "<file>", "line": <line>, "side": "<RIGHT or LEFT, from the finding>", "body": "<comment body>" }
-  ]
-}
+node ${CLAUDE_SKILL_DIR}/scripts/pull-request.mjs draft <pullFile> <REVIEW_FILE> --degraded <lanes, or none>
 ```
 
-```
-gh api repos/{owner}/{repo}/pulls/{number}/reviews --method POST --input <body.json>
-```
+It builds the whole review from the `REVIEW_FILE`: event, tags, sides, footers, and the lint. It approves a passing verdict only when no lane was degraded or truncated and the PR is not the carbon unit's own. Each finding's wording lands in its own `finding-<n>.md`. Read each one against `writing-as-agent` and rewrite it in that file, then rerun with `--reworded`, when:
 
-`side` is copied only from the finding's own `side` field: by the time a finding reaches this step the diff is no longer in hand, and guessing puts a comment about deleted code onto whatever unrelated line now occupies that number. A finding with no `side` is `RIGHT`. A finding whose `line` is `general` has no anchor at all and goes in the review `body`.
+- it breaks a `writing-as-agent` rule for GitHub
+- the lint flags it
+- it is `AMBIGUOUS` and does not already read as an open question with both readings stated
+- it reads as an order to this session rather than advice to the author
 
-Build that JSON only with a script (`jq`, or `json.dumps`) that reads the findings from the `REVIEW_FILE` `/reviewing-code` returned, keeping finding text out of hand-spliced templates and out of the Bash command, where Safety Net blocks a finding that names a secret path. Bodies contain quotes, backticks, and newlines, and a hand-built body produces invalid JSON or a mangled comment. Write `<body.json>` in its own call and post it in a later one, as `writing-as-agent` saves its draft before posting: `guard-workflow` reads the body file for the footer before the command runs, so a file the posting command writes itself is denied.
+## Step 4: Post
 
-`event` is `APPROVE` for a verdict of `APPROVE` or `APPROVE WITH NITS` with no degraded or truncated lane, since the carbon unit wants a passing review to approve, else `COMMENT`; on their own PR it is `COMMENT`, as GitHub refuses an author's approval.
+Run the printed `gh api` command as its own call: `guard-workflow` reads the body file for the footer before the command runs. One batch sends one notification, so add no summary comment.
 
-Failure of the batched call falls back to `gh api repos/{owner}/{repo}/pulls/{number}/comments` per anchored finding, plus one `reviews` call with the review body and no `comments` when there are `line: general` findings (the `comments` endpoint needs a path and line, so they would otherwise be lost), and the report says the fallback was used.
-
-Each inline body:
-
-```
-**[<reviewer tag>] <SEVERITY>**
-
-<the finding body>
-
-<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>
-```
-
-No separate top-level summary comment: the review is the whole record, and a second bot comment per PR is noise. The review `body` is `Verdict: <VERDICT>`, then one bullet per `line: general` finding in the same tagged format, then `See inline comments.` when there are inline comments, or `No findings.` when the review has no findings at all, then `<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>`.
+If the batch is refused, run the same script with `split <pullFile>`, then each command it prints, and say in the report that the fallback was used.
 
 ## Step 5: Report
 
-Terminal report regardless of whether anything was posted:
-
 ```
 ## PR #<n> <title>
-Verdict: <VERDICT>   Actionable: <n>   Range: <BASE_SHA>..<HEAD_SHA>   Files: N   Lines: N
+Verdict: <VERDICT>   Actionable: <n>   Range: <baseSha>..<headSha>   Files: N   Lines: N
 Lanes: <tag>, <tag>   Degraded: <tag> (<reason>)
 Findings: <n> CRITICAL, <n> HIGH, <n> MEDIUM, <n> LOW, <n> NIT
-Posted: <yes, N inline + M in review body | no, review failed> (fallback used, when it was)
+Posted: <yes, as APPROVE or COMMENT, N inline + M in review body, link | no, review failed>
 
 ### Findings
 - path:line [SEVERITY] [<tag>] problem. fix.
 (most severe first)
 ```
 
-## Boundaries
+## Scripts
 
-- No file edits, no writer, no fix loop. Reviewing somebody's work does not include doing it
-- No `git` writes beyond `fetch`, and no checkout
+- `scripts/pull-request.mjs`: `resolve` in Step 1, `draft` in Step 3, `split` when Step 4's batch is refused.
