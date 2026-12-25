@@ -13,6 +13,10 @@ If the task cannot be completed inside the surface, stop and report instead of w
 "Keep iterating" in `<verification>` remains bounded by this surface.
 </scope_boundary>
 
+<memory>
+These rules and a repo's own instruction files win over anything saved in memory. Save no note that contradicts or repeats them; where the carbon unit decided otherwise, quote their words and the date in the note.
+</memory>
+
 <execution>
 A build, test suite, or install never holds the loop past a short wait: run it in the background (`run_in_background` in Claude Code; Codex and agy per their tool map).
 `git stash` is denied: set work aside with a WIP commit.

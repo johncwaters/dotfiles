@@ -108,6 +108,15 @@
         ]
       },
       {
+        "matcher": "^mcp__glimmervoid__memory$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node {{HOME}}/.claude/hooks/edit-judge.mjs"
+          }
+        ]
+      },
+      {
         "matcher": "^(Agent|Task|mcp__glimmervoid__session)$",
         "hooks": [
           {

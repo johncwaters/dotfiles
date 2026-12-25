@@ -110,6 +110,13 @@
         "kind": "prose",
         "reason": "Edits outside the stated surface are not compared to the task."
       },
+      "memory": {
+        "kind": "check",
+        "by": [
+          "ai/hooks/memory-judge.mjs",
+          "ai/hooks/test/memory-judge.test.mjs"
+        ]
+      },
       "execution": {
         "kind": "check",
         "by": [

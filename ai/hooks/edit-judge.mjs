@@ -6,6 +6,8 @@ import { growthBetween, growthReasonLines, GROWTH_RULES } from "./growth-rules.m
 import { allow, denyPreToolUse, readPayload } from "./hook-io.mjs";
 import { fileFormatDenials } from "./validate-file.mjs";
 
+const MEMORY_FOLDER_RE = /[\\/]memory[\\/][^\\/]+\.md$/;
+
 function readBaseline(filePath) {
   try {
     return fs.readFileSync(filePath, "utf8");
@@ -123,6 +125,13 @@ async function specGraphJudgement(changes) {
   }
 }
 
+async function memoryDenials(payload, changes) {
+  const isSharedMemoryCall = payload.tool_name === "mcp__glimmervoid__memory";
+  if (!isSharedMemoryCall && !changes.some((change) => MEMORY_FOLDER_RE.test(change.tool_input?.file_path ?? ""))) return [];
+  const { changedNotesOf, memoryNoteDenials } = await import("./memory-judge.mjs");
+  return memoryNoteDenials(changedNotesOf(payload, changes), process.env.CLAUDE_PROJECT_DIR ?? payload.cwd);
+}
+
 function denialsOrNone(judge) {
   try {
     return judge();
@@ -139,6 +148,7 @@ try {
   for (const slowRule of GROWTH_RULES.filter((rule) => rule.isJudgedAlone)) denyAny(ruleDenialOrNone(slowRule, changes));
   const specJudgement = await specGraphJudgement(changes);
   denyAny([...denialsOrNone(() => fileFormatDenials(changes)), ...specJudgement.denials]);
+  denyAny(await memoryDenials(payload, changes));
   if (specJudgement.hasLoadFailed) process.exit(1);
   allow();
 } catch {

@@ -22,9 +22,11 @@ question with nothing to fence; `test/enforce-spawn-model.test.mjs` pins the exc
 | `session-transcript.mjs`, `skill-run.mjs` | Shared event stream over Claude, Codex rollout, and agy transcripts for the workflow and Stop gates; guard-workflow loads it only on a call that reads the transcript, since importing TypeScript costs every Bash call | `test/guard-workflow.test.mjs` |
 | `check-finding-scope.mjs` | PostToolUse finding anchors | `test/check-finding-scope.test.mjs` |
 | `load-agents-md.mjs` | SessionStart and PostToolUse(Read) injection of AGENTS.md files a CLAUDE.md shadows (Claude Code 2.1.287 loads AGENTS.md only when no CLAUDE.md sits between it and the repo root) | `test/load-agents-md.test.mjs` |
+| `instruction-files.mjs` | Finds a repo's root and reads its AGENTS.md and CLAUDE.md, bounded and without following links, since a cloned repo can point one at any file or device | `test/load-agents-md.test.mjs`, `test/memory-judge.test.mjs` |
 | `report-parked-branches.mjs` | SessionStart commit-ledger report | `test/report-parked-branches.test.mjs` |
 | `retro-reminder.mjs` | SessionEnd incident count and nudge; SessionStart unreviewed-retro report | `test/retro-reminder.test.mjs` |
 | `growth-rules.mjs` | The else, useEffect, button-label, timer, suppression, comment, name, any, nesting, endless-loop, Rust-safety, file-size, and function-size rules, which bind in every repo so the agents' quality does not depend on where they work | `test/block-*.test.mjs` |
+| `memory-judge.mjs` | Refuses a saved note or index line that contradicts the rules, judged by Claude Sonnet, since no pattern can tell; the carbon unit's own words always save, and no answer saves too, because the nightly audit judges it later | `test/memory-judge.test.mjs` |
 | `edit-judge.mjs` | PreToolUse edit guard running every growth rule and both validators in one process, since Node startup is most of a hook's cost | `test/block-*.test.mjs` |
 | `note-lint.mjs` | PostToolUse lint notes on the lines an edit changed, advice only because half-finished code must stay writable | `test/note-lint.test.mjs` |
 | `run-process-tree.mjs` | Runs Oxlint so that stopping it stops its type checker too, which otherwise outlives a timeout and keeps its memory; it stays in the caller's process group, so cancelling the caller stops it as well | `test/note-lint.test.mjs` |
