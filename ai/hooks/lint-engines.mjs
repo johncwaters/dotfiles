@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { hasGeneratedHeader, isSizeExemptPath, isTestPath, lineCountOf } from "./size-scanner.mjs";
-import { biomeCmd, npmGlobalRoots, pythonBin, pythonToolCommand } from "./validate-file.mjs";
+import { biomeCmd, miseDataDirectory, npmGlobalRoots, pythonBin, pythonToolCommand } from "./validate-file.mjs";
 
 const RULE_DIRECTORY = path.join(import.meta.dirname, "..", "lint");
 const PROCESS_TREE_RUNNER = path.join(import.meta.dirname, "run-process-tree.mjs");
@@ -12,7 +12,18 @@ const MAX_ENGINE_OUTPUT_BYTES = 512 * 1024 * 1024;
 const COMPONENT_EXTENSIONS = new Set([".astro", ".vue", ".svelte"]);
 const SCRIPT_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ...COMPONENT_EXTENSIONS]);
 const TEMPLATE_BLIND_RULE_PATTERN = /\/(?:noUnusedVariables|noUnusedImports|useConst|useImportType)$/;
+const TYPED_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
 const PYTHON_EXTENSIONS = new Set([".py"]);
+const SHELL_EXTENSIONS = new Set([".sh", ".bash"]);
+const SHELL_CODES_NEEDING_OTHER_FILES = ["SC1090", "SC1091", "SC2034", "SC2148", "SC2153", "SC2154", "SC2317", "SC2329"];
+const SHELL_CODES_GUESSING_INTENT = ["SC2016"];
+const SHELL_PARSE_CODES = new Set([1072, 1073]);
+const UNSUPPORTED_SHELL_CODE = 1071;
+const SHELL_CHECKER_MEMORY_KILOBYTES = 3_000_000;
+const LEAKED_ANY_RULE_PATTERN = /^typescript\(no-unsafe-/;
+const ERROR_TYPED_PATTERN = /error typed|`error` type|of type error|error array type/;
+const COMPILER_RULE_PATTERN = /^typescript\((TS\d+)\)$/;
+const UNRESOLVED_TYPE_CODES = new Set(["TS2304", "TS2305", "TS2307", "TS2318", "TS2503", "TS2580", "TS2583", "TS2584", "TS2591", "TS2592", "TS2593", "TS2688", "TS2732", "TS2792", "TS7016"]);
 const RECURSION_RULE = "house(no-recursion)";
 const FUNCTION_SIZE_RULES = new Set(["eslint(max-lines-per-function)", "PLR0915"]);
 const MIN_OVERSIZED_FUNCTION_LINES = 51;
@@ -44,6 +55,10 @@ function hasExtension(filePath, extensions) {
 
 export function isLintablePath(filePath) {
   return hasExtension(filePath, SCRIPT_EXTENSIONS) || hasExtension(filePath, PYTHON_EXTENSIONS);
+}
+
+export function isStampLintedPath(filePath) {
+  return isLintablePath(filePath) || hasExtension(filePath, SHELL_EXTENSIONS);
 }
 
 function hasAnyFile(root, fileNames) {
@@ -88,7 +103,7 @@ function oxlintRun({ root, targets, isTypeAware, timeoutMs, ruleSet }) {
   const installation = oxlintInstallation();
   if (!installation) return { findings: [], unjudged: [{ engine: "Oxlint", explanation: "not installed" }] };
   const generalRules = hasAnyFile(root, BIOME_CONFIG_NAMES) ? [] : ["-D", "correctness"];
-  const typeAware = isTypeAware ? ["--type-aware"] : [];
+  const typeAware = isTypeAware ? ["--type-aware", "--type-check"] : [];
   return withRejectedTypeConfigs(root, runEngine({
     engine: "Oxlint",
     root,
@@ -137,7 +152,7 @@ function ruffRun({ root, files, timeoutMs, rules, ruleSet }) {
     command: [...pythonToolCommand("ruff"), "check", "--no-cache", ...ruleArguments, "--output-format=json", "--", ...files],
     findingsOf: (diagnostics) => diagnostics
       .map(({ code, filename, location, message }) => ({ rule: code ?? UNPARSED_RULE, path: path.relative(root, filename), line: location.row, message }))
-      .filter((finding) => !finding.rule.startsWith("ANN") || !isTestPath(finding.path)),
+      .filter((finding) => finding.rule === "ANN401" || !finding.rule.startsWith("ANN") || !isTestPath(finding.path)),
   });
 }
 
@@ -152,6 +167,28 @@ function tyRun({ root, targets, timeoutMs }) {
       message: diagnostic.description.replace(`${diagnostic.check_name}: `, ""),
     })),
   });
+}
+
+function shellCheckRuns({ root, timeoutMs }, files) {
+  if (files.length === 0) return [];
+  const miseBinary = path.join(miseDataDirectory(), "installs", "shellcheck", "latest", ".mise-bins", "shellcheck");
+  const excludedCodes = [...SHELL_CODES_NEEDING_OTHER_FILES, ...SHELL_CODES_GUESSING_INTENT].join(",");
+  const { findings, unjudged } = runEngine({
+    engine: "ShellCheck",
+    root,
+    timeoutMs,
+    command: [
+      "sh", "-c", 'ulimit -v "$0" 2>/dev/null; exec "$@"', String(SHELL_CHECKER_MEMORY_KILOBYTES),
+      fs.existsSync(miseBinary) ? miseBinary : "shellcheck", "--norc", "--severity=info", `--exclude=${excludedCodes}`, "--format=json1", "--", ...files,
+    ],
+    environment: { SHELLCHECK_OPTS: "" },
+    findingsOf: ({ comments }) => comments.map(({ code, file, line, message }) => ({ rule: SHELL_PARSE_CODES.has(code) ? UNPARSED_RULE : `SC${code}`, path: file, line, message })),
+  });
+  const isUnsupported = ({ rule }) => rule === `SC${UNSUPPORTED_SHELL_CODE}`;
+  return [{
+    findings: findings.filter((finding) => !isUnsupported(finding)),
+    unjudged: [...unjudged, ...findings.filter(isUnsupported).map(({ engine, path: filePath }) => ({ engine, explanation: `${filePath} is written for a shell it cannot read` }))],
+  }];
 }
 
 function presentPaths(root, paths) {
@@ -181,6 +218,44 @@ function pythonRuns(request, files) {
   return [...ruffRuns(request, presentPaths(request.root, files)), ...types];
 }
 
+function foldersAbove(root, filePath) {
+  const folderNames = path.dirname(filePath).split(path.sep).filter((folderName) => folderName !== ".");
+  return [root, ...folderNames.map((_folderName, index) => path.join(root, ...folderNames.slice(0, index + 1)))].reverse();
+}
+
+function declaredPackagesIn(packagePath) {
+  try {
+    const { dependencies, devDependencies } = JSON.parse(fs.readFileSync(packagePath, "utf8"));
+    return Object.keys({ ...dependencies, ...devDependencies });
+  } catch {
+    return [];
+  }
+}
+
+function hasMissingPackage(root, filePath) {
+  const folders = foldersAbove(root, filePath);
+  const packageFolder = folders.find((folder) => fs.existsSync(path.join(folder, "package.json")));
+  if (!packageFolder) return false;
+  return declaredPackagesIn(path.join(packageFolder, "package.json")).some((packageName) => !folders.some((folder) => fs.existsSync(path.join(folder, "node_modules", packageName))));
+}
+
+function withoutUnprovenLeaks(root, findings) {
+  const isErrorTyped = ({ rule, message }) => LEAKED_ANY_RULE_PATTERN.test(rule) && ERROR_TYPED_PATTERN.test(message.replace(/\[.*\]/, ""));
+  const isUnresolvedType = (finding) => UNRESOLVED_TYPE_CODES.has(finding.rule.match(COMPILER_RULE_PATTERN)?.[1]) || isErrorTyped(finding);
+  const unresolvedPaths = new Set(findings.filter(isUnresolvedType).map(({ path: filePath }) => filePath));
+  const leakPaths = new Set(findings.filter(isLeakedAny).map(({ path: filePath }) => filePath));
+  for (const leakPath of leakPaths) {
+    if (hasMissingPackage(root, leakPath)) unresolvedPaths.add(leakPath);
+  }
+  const isProven = ({ path: filePath }) => hasExtension(filePath, TYPED_EXTENSIONS) && !unresolvedPaths.has(filePath);
+  const judged = findings.filter((finding) => !COMPILER_RULE_PATTERN.test(finding.rule) && (!isLeakedAny(finding) || isProven(finding)));
+  return { judged, unresolvedPaths };
+}
+
+export function isLeakedAny({ rule }) {
+  return LEAKED_ANY_RULE_PATTERN.test(rule);
+}
+
 function isCountedFinding(root, { rule, path: filePath }) {
   if (!FUNCTION_SIZE_RULES.has(rule)) return true;
   return !isSizeExemptPath(filePath) && !hasGeneratedHeader(fs.readFileSync(path.join(root, filePath), "utf8"));
@@ -196,7 +271,7 @@ function recursionRun({ root, timeoutMs }, engine, interpreter, scannerName, fil
   if (files.length === 0) return { findings: [], unjudged: [] };
   const { findings: rows, unjudged } = runEngine({
     engine, root, timeoutMs, command: [...interpreter, path.join(import.meta.dirname, scannerName), ...files],
-    findingsOf: (scannedRows) => scannedRows.map((row) => ({ ...row, rule: RECURSION_RULE })),
+    findingsOf: (scannedRows) => scannedRows.map((row) => ({ rule: RECURSION_RULE, ...row })).filter(({ rule, path: filePath }) => rule !== "house(no-shadow)" || !isTestPath(filePath)),
   });
   return {
     findings: rows.filter(({ unread }) => unread === undefined),
@@ -209,7 +284,7 @@ function recursionRuns(request, files) {
   const pythonFiles = presentPaths(request.root, files.filter((filePath) => hasExtension(filePath, PYTHON_EXTENSIONS)));
   return [
     recursionRun(request, "Recursion scan", [process.execPath], "recursion-scanner.mjs", scriptFiles),
-    recursionRun(request, "Python recursion scan", [pythonBin(), "-I"], "recursion-scanner.py", pythonFiles),
+    recursionRun(request, "Python scan", [pythonBin(), "-I"], "recursion-scanner.py", pythonFiles),
   ];
 }
 
@@ -221,12 +296,18 @@ function limitRuns(request, files) {
 }
 
 function judgedRuns(root, engineRuns) {
-  return { findings: engineRuns.flatMap(({ findings }) => findings).filter((finding) => isCountedFinding(root, finding)).map(withWeight), unjudged: engineRuns.flatMap(({ unjudged }) => unjudged) };
+  const { judged, unresolvedPaths } = withoutUnprovenLeaks(root, engineRuns.flatMap(({ findings }) => findings));
+  return {
+    findings: judged.filter((finding) => isCountedFinding(root, finding)).map(withWeight),
+    unjudged: engineRuns.flatMap(({ unjudged }) => unjudged),
+    unresolvedPaths,
+  };
 }
 
 export function lintFindings({ root, files, targets, isTypeAware, timeoutMs, ruleSet = ruleSetIn(RULE_DIRECTORY) }) {
   const request = { root, targets, isTypeAware, timeoutMs, ruleSet };
-  return judgedRuns(root, [...limitRuns(request, files), ...recursionRuns(request, files)]);
+  const shellFiles = presentPaths(root, files.filter((filePath) => hasExtension(filePath, SHELL_EXTENSIONS)));
+  return judgedRuns(root, [...limitRuns(request, files), ...recursionRuns(request, files), ...shellCheckRuns(request, shellFiles)]);
 }
 
 export function functionSizeSyntaxFor(filePath) {

@@ -101,6 +101,25 @@ test("a review stamp refuses lint problems the change adds, callers in untouched
   for (const expectedText of ["BLE001", "job.py:4", "ty(invalid-assignment)"]) assert.ok(python.stderr.includes(expectedText), python.stderr);
 });
 
+test("a review stamp refuses leaked any, rebound Python names, and risky shell, and judges no leak where types do not resolve", () => {
+  const foreign = makeLintedRepository(false);
+  writeInto(foreign, "unresolved.ts", "import { gone } from \"not-installed\";\nexport const lost = gone().map((row) => row.name);\n");
+  writeInto(foreign, "library.sh", "source \"$LIBRARY/log.sh\"\necho \"$FROM_LIBRARY\"\n");
+  writeInto(foreign, "handler.ts", "import type { Handler } from \"not-installed\";\nexport const handler: Handler = (event) => event.id;\n");
+  writeInto(foreign, "rows.py", "SUFFIXES = [name.lower() for name in (\"A\", \"B\")]\n\n\ndef total(rows: list[int], name: str) -> int:\n    del name\n    first = rows[0]\n    return first + sum(row for row in rows)\n");
+  const passed = stamp(foreign);
+  assert.equal(passed.status, 0, passed.stderr);
+
+  writeInto(foreign, "leak.ts", "const parsed = JSON.parse(\"{}\");\nexport const name: string = parsed.name;\nexport const first = [1][0]!;\n");
+  writeInto(foreign, "remove.sh", "rm $1\n");
+  writeInto(foreign, "climb.py", "limit = 3\n\n\ndef climb(count: int) -> int:\n    count = count + 1\n    limit = count\n    _ = [count for count in range(limit)]\n    return 1 if limit else 2 if count else 3\n");
+  const refused = stamp(foreign);
+  assert.equal(refused.status, 32, refused.stderr);
+  for (const expectedText of ["no-unsafe-member-access)\n  leak.ts:2", "no-non-null-assertion)\n  leak.ts:3", "SC2086\n  remove.sh:1", "house(no-param-reassign)\n  climb.py:5", "house(no-shadow)\n  climb.py:6", "house(no-shadow)\n  climb.py:6 limit is already bound in an outer scope; rename one\n  climb.py:7 count", "house(no-nested-ternary)\n  climb.py:8"]) {
+    assert.ok(refused.stderr.includes(expectedText), `${expectedText} missing from ${refused.stderr}`);
+  }
+});
+
 test("a review stamp refuses lint problems in a repo the carbon unit does not own", () => {
   const foreign = makeLintedRepository(false);
   writeInto(foreign, "caller.ts", "async function send(): Promise<void> {}\nvoid send();\n");

@@ -9,6 +9,7 @@ node = "24"
 "npm:typescript" = "latest"
 "npm:typescript-language-server" = "latest"
 ruff = "latest"
+shellcheck = "latest"
 ty = "latest"
 uv = "latest"
 

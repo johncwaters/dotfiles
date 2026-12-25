@@ -70,6 +70,18 @@
     "no-shadow": "error",
     "no-useless-assignment": "error",
     "no-unused-expressions": "error",
-    "array-callback-return": "error"
+    "array-callback-return": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "no-nested-ternary": "error",
+    "max-params": [
+      "error",
+      5
+    ]
   }
 }

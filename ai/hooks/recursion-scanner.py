@@ -7,12 +7,23 @@ FUNCTION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
 RECEIVER_NAMES = {"self", "cls"}
 ITERATING_CALL_NAMES = {"map", "filter"}
 MAX_FUNCTIONS_PER_FILE = 2000
+NAMED_TYPES = (*FUNCTION_TYPES, ast.ClassDef, ast.ExceptHandler)
+COMPREHENSION_TYPES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+CAPTURE_TYPES = (ast.MatchAs, ast.MatchStar)
+CONVENTIONAL_NAMES = {"_", *RECEIVER_NAMES}
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
-Scope = ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
+Scope = ast.Module | Function | ast.Lambda | ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 LexicalNames = dict[tuple[int, str], Function | None]
 MemberNames = dict[tuple[int, str], Function]
 Call = tuple[Function, Function, int]
+
+
+class Binding(NamedTuple):
+    scopes: tuple["Scope", ...]
+    name: str
+    line: int
+    is_parameter: bool
 
 
 class Placement(NamedTuple):
@@ -23,14 +34,21 @@ class Placement(NamedTuple):
     receiver_class: ast.ClassDef | None
 
 
+def enclosing_function_scopes(scopes: tuple[Scope, ...]) -> tuple[Scope, ...]:
+    depth = next(index for index, scope in enumerate(scopes) if not isinstance(scope, COMPREHENSION_TYPES))
+    return scopes[depth:]
+
+
 def placement_inside(parent: Placement) -> Placement:
     node = parent.node
     if isinstance(node, ast.ClassDef):
         return parent._replace(class_body=node)
     if isinstance(node, FUNCTION_TYPES):
         return Placement(node, node, (node, *parent.scopes), None, parent.class_body or parent.receiver_class)
-    if isinstance(node, ast.Lambda):
-        return parent._replace(scopes=(node, *parent.scopes))
+    if isinstance(node, (ast.Lambda, *COMPREHENSION_TYPES)):
+        return parent._replace(scopes=(node, *parent.scopes), class_body=None)
+    if isinstance(node, ast.NamedExpr):
+        return parent._replace(scopes=enclosing_function_scopes(parent.scopes))
     return parent
 
 
@@ -46,7 +64,7 @@ def placements_in(tree: ast.Module) -> list[Placement]:
 
 
 def parameter_names(scope: Scope) -> set[str]:
-    if isinstance(scope, ast.Module):
+    if not isinstance(scope, (*FUNCTION_TYPES, ast.Lambda)):
         return set()
     arguments = scope.args
     listed = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg]
@@ -129,8 +147,7 @@ def resolved_calls(placements: list[Placement]) -> list[Call]:
     return sorted(calls, key=lambda call: call[2])
 
 
-def recursive_calls(tree: ast.Module) -> list[dict[str, object]]:
-    placements = placements_in(tree)
+def recursive_calls(placements: list[Placement]) -> list[dict[str, object]]:
     if sum(isinstance(placement.node, FUNCTION_TYPES) for placement in placements) > MAX_FUNCTIONS_PER_FILE:
         raise ValueError(f"more than {MAX_FUNCTIONS_PER_FILE} functions")
     calls = resolved_calls(placements)
@@ -145,11 +162,70 @@ def recursive_calls(tree: ast.Module) -> list[dict[str, object]]:
     ]
 
 
+def bound_name_and_line_of(node: ast.AST) -> tuple[str | None, int]:
+    if isinstance(node, (*NAMED_TYPES, *CAPTURE_TYPES)):
+        return node.name, node.lineno
+    if isinstance(node, ast.MatchMapping):
+        return node.rest, node.lineno
+    if isinstance(node, (ast.alias, ast.Name)):
+        return bound_name_of(node), node.lineno
+    return None, 0
+
+
+def bindings_in(placements: list[Placement]) -> list[Binding]:
+    bindings = []
+    for placement in placements:
+        node = placement.node
+        if isinstance(node, ast.arg):
+            bindings.append(Binding(placement.scopes, node.arg, node.lineno, True))
+            continue
+        name, line = bound_name_and_line_of(node)
+        if name is not None and placement.class_body is None:
+            bindings.append(Binding(placement.scopes, name, line, False))
+    return sorted(bindings, key=lambda binding: binding.line)
+
+
+def names_declared_elsewhere(placements: list[Placement], declaration: type[ast.Global] | type[ast.Nonlocal]) -> set[tuple[int, str]]:
+    return {(id(placement.scopes[0]), name) for placement in placements if isinstance(placement.node, declaration) for name in placement.node.names}
+
+
+def owning_scopes(binding: Binding, nonlocal_names: set[tuple[int, str]], bound_names: set[tuple[int, str]]) -> tuple[Scope, ...]:
+    if (id(binding.scopes[0]), binding.name) not in nonlocal_names:
+        return binding.scopes
+    owners = [index for index, scope in enumerate(binding.scopes) if (id(scope), binding.name) in bound_names - nonlocal_names]
+    return binding.scopes[owners[0]:] if owners else binding.scopes
+
+
+def rebound_names(placements: list[Placement]) -> list[dict[str, object]]:
+    global_names = names_declared_elsewhere(placements, ast.Global)
+    nonlocal_names = names_declared_elsewhere(placements, ast.Nonlocal)
+    bindings = [binding for binding in bindings_in(placements) if (id(binding.scopes[0]), binding.name) not in global_names]
+    bound_names = {(id(binding.scopes[0]), binding.name) for binding in bindings}
+    parameters = {(id(binding.scopes[0]), binding.name) for binding in bindings if binding.is_parameter}
+    rows: dict[tuple[str, int, str], dict[str, object]] = {}
+    for binding in bindings:
+        scopes = owning_scopes(binding, nonlocal_names, bound_names)
+        key = (id(scopes[0]), binding.name)
+        if not binding.is_parameter and key in parameters:
+            rows.setdefault(("house(no-param-reassign)", *key), {"line": binding.line, "message": f"{binding.name} is a parameter; give the new value its own name"})
+        is_shadowing = any((id(outer_scope), binding.name) in bound_names - nonlocal_names for outer_scope in scopes[1:])
+        if is_shadowing and binding.name not in CONVENTIONAL_NAMES:
+            rows.setdefault(("house(no-shadow)", *key), {"line": binding.line, "message": f"{binding.name} is already bound in an outer scope; rename one"})
+    return [{"rule": rule, **row} for (rule, _, _), row in rows.items()]
+
+
+def nested_ternaries(placements: list[Placement]) -> list[dict[str, object]]:
+    ternaries = [placement.node for placement in placements if isinstance(placement.node, ast.IfExp)]
+    nested = [branch for ternary in ternaries for branch in (ternary.body, ternary.orelse) if isinstance(branch, ast.IfExp)]
+    return [{"rule": "house(no-nested-ternary)", "line": branch.lineno, "message": "nested ternary; return early or use a lookup"} for branch in nested]
+
+
 def scanned_file(file_path: str) -> list[dict[str, object]]:
     try:
         with open(file_path, "rb") as source_file:
-            tree = ast.parse(source_file.read())
-        return [{**call, "path": file_path} for call in recursive_calls(tree)]
+            placements = placements_in(ast.parse(source_file.read()))
+        rows = [*recursive_calls(placements), *rebound_names(placements), *nested_ternaries(placements)]
+        return [{**row, "path": file_path} for row in rows]
     except (SyntaxError, ValueError, RecursionError, MemoryError) as unread:
         return [{"unread": f"{file_path}: {unread}"}]
 

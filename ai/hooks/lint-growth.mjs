@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { readGitOutput } from "./git-probes.mjs";
-import { isLintablePath, isLinterConfigPath, isTypeConfigPath, lintFindings, UNPARSED_RULE } from "./lint-engines.mjs";
+import { isLeakedAny, isLinterConfigPath, isStampLintedPath, isTypeConfigPath, lintFindings, UNPARSED_RULE } from "./lint-engines.mjs";
 import { describeSessionOwnership } from "./repo-ownership.mjs";
 
 const ENGINE_TIMEOUT_MS = 60_000;
@@ -116,7 +116,11 @@ function comparePass(before, after) {
   const isUnjudgedAfter = ({ engine, explanation }) => after.unjudged.some((failure) => failure.engine === engine && failure.explanation === explanation);
   const failedEngines = new Set(before.unjudged.filter((failure) => !isUnjudgedAfter(failure)).map(({ engine }) => engine));
   const unparsedPaths = new Set(before.findings.filter(({ rule }) => rule === UNPARSED_RULE).map((finding) => finding.path));
-  const isComparable = (finding) => !failedEngines.has(finding.engine) && (finding.rule === UNPARSED_RULE || !unparsedPaths.has(finding.path));
+  const isComparable = (finding) => {
+    if (failedEngines.has(finding.engine)) return false;
+    if (isLeakedAny(finding) && before.unresolvedPaths.has(finding.path)) return false;
+    return finding.rule === UNPARSED_RULE || !unparsedPaths.has(finding.path);
+  };
   const unparsedNotes = [...unparsedPaths].map((unparsedPath) => ({ engine: "comparison", explanation: `${unparsedPath} did not parse before this change` }));
   return {
     before: before.findings,
@@ -133,7 +137,7 @@ function compareTrees(repositoryTop, trees, changedPaths, workDirectory, ruleSet
   copyConfigs(afterDirectory, beforeDirectory, changedPaths.filter(isTypeConfigPath));
   for (const directory of [beforeDirectory, afterDirectory]) linkIgnoredEntries(repositoryTop, directory, ignoredEntries);
   const lintTree = (root, pass) => lintFindings({ root, ...pass, isTypeAware: true, timeoutMs: ENGINE_TIMEOUT_MS, ruleSet });
-  const passes = lintPasses(repositoryTop, changedPaths.filter(isLintablePath)).map((pass) => ({ pass, after: lintTree(afterDirectory, pass) }));
+  const passes = lintPasses(repositoryTop, changedPaths.filter(isStampLintedPath)).map((pass) => ({ pass, after: lintTree(afterDirectory, pass) }));
   const isClean = passes.every(({ after }) => after.findings.length === 0);
   const comparisons = passes.map(({ pass, after }) => (isClean ? { before: [], after: [], unjudged: after.unjudged } : comparePass(lintTree(beforeDirectory, pass), after)));
   const netNew = netNewRules(comparisons.flatMap(({ before }) => before), comparisons.flatMap(({ after }) => after));
@@ -146,7 +150,7 @@ function compareTrees(repositoryTop, trees, changedPaths, workDirectory, ruleSet
 
 export function lintGrowth(repositoryTop, beforeTree, afterTree, ruleSet) {
   const changedPaths = changedPathsBetween(repositoryTop, beforeTree, afterTree);
-  if (!changedPaths.some(isLintablePath)) return { netNew: [], refusals: [], unjudged: [] };
+  if (!changedPaths.some(isStampLintedPath)) return { netNew: [], refusals: [], unjudged: [] };
   const workDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lint-growth-")));
   try {
     return compareTrees(repositoryTop, { before: beforeTree, after: afterTree }, changedPaths, workDirectory, ruleSet);

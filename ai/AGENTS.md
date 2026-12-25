@@ -73,9 +73,10 @@ Never shadow a name, reassign a parameter, or overwrite a loop variable in its b
 </code_style_naming>
 
 <code_limits>
-At most 500 lines per file, 60 per function, 4 nested blocks, complexity 15; no recursion (use a loop with an explicit stack), floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
+At most 500 lines per file, 60 per function, 5 parameters, 4 nested blocks, complexity 15, and in Python 50 statements and 12 branches; no recursion (use a loop with an explicit stack), floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
 Every limit binds in every repo, above its own conventions; the review stamp refuses what a change adds.
-No `any` in TypeScript or `Any` in Python: take `unknown` or `object` from outside and narrow it.
+No `any` or non-null `!` in TypeScript, nor `Any` in Python: take `unknown` or `object` from outside and narrow it.
+Shell passes ShellCheck.
 In Rust, no `unsafe`, `macro_rules!`, unbounded channel, `mem::forget`, or `Box::leak`.
 No `while (true)`, `for (;;)`, or Python `while True`; give every retry, poll, and paging loop an attempt cap, and step every `for` counter toward its bound.
 No timers in any language, tests included: no `setTimeout`, `setInterval`, constant sleep, or loop that reads the clock, since each guesses when something happens. Await the event itself. A deadline passed to an outside call is fine, as is a wait whose length the other side or a backoff sets.

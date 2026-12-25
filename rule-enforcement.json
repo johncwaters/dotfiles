@@ -172,7 +172,9 @@
         "kind": "check",
         "by": [
           "ai/hooks/edit-judge.mjs",
-          "ai/hooks/test/block-vague-names.test.mjs"
+          "ai/hooks/recursion-scanner.py",
+          "ai/hooks/test/block-vague-names.test.mjs",
+          "ai/hooks/test/diff-growth.test.mjs"
         ]
       },
       "code_limits": {
