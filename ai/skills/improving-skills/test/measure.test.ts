@@ -256,7 +256,9 @@ test("the checker scores a run against the start it recorded, whatever the run d
   for (const file of Object.keys(crateFiles)) fs.rmSync(inWorkspace(file));
 
   writeFile(inWorkspace("made.py"), "ONE = 1\n");
-  const emptyFolder = path.join(sandbox, "no-python-tools");
-  runChecker("Stop", { PYTHONUSERBASE: emptyFolder, MISE_DATA_DIR: emptyFolder });
-  assert.match(fs.readFileSync(faultPath, "utf8"), /could not judge this commit: Ruff did not run: \w+Error: No module named/);
+  const brokenTools = path.join(sandbox, "broken-tools");
+  writeFile(path.join(brokenTools, "ruff"), "#!/bin/sh\necho 'this Ruff is broken' >&2\nexit 1\n");
+  fs.chmodSync(path.join(brokenTools, "ruff"), 0o755);
+  runChecker("Stop", { PATH: `${brokenTools}:${env.PATH}`, MISE_DATA_DIR: brokenTools });
+  assert.match(fs.readFileSync(faultPath, "utf8"), /could not judge this commit: Ruff did not run: this Ruff is broken/);
 });
