@@ -6,11 +6,15 @@ use std::collections::{BTreeSet, HashSet};
 
 const MAX_LENGTH_BYTES: usize = 80;
 const MAX_SUBCOMMAND_BYTES: usize = 400;
-const SHELL_KEYWORDS: [&str; 9] = ["do", "then", "else", "if", "while", "until", "exec", "time", "builtin"];
-const SIMPLE_WRAPPERS: [&str; 6] = ["nohup", "setsid", "env", "sudo", "stdbuf", "command"];
+const SHELL_KEYWORDS: [&str; 7] = ["do", "then", "else", "if", "while", "until", "builtin"];
+const SIMPLE_WRAPPERS: [&str; 2] = ["nohup", "setsid"];
 const FLAG_VALUE_WRAPPERS: [&str; 4] = ["nice", "ionice", "chrt", "taskset"];
+const ENV_VALUE_FLAGS: [&str; 5] = ["-u", "-C", "-S", "--unset", "--chdir"];
+const SUDO_VALUE_FLAGS: [&str; 5] = ["-u", "-g", "-C", "-D", "-p"];
+const STDBUF_VALUE_FLAGS: [&str; 3] = ["-i", "-o", "-e"];
 
-static ASSIGNMENT: Pattern = Pattern::new(r#"(?m)^[ \t]*(?:(?:export|readonly|local|declare(?:[ \t]+-\w+)*)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|)\n#]{0,80})"#);
+static ASSIGNMENT: Pattern =
+    Pattern::new(r#"(?m)^[ \t]*(?:(?:export|readonly|local|declare(?:[ \t]+-\w+)*)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=((?:["']?\$\(\([^()\n]{1,80}\)\)["']?|[^\s;&|)\n#]{0,80}))"#);
 static PURE_NUMBER: Pattern = Pattern::new(r#"^["']?\+?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[smhd]?["']?$"#);
 static VARIABLE_REFERENCE: Pattern = Pattern::new(r#"^["']?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?["']?$"#);
 static DEFAULT_NUMBER: Pattern = Pattern::new(r#"^["']?\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=](["']?\+?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[smhd]?["']?)\}["']?$"#);
@@ -92,7 +96,63 @@ fn skip_wrapper_flags(words: &[&str], mut index: usize, takes_flag_values: bool)
     index
 }
 
+fn skip_flag_set(words: &[&str], mut index: usize, value_flags: &[&str], allows_env: bool) -> usize {
+    while index < words.len() {
+        let word = words[index];
+        if word == "--" {
+            return index + 1;
+        }
+        if allows_env && is_env_assignment(word) {
+            index += 1;
+            continue;
+        }
+        if !word.starts_with('-') {
+            break;
+        }
+        index += 1;
+        if value_flags.contains(&word) && index < words.len() {
+            index += 1;
+        }
+    }
+    index
+}
+
+fn skip_command_builtin(words: &[&str], mut index: usize) -> Option<usize> {
+    while index < words.len() && words[index].starts_with('-') {
+        let flag = words[index];
+        if flag == "--" {
+            return Some(index + 1);
+        }
+        if flag.contains(['v', 'V']) || flag != "-p" {
+            return None;
+        }
+        index += 1;
+    }
+    Some(index)
+}
+
+fn advance_wrapper(words: &[&str], index: usize, word: &str) -> Option<usize> {
+    match word {
+        "command" => skip_command_builtin(words, index + 1),
+        "time" => Some(skip_flag_set(words, index + 1, &[], false)),
+        "exec" => Some(skip_flag_set(words, index + 1, &["-a"], false)),
+        "env" => Some(skip_flag_set(words, index + 1, &ENV_VALUE_FLAGS, true)),
+        "sudo" => Some(skip_flag_set(words, index + 1, &SUDO_VALUE_FLAGS, true)),
+        "stdbuf" => Some(skip_flag_set(words, index + 1, &STDBUF_VALUE_FLAGS, false)),
+        _ if SIMPLE_WRAPPERS.contains(&word) => Some(skip_wrapper_flags(words, index + 1, false)),
+        "timeout" => {
+            let after_flags = skip_wrapper_flags(words, index + 1, true);
+            Some(after_flags + usize::from(after_flags < words.len()))
+        }
+        _ if FLAG_VALUE_WRAPPERS.contains(&word) => Some(skip_wrapper_flags(words, index + 1, true)),
+        _ => None,
+    }
+}
+
 fn starts_a_command(code: &str, start: usize) -> bool {
+    if start > 0 && !code.as_bytes()[start - 1].is_ascii_whitespace() && !b";&|({!)\n".contains(&code.as_bytes()[start - 1]) {
+        return false;
+    }
     let before = words_before(code, start).trim_end_matches([' ', '\t']);
     if start == 0 || before.is_empty() || before.ends_with(['\n', ';', '&', '|', '(', '{', '!', ')']) {
         return true;
@@ -106,16 +166,10 @@ fn starts_a_command(code: &str, start: usize) -> bool {
             index += 1;
             continue;
         }
-        if SIMPLE_WRAPPERS.contains(&word) {
-            index = skip_wrapper_flags(&words, index + 1, false);
-            continue;
-        }
-        if word == "timeout" || FLAG_VALUE_WRAPPERS.contains(&word) {
-            index = skip_wrapper_flags(&words, index + 1, true);
-            index += usize::from(word == "timeout" && index < words.len());
-            continue;
-        }
-        return false;
+        let Some(next) = advance_wrapper(&words, index, word) else {
+            return false;
+        };
+        index = next;
     }
     true
 }
@@ -141,21 +195,118 @@ fn has_constant_sleep_operand(after: &str, numeric_variables: &HashSet<String>) 
     if trimmed.len() == after.len() {
         return false;
     }
-    let command_tail = trimmed.split(['\n', ';', '&', '|', ')', '#', '<', '>']).next().unwrap_or_default();
+    let command_tail = trimmed.split(['\n', ';', '&', '|', ')', '#']).next().unwrap_or_default();
     let mut operands = command_tail.split_whitespace().peekable();
     if operands.peek() == Some(&"--") {
         operands.next();
     }
-    operands.any(|operand| is_constant(operand, numeric_variables))
+    let mut is_redirect_target = false;
+    for operand in operands {
+        if is_redirect_target {
+            is_redirect_target = false;
+            continue;
+        }
+        if operand.contains(['<', '>']) {
+            is_redirect_target = operand.ends_with(['<', '>']);
+            continue;
+        }
+        if is_constant(operand, numeric_variables) {
+            return true;
+        }
+    }
+    false
 }
 
-fn is_quoted_sleep_command(text: &str, range: &std::ops::Range<usize>) -> bool {
-    let raw = &text[range.clone()];
-    let inner = raw.strip_prefix('"').and_then(|tail| tail.strip_suffix('"')).or_else(|| raw.strip_prefix('\'').and_then(|tail| tail.strip_suffix('\'')));
-    inner.is_some_and(|path| (path == "sleep" || path.ends_with("/sleep")) && !path.bytes().any(|byte| byte.is_ascii_whitespace()))
+fn unquote_shell_word(word: &str) -> String {
+    let mut out = String::with_capacity(word.len());
+    let bytes = word.as_bytes();
+    let mut index = 0;
+    let mut quote: u8 = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if quote == 0 && byte == b'$' && matches!(bytes.get(index + 1), Some(b'\'' | b'"')) {
+            quote = bytes[index + 1];
+            index += 2;
+            continue;
+        }
+        if quote == 0 && matches!(byte, b'\'' | b'"') {
+            quote = byte;
+            index += 1;
+            continue;
+        }
+        if quote != 0 && byte == quote {
+            quote = 0;
+            index += 1;
+            continue;
+        }
+        if quote != b'\'' && byte == b'\\' && index + 1 < bytes.len() {
+            let next = word[index + 1..].chars().next();
+            out.extend(next);
+            index += 1 + next.map_or(1, char::len_utf8);
+            continue;
+        }
+        let Some(letter) = word[index..].chars().next() else {
+            break;
+        };
+        out.push(letter);
+        index += letter.len_utf8();
+    }
+    out
 }
 
-fn sleep_commands_in(text: &str, code: &str, numeric_variables: &HashSet<String>) -> Vec<usize> {
+fn scan_shell_word_end(text: &str, start: usize) -> usize {
+    let bytes = text.as_bytes();
+    let mut index = start;
+    let mut quote: u8 = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if quote == 0 && (byte.is_ascii_whitespace() || b";&|()".contains(&byte)) {
+            break;
+        }
+        if quote != b'\'' && byte == b'\\' && index + 1 < bytes.len() {
+            index += 1 + text[index + 1..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        }
+        if quote == 0 && matches!(byte, b'\'' | b'"') {
+            quote = byte;
+            index += 1;
+            continue;
+        }
+        if quote == byte {
+            quote = 0;
+            index += 1;
+            continue;
+        }
+        index += text[index..].chars().next().map_or(1, char::len_utf8);
+    }
+    index
+}
+
+fn obfuscated_sleep_commands_in(text: &str, code: &str, numeric_variables: &HashSet<String>, skipped: &[&std::ops::Range<usize>]) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index].is_ascii_whitespace() || b";&|()".contains(&bytes[index]) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        index = scan_shell_word_end(text, start);
+        let token = &text[start..index];
+        if !token.contains(['"', '\'', '\\']) || skipped.iter().any(|span| span.contains(&start)) || code.as_bytes().get(start).is_none_or(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let unquoted = unquote_shell_word(token);
+        let is_sleep = (unquoted == "sleep" || unquoted.ends_with("/sleep")) && !unquoted.bytes().any(|byte| byte.is_ascii_whitespace());
+        if is_sleep && starts_a_command(code, start) && has_constant_sleep_operand(text_after(text, index, MAX_LENGTH_BYTES), numeric_variables) {
+            offsets.push(start);
+        }
+    }
+    offsets
+}
+
+fn sleep_commands_in(text: &str, code: &str, numeric_variables: &HashSet<String>, skipped: &[&std::ops::Range<usize>]) -> Vec<usize> {
     let mut offsets = Vec::new();
     let bare = words_in(code, "sleep").map(|start| (start, start + "sleep".len()));
     let pathed = PATH_SLEEP.ranges_in(code).into_iter().map(|range| (range.start, range.end));
@@ -168,6 +319,7 @@ fn sleep_commands_in(text: &str, code: &str, numeric_variables: &HashSet<String>
             offsets.push(start);
         }
     }
+    offsets.extend(obfuscated_sleep_commands_in(text, code, numeric_variables, skipped));
     offsets
 }
 
@@ -200,17 +352,10 @@ fn unsignallable_shell_waits(text: &str, code: &str, numeric_variables: &HashSet
 }
 
 pub fn shell_sleeps_in(masked: &MaskedText) -> Vec<usize> {
-    let numeric_variables = numeric_variables_in(&masked.code);
-    let mut offsets: BTreeSet<usize> = sleep_commands_in(masked.text, &masked.code, &numeric_variables).into_iter().collect();
-    let quoted = masked
-        .strings()
-        .filter(|range| {
-            is_quoted_sleep_command(masked.text, range)
-                && starts_a_command(&masked.code, range.start)
-                && has_constant_sleep_operand(text_after(masked.text, range.end, MAX_LENGTH_BYTES), &numeric_variables)
-        })
-        .map(|range| range.start);
-    offsets.extend(quoted);
+    let unmasked_strings = masked.code_with_strings();
+    let numeric_variables = numeric_variables_in(&unmasked_strings);
+    let multiline_spans: Vec<&std::ops::Range<usize>> = masked.strings().filter(|range| masked.text[(*range).clone()].contains('\n')).collect();
+    let mut offsets: BTreeSet<usize> = sleep_commands_in(masked.text, &masked.code, &numeric_variables, &multiline_spans).into_iter().collect();
     offsets.extend(unsignallable_shell_waits(masked.text, &masked.code, &numeric_variables));
     for found_head in SUBSHELL_HEAD.ranges_in(&masked.code) {
         let start = found_head.start;
@@ -225,7 +370,7 @@ pub fn shell_sleeps_in(masked: &MaskedText) -> Vec<usize> {
         let clipped = text_after(inner, 0, MAX_SUBCOMMAND_BYTES);
         let mut combined_vars = numeric_variables.clone();
         combined_vars.extend(numeric_variables_in(clipped));
-        if !sleep_commands_in(clipped, clipped, &combined_vars).is_empty() || !unsignallable_shell_waits(clipped, clipped, &combined_vars).is_empty() {
+        if !sleep_commands_in(clipped, clipped, &combined_vars, &[]).is_empty() || !unsignallable_shell_waits(clipped, clipped, &combined_vars).is_empty() {
             offsets.insert(start);
         }
     }

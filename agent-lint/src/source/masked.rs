@@ -54,6 +54,10 @@ impl<'text> MaskedText<'text> {
         masked(self.text, self.spans.iter().filter(|span| !span.is_comment), '_')
     }
 
+    pub fn code_with_strings(&self) -> String {
+        masked(self.text, self.spans.iter().filter(|span| span.is_comment), '_')
+    }
+
     pub fn strings(&self) -> impl Iterator<Item = &Range<usize>> {
         self.spans.iter().filter(|span| !span.is_comment).map(|span| &span.range)
     }

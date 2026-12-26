@@ -38,7 +38,8 @@ pub const RISKY_RUST: Rule = Rule {
     ],
 };
 
-static SYNTAX_RISK: Pattern = Pattern::new(r"\bunsafe(?:\s*\{|\s+(?:fn|impl|trait|extern)\b)|\bmacro_rules!|\.leak\(\s*\)");
+static SYNTAX_RISK: Pattern = Pattern::new(r"\bunsafe(?:\s*\{|\s+(?:fn|impl|trait|extern)\b)|\bmacro_rules!|\.leak(?:::<[^>]{0,200}>)?\s*\(\s*\)");
+static BARE_LEAK: Pattern = Pattern::new(r"\b(?:mem::forget|ManuallyDrop(?:::<[^>]{0,200}>)?::new|(?:Box|Vec|String)(?:::<[^>]{0,200}>)?::leak)(?:::<[^>]{0,200}>)?\b(?!\s*\()");
 
 fn is_channel_prefix(prefix: &[&str]) -> bool {
     prefix.iter().any(|segment| matches!(*segment, "mpsc" | "flume" | "kanal" | "async_channel" | "crossbeam_channel") || segment.ends_with("channel"))
@@ -108,10 +109,17 @@ fn is_risky_call(call: &ResolvedCall<'_>, wildcards: &[Vec<String>]) -> bool {
     }
 }
 
+fn is_use_line(code: &str, start: usize) -> bool {
+    let line_start = code[..start].rfind('\n').map_or(0, |index| index + 1);
+    let prefix = code[line_start..start].trim_start();
+    prefix.starts_with("use ") || (prefix.starts_with("pub") && prefix.contains("use "))
+}
+
 fn risks_in(tree: &SyntaxTree) -> Vec<usize> {
     let masked = tree.masked_text(Rust);
     let targets = RustTargets::of(tree);
     let mut offsets: BTreeSet<usize> = SYNTAX_RISK.ranges_in(&masked.code).into_iter().map(|found| found.end - 1).collect();
+    offsets.extend(BARE_LEAK.ranges_in(&masked.code).into_iter().filter(|found| !is_use_line(&masked.code, found.start)).map(|found| found.end - 1));
     for entry in &targets.uses {
         if is_risky_import(entry) {
             offsets.insert(entry.offset);

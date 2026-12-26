@@ -85,6 +85,13 @@ fn bind_import(state: &mut ScriptState, statement: Place<'_>, aliases: &mut Vec<
     }
 }
 
+fn specifier_name(node: Place<'_>) -> String {
+    if node.kind() == "string" {
+        return unquote_script(node.text()).unwrap_or_else(|| node.text().to_owned());
+    }
+    node.text().to_owned()
+}
+
 fn bind_import_node(state: &mut ScriptState, place: Place<'_>, module: &str, aliases: &mut Vec<ScriptAlias>) {
     if matches!(place.kind(), "import_clause" | "namespace_import") {
         if let Some(name) = place.children().find(|child| child.kind() == "identifier") {
@@ -95,24 +102,30 @@ fn bind_import_node(state: &mut ScriptState, place: Place<'_>, module: &str, ali
     let Some(imported) = (place.kind() == "import_specifier").then(|| place.field("name")).flatten() else {
         return;
     };
-    let local_name = place.field("alias").unwrap_or(imported).text().to_owned();
-    let target = Target::Imported { module: module.to_owned(), path: vec![imported.text().to_owned()] };
+    let exported_name = specifier_name(imported);
+    let local_name = place.field("alias").map_or_else(|| exported_name.clone(), |alias| alias.text().to_owned());
+    let target = Target::Imported { module: module.to_owned(), path: vec![exported_name] };
     if place.field("alias").is_some() {
         aliases.push(ScriptAlias { offset: imported.start(), target: target.clone(), local_name: local_name.clone(), is_type_cast: false });
     }
     bind(state, local_name, ScriptBinding::Resolved(target));
 }
 
-fn record_export(statement: Place<'_>, exports: &mut Vec<ScriptExport>) {
-    let Some(module) = statement.field("source").and_then(|source| unquote_script(source.text())) else {
-        return;
-    };
+fn record_export(state: &ScriptState, statement: Place<'_>, exports: &mut Vec<ScriptExport>) {
+    let module = statement.field("source").and_then(|source| unquote_script(source.text()));
     for specifier in statement.within().filter(|place| place.kind() == "export_specifier") {
         let Some(exported) = specifier.field("name") else {
             continue;
         };
-        let target = Target::Imported { module: module.clone(), path: vec![exported.text().to_owned()] };
-        exports.push(ScriptExport { offset: exported.start(), target, alias: specifier.field("alias").map(|alias| alias.text().to_owned()) });
+        let alias = specifier.field("alias").map(specifier_name);
+        if let Some(source_module) = &module {
+            let target = Target::Imported { module: source_module.clone(), path: vec![specifier_name(exported)] };
+            exports.push(ScriptExport { offset: exported.start(), target, alias });
+            continue;
+        }
+        if let Some(ScriptBinding::Resolved(target)) = state.bindings.get(exported.text()).and_then(|stack| stack.last()) {
+            exports.push(ScriptExport { offset: exported.start(), target: target.clone(), alias });
+        }
     }
 }
 
@@ -284,7 +297,7 @@ impl<'tree> ScriptTargets<'tree> {
                 "for_in_statement" if place.field("kind").is_some() => bind_dynamic_field(&mut state, place.field("left"), &mut aliases),
                 "catch_clause" => bind_dynamic_field(&mut state, place.field("parameter"), &mut aliases),
                 "import_statement" => bind_import(&mut state, place, &mut aliases),
-                "export_statement" => record_export(place, &mut exports),
+                "export_statement" => record_export(&state, place, &mut exports),
                 "variable_declarator" => bind_declarator(&mut state, place, &mut aliases),
                 "assignment_expression" => bind_assignment(&mut state, place, &mut aliases),
                 "call_expression" => {

@@ -99,17 +99,24 @@ fn collect_callable_params(tree: &SyntaxTree) -> HashMap<usize, Vec<usize>> {
 }
 
 fn find_matching_angle(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
     let mut depth = 0_usize;
-    for (index, byte) in text.bytes().enumerate() {
-        if byte == b'<' {
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'-' && bytes.get(index + 1) == Some(&b'>') {
+            index += 2;
+            continue;
+        }
+        if bytes[index] == b'<' {
             depth += 1;
         }
-        if byte == b'>' {
+        if bytes[index] == b'>' {
             depth = depth.saturating_sub(1);
             if depth == 0 {
                 return Some(index);
             }
         }
+        index += 1;
     }
     None
 }
@@ -122,6 +129,13 @@ fn split_plain_rust_path(text: &str) -> Vec<String> {
     let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
+            b'-' if bytes.get(index + 1) == Some(&b'>') => {
+                if angle_depth == 0 {
+                    current.push_str("->");
+                }
+                index += 2;
+                continue;
+            }
             b'<' => angle_depth += 1,
             b'>' if angle_depth > 0 => angle_depth -= 1,
             b':' if angle_depth == 0 && bytes.get(index + 1) == Some(&b':') => {

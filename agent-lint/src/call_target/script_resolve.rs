@@ -1,3 +1,5 @@
+use super::script_strings::decode_js_escapes;
+pub use super::script_strings::unquote_script;
 use super::{ResolvedCall, Target};
 use crate::source::syntax::{Place, SyntaxTree};
 use std::collections::HashMap;
@@ -6,6 +8,7 @@ use std::rc::Rc;
 pub const MAX_STEPS: usize = 24;
 pub const MAX_WORK: usize = 48;
 pub const MAX_EVAL_STRING_BYTES: usize = 256;
+const MAX_RAW_STRING_BYTES: usize = MAX_EVAL_STRING_BYTES * 8;
 pub const MAX_TOTAL_STRINGS_BYTES: usize = 32_768;
 const GLOBAL_ROOTS: [&str; 4] = ["globalThis", "window", "self", "global"];
 pub const FUNCTION_KINDS: [&str; 6] = ["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition"];
@@ -48,52 +51,6 @@ enum ObjectLookup<'tree> {
     Expression(Place<'tree>),
     Own(Target),
     Missing,
-}
-
-fn hex_escape(rest: &str) -> Option<(char, usize)> {
-    if let Some(hex) = rest.strip_prefix('x').and_then(|tail| tail.get(..2)) {
-        return u32::from_str_radix(hex, 16).ok().and_then(char::from_u32).map(|letter| (letter, 3));
-    }
-    if let Some(braced) = rest.strip_prefix("u{")
-        && let Some(end) = braced.find('}')
-    {
-        return u32::from_str_radix(&braced[..end], 16).ok().and_then(char::from_u32).map(|letter| (letter, end + 3));
-    }
-    if let Some(hex) = rest.strip_prefix('u').and_then(|tail| tail.get(..4)) {
-        return u32::from_str_radix(hex, 16).ok().and_then(char::from_u32).map(|letter| (letter, 5));
-    }
-    None
-}
-
-fn decode_js_escapes(raw: &str) -> String {
-    let mut decoded = String::with_capacity(raw.len());
-    let mut index = 0;
-    let bytes = raw.as_bytes();
-    while index < bytes.len() {
-        if bytes[index] == b'\\'
-            && let Some((letter, width)) = hex_escape(&raw[index + 1..])
-        {
-            decoded.push(letter);
-            index += 1 + width;
-            continue;
-        }
-        let Some(letter) = raw[index..].chars().next() else {
-            break;
-        };
-        decoded.push(letter);
-        index += letter.len_utf8();
-    }
-    decoded
-}
-
-pub fn unquote_script(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let quote = *bytes.first()?;
-    if bytes.len() < 2 || !matches!(quote, b'\'' | b'"' | b'`') || bytes[bytes.len() - 1] != quote {
-        return None;
-    }
-    let inner = &text[1..text.len() - 1];
-    Some(if inner.contains('\\') { decode_js_escapes(inner) } else { inner.to_owned() })
 }
 
 pub fn unwrap_transparent(place: Place<'_>) -> Place<'_> {
@@ -186,7 +143,7 @@ pub fn collect_structure(tree: &SyntaxTree) -> (HashMap<String, usize>, HashMap<
 }
 
 fn queue_template_parts<'tree>(template: Place<'tree>, pending: &mut Vec<Place<'tree>>) -> Option<()> {
-    let parts: Vec<Place> = template.children().filter(|child| matches!(child.kind(), "string_fragment" | "template_substitution")).collect();
+    let parts: Vec<Place> = template.children().filter(|child| matches!(child.kind(), "string_fragment" | "escape_sequence" | "template_substitution")).collect();
     for part in parts.into_iter().rev() {
         let piece = if part.kind() == "template_substitution" { part.children().find(|child| child.is_named())? } else { part };
         pending.push(piece);
@@ -230,8 +187,12 @@ impl ScriptState {
             };
             let node = unwrap_transparent(current);
             match node.kind() {
-                "string" => append_bounded_string(&mut combined, &unquote_script(node.text())?)?,
-                "string_fragment" => append_bounded_string(&mut combined, node.text())?,
+                "string" if node.text().len() <= MAX_RAW_STRING_BYTES => append_bounded_string(&mut combined, &unquote_script(node.text())?)?,
+                "string_fragment" | "escape_sequence" if node.text().len() <= MAX_RAW_STRING_BYTES => {
+                    let raw = node.text();
+                    let decoded = raw.contains('\\').then(|| decode_js_escapes(raw));
+                    append_bounded_string(&mut combined, decoded.as_deref().unwrap_or(raw))?;
+                }
                 "identifier" => append_bounded_string(&mut combined, self.strings.get(node.text())?.last()?.as_deref()?)?,
                 "binary_expression" if node.operator() == Some("+") => {
                     pending.push(node.field("right")?);

@@ -3,6 +3,7 @@ mod python_resolve;
 pub mod rust;
 pub mod script;
 mod script_resolve;
+mod script_strings;
 
 use crate::source::syntax::Place;
 

@@ -1,3 +1,5 @@
+mod shell;
+
 use crate::file_kind::FileKind;
 use crate::language::Language::{self, C, CSharp, Dart, GdScript, Go, Java, Kotlin, Php, Python, Rust, Scala, Shell, Swift, Tsx, TypeScript};
 use crate::linters::{Linted, Linter};
@@ -5,7 +7,8 @@ use crate::pattern::Pattern;
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
 use crate::source::masked::MaskedText;
 use crate::source::syntax::{Place, SyntaxTree};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use shell::{shell_arithmetic_loops, shell_constant_loops, shell_test_loops};
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
 static BRACED: Pattern = Pattern::new(r"\bfor\s*\([^;()]*;\s*;|\bwhile\s*\(\s*(?:true|1|!\s*(?:false|0))\s*\)");
@@ -13,18 +16,7 @@ static BARE_WORD: Pattern = Pattern::new(r"\bwhile(?:\s+|(?=[(!]))(?:\(\s*)*(?:t
 static GO: Pattern = Pattern::new(r"\bfor\s+(?:true\s*|;\s*;\s*)?\{(?!\s*select\b)");
 static PYTHON: Pattern = Pattern::new(r"\bwhile[ \t]+\(?(?:True|1|not[ \t]+(?:False|0))\)?[ \t]*:|\bin[ \t]+itertools\.count\(");
 static LOOP_WORD: Pattern = Pattern::new(r"(?<![\w$.])(?:while|for)\b");
-static SHELL: Pattern =
-    Pattern::new(concat!(r"(?<![\w-])(?:while[ \t]+(?:true|:|\[\[?[ \t]*(\d+)[ \t]*-eq[ \t]*\1[ \t]*\]\]?|\[[ \t]*(['\x22]?)(\w+)\2[ \t]*=[ \t]*\2\3\2[ \t]*\])", r"|until[ \t]+false)",));
-static SHELL_ARITHMETIC: Pattern = Pattern::new(concat!(
-    r"(?<![\w-])(?:",
-    r"while[ \t]*\(\(\s*(?:(?:!\s*!\s*)*[1-9]\d*|(?:!\s*!\s*)*!\s*0|(\d+)\s*==\s*\1)\s*\)\)",
-    r"|until[ \t]*\(\(\s*(?:(?:!\s*!\s*)*0|(?:!\s*!\s*)*!\s*[1-9]\d*)\s*\)\)",
-    r"|for[ \t]*\(\([^;)]*;\s*(?:(?:(?:!\s*!\s*)*[1-9]\d*|(?:!\s*!\s*)*!\s*0)\s*)?;",
-    r")",
-));
-static SHELL_CONST_TRUE: Pattern = Pattern::new(r"(?m)^[ \t]*(?:(?:readonly|local|export)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(true|:|1)(?=[ \t;#\n]|$)");
-static SHELL_ASSIGN_ANY: Pattern = Pattern::new(r"(?m)^[ \t]*(?:(?:readonly|local|export)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=");
-static SHELL_WHILE_VAR: Pattern = Pattern::new(r"(?<![\w-])while[ \t]+(?:\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?|\[\s*\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\s*=\s*(?:true|1)\s*\])");
+static SHELL: Pattern = Pattern::new(r"(?<![\w-])(?:while[ \t]+(?:true|:)|until[ \t]+false)");
 
 pub const ENDLESS_LOOPS: Rule = Rule {
     id: "no-endless-loops",
@@ -93,34 +85,12 @@ fn pattern_of(language: Language) -> &'static Pattern {
     }
 }
 
-fn shell_constant_loops(text: &str) -> Vec<usize> {
-    let mut truthy: HashMap<&str, usize> = HashMap::new();
-    for capture in SHELL_CONST_TRUE.captures_in(text) {
-        *truthy.entry(capture.group(1)).or_default() += 1;
-    }
-    let mut total: HashMap<&str, usize> = HashMap::new();
-    for capture in SHELL_ASSIGN_ANY.captures_in(text) {
-        *total.entry(capture.group(1)).or_default() += 1;
-    }
-    let constant_true: HashSet<&str> = truthy.into_iter().filter(|(name, count)| total.get(name) == Some(count)).map(|(name, _)| name).collect();
-    SHELL_WHILE_VAR
-        .captures_in(text)
-        .into_iter()
-        .filter(|found| constant_true.contains(if !found.group(1).is_empty() { found.group(1) } else { found.group(2) }))
-        .map(|found| found.range.start)
-        .collect()
-}
-
 fn endless_loops_in(masked: &MaskedText) -> Vec<usize> {
     let mut offsets: BTreeSet<usize> = pattern_of(masked.language).ranges_in(&masked.code).into_iter().map(|found| found.end - 1).collect();
     if masked.language == Shell {
         offsets.extend(shell_constant_loops(&masked.code));
-        let arithmetic = SHELL_ARITHMETIC
-            .ranges_in(masked.text)
-            .into_iter()
-            .filter(|found| masked.code[found.start..].starts_with("while") || masked.code[found.start..].starts_with("until") || masked.code[found.start..].starts_with("for"))
-            .map(|found| found.start);
-        offsets.extend(arithmetic);
+        offsets.extend(shell_test_loops(masked));
+        offsets.extend(shell_arithmetic_loops(masked));
     }
     offsets.into_iter().collect()
 }

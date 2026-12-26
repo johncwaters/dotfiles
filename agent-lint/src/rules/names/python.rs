@@ -8,6 +8,10 @@ const MAX_TARGET_PARTS: usize = 32;
 const CONSTRUCTOR: &str = "__init__";
 const LOOPS: [&str; 2] = ["for_statement", "for_in_clause"];
 const DESTRUCTURE_PATTERNS: [&str; 4] = ["pattern_list", "tuple_pattern", "list_pattern", "list_splat_pattern"];
+const UNPACK_TARGETS: [&str; 3] = ["pattern_list", "tuple_pattern", "list_pattern"];
+const UNPACK_SOURCES: [&str; 3] = ["expression_list", "tuple", "list"];
+const EXTRA_NODES: [&str; 2] = ["comment", "line_continuation"];
+const SPLAT_KINDS: [&str; 3] = ["list_splat_pattern", "list_splat", "parenthesized_list_splat"];
 const MATCH_PATTERNS: [&str; 6] = ["case_pattern", "union_pattern", "list_pattern", "tuple_pattern", "splat_pattern", "as_pattern"];
 const TYPE_VAR_CONSTRUCTORS: [&str; 3] = ["TypeVar", "ParamSpec", "TypeVarTuple"];
 const TYPING_RECEIVERS: [&str; 3] = ["typing", "typing_extensions", "t"];
@@ -16,7 +20,7 @@ fn is_python_truth(value: Place) -> bool {
     let mut pending = vec![value];
     while let Some(current) = pending.pop() {
         match current.kind() {
-            "parenthesized_expression" => pending.extend(current.children().find(|child| child.is_named() && child.kind() != "comment")),
+            "parenthesized_expression" => pending.extend(current.children().find(|child| child.is_named() && !EXTRA_NODES.contains(&child.kind()))),
             "true" | "false" | "not_operator" | "comparison_operator" => {}
             "boolean_operator" => {
                 pending.extend(current.field("left"));
@@ -51,17 +55,67 @@ fn is_in_a_function(place: Place) -> bool {
     std::iter::successors(place.parent(), |outer| outer.parent()).any(|outer| outer.kind() == "function_definition")
 }
 
+fn filtered_children<'tree>(node: Place<'tree>) -> Option<Vec<Place<'tree>>> {
+    let items: Vec<Place<'tree>> = node.children().filter(|child| child.is_named() && !EXTRA_NODES.contains(&child.kind())).collect();
+    if items.iter().any(|child| SPLAT_KINDS.contains(&child.kind())) {
+        return None;
+    }
+    Some(items)
+}
+
 fn unpacked_holds_truth(name: Place, target: Place, holder: Place) -> bool {
-    if target.kind() != "pattern_list" || holder.kind() != "assignment" {
+    if holder.kind() != "assignment" {
         return false;
     }
-    let Some(index) = target.children().filter(|child| child.is_named()).position(|child| child == name) else {
+    let mut steps = Vec::new();
+    let mut current = name;
+    for _ in 0..8 {
+        let Some(parent) = current.parent() else {
+            return false;
+        };
+        if !UNPACK_TARGETS.contains(&parent.kind()) {
+            return false;
+        }
+        let Some(siblings) = filtered_children(parent) else {
+            return false;
+        };
+        let Some(index) = siblings.iter().position(|child| *child == current) else {
+            return false;
+        };
+        steps.push((index, siblings.len()));
+        if parent == target {
+            break;
+        }
+        current = parent;
+    }
+    if steps.is_empty() {
+        return false;
+    }
+    let Some(mut value) = rhs_of(holder) else {
         return false;
     };
-    let Some(right) = rhs_of(holder).filter(|value| matches!(value.kind(), "expression_list" | "tuple")) else {
-        return false;
-    };
-    right.children().filter(|child| child.is_named()).nth(index).is_some_and(is_python_truth)
+    for (index, expected_len) in steps.into_iter().rev() {
+        for _ in 0..4 {
+            if value.kind() != "parenthesized_expression" {
+                break;
+            }
+            let Some(inner) = value.children().find(|child| child.is_named() && !EXTRA_NODES.contains(&child.kind())) else {
+                return false;
+            };
+            value = inner;
+        }
+        if !UNPACK_SOURCES.contains(&value.kind()) {
+            return false;
+        }
+        let Some(items) = filtered_children(value) else {
+            return false;
+        };
+        if items.len() != expected_len {
+            return false;
+        }
+        value = items[index];
+    }
+    is_python_truth(value)
 }
 
 fn is_type_var_assignment(name: Place, holder: Place) -> bool {
