@@ -104,11 +104,7 @@ pub fn generic_buttons_in(masked: &MaskedText) -> Vec<usize> {
     let strings: Vec<Range<usize>> = masked.strings().cloned().collect();
     let is_generic = |button: &Range<usize>| {
         let arguments = dart.brackets.partner_of(button.end).map(|close_index| dart.brackets.parts_between(dart.code, button.end + 1..close_index));
-        arguments
-            .into_iter()
-            .flatten()
-            .filter(|argument| GENERIC_LABEL_ARGUMENT.matches(&masked.code[argument.clone()]))
-            .any(|label| label_has_generic_text(masked, &dart, &strings, &label))
+        arguments.into_iter().flatten().filter(|argument| GENERIC_LABEL_ARGUMENT.matches(&masked.code[argument.clone()])).any(|label| label_has_generic_text(masked, &dart, &strings, &label))
     };
     buttons.into_iter().filter(is_generic).map(|button| button.start).collect()
 }

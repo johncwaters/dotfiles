@@ -28,6 +28,7 @@ pub const LOOSE_TYPES: Rule = Rule {
             refused: "const invoice: any = await reply.json();",
             write: "const invoice: unknown = await reply.json();\nif (!isInvoice(invoice)) throw new TypeError('not an invoice');",
         },
+        Rewrite { languages: &[TypeScript, Tsx], refused: "const invoice = (raw as unknown) as Invoice;", write: "if (!isInvoice(raw)) throw new TypeError('not an invoice');\nconst invoice = raw;" },
         Rewrite { languages: &[TypeScript, Tsx], refused: "type Listener = { onSend: Function };", write: "type Listener = { onSend: (invoice: Invoice) => void };" },
         Rewrite { languages: &[Python], refused: "def send(invoice: Any) -> None:\n    post(invoice)", write: "def send(invoice: Invoice) -> None:\n    post(invoice)" },
         Rewrite { languages: &[Python], refused: "from typing import Any as Payload", write: "from invoices import Invoice as Payload" },
@@ -54,15 +55,49 @@ const DART_DECLARATION_WORDS: [&str; 7] = ["final", "late", "static", "required"
 static LOOSE_JSDOC: Pattern = Pattern::new(r#"@(?:type|param|returns?|typedef|property|prop|template|this|satisfies)\s*\{[^{}\n]*(?<!['"\w])any(?!['"\w])[^\n]*"#);
 static DART_NAME: Pattern = Pattern::new(r"(?<![\w$])dynamic\??[ \t]+(?!Function\b)[a-z_$][\w$]*(?=\s*[=;,)(}])");
 
+fn unwrap_parens(place: Place<'_>) -> Place<'_> {
+    let mut current = place;
+    loop {
+        if matches!(current.kind(), "parenthesized_expression" | "parenthesized_type") {
+            let Some(inner) = current.children().find(|child| child.is_named() && !COMMENT_KINDS.contains(&child.kind())) else {
+                break;
+            };
+            current = inner;
+            continue;
+        }
+        if current.kind() == "satisfies_expression" {
+            let Some(inner) = current.first_child() else {
+                break;
+            };
+            current = inner;
+            continue;
+        }
+        break;
+    }
+    current
+}
+
 fn is_cast_to_unknown(place: Place) -> bool {
-    place.kind() == "as_expression" && place.children().last().is_some_and(|cast_type| cast_type.text() == "unknown")
+    let unwrapped = unwrap_parens(place);
+    if unwrapped.kind() == "as_expression" {
+        return unwrapped.children().last().is_some_and(|cast_type| unwrap_parens(cast_type).text() == "unknown");
+    }
+    if unwrapped.kind() == "type_assertion" {
+        let Some(first) = unwrapped.children().find(|child| child.is_named()) else {
+            return false;
+        };
+        let cast_type = if first.kind() == "type_arguments" { first.children().find(|child| child.is_named() && !COMMENT_KINDS.contains(&child.kind())) } else { Some(first) };
+        return cast_type.is_some_and(|inner| unwrap_parens(inner).text() == "unknown");
+    }
+    false
 }
 
 fn loose_script_types_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> Vec<usize> {
     let mut offsets = Vec::new();
     for place in tree.places() {
         let is_any = place.kind() == "predefined_type" && place.text() == "any";
-        let is_double_cast = place.kind() == "as_expression" && place.first_child().is_some_and(is_cast_to_unknown);
+        let is_double_cast =
+            (place.kind() == "as_expression" && place.first_child().is_some_and(is_cast_to_unknown)) || (place.kind() == "type_assertion" && place.children().last().is_some_and(is_cast_to_unknown));
         if is_any || is_double_cast {
             offsets.push(place.start());
         }

@@ -8,12 +8,8 @@ use crate::source::masked::MaskedText;
 
 static ICON_NAME: Pattern = Pattern::new(r"^(?:[Ii]con|svg)$|[-_]icon$|[a-z0-9]Icon$");
 static TAILWIND_ICON_NUDGE: Pattern = Pattern::new(r"^-?(?:mt|top|translate-y)-(?:px|0\.5|1|1\.5|\[-?\d+(?:\.\d+)?px\])$");
-static CSS_ICON_NUDGE: Pattern = Pattern::new(
-    r"(?:margin-top|(?<![\w-])top)\s*:\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px|translateY\(\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px",
-);
-static STYLE_OBJECT_ICON_NUDGE: Pattern = Pattern::new(
-    r#"(?:marginTop|(?<![\w-])top)\s*:\s*(?:-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)(?![\w.%])|["'`]-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px)"#,
-);
+static CSS_ICON_NUDGE: Pattern = Pattern::new(r"(?:margin-top|(?<![\w-])top)\s*:\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px|translateY\(\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px");
+static STYLE_OBJECT_ICON_NUDGE: Pattern = Pattern::new(r#"(?:marginTop|(?<![\w-])top)\s*:\s*(?:-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)(?![\w.%])|["'`]-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px)"#);
 static OUT_OF_FLOW_POSITION: Pattern = Pattern::new(r#"position\s*:\s*["'`]?(?:absolute|fixed)\b"#);
 static DECORATIVE_SYMBOL: Pattern = Pattern::new(r"(?i)[\u{00B6}\u{00A7}]|&(?:para|sect|#0*182|#0*167|#x0*b6|#x0*a7);");
 
@@ -116,9 +112,8 @@ fn icon_tag_nudge_offsets(masked: &MaskedText) -> Vec<usize> {
             let base = strip_variant_prefix(token);
             TAILWIND_ICON_NUDGE.matches(base) && !(is_out_of_flow && is_top_nudge(base))
         });
-        let has_style_nudge = [&CSS_ICON_NUDGE, &STYLE_OBJECT_ICON_NUDGE].iter().any(|pattern| {
-            pattern.ranges_in(style_value).into_iter().any(|found| !(is_out_of_flow && is_top_nudge(&style_value[found])))
-        });
+        let has_style_nudge =
+            [&CSS_ICON_NUDGE, &STYLE_OBJECT_ICON_NUDGE].iter().any(|pattern| pattern.ranges_in(style_value).into_iter().any(|found| !(is_out_of_flow && is_top_nudge(&style_value[found]))));
         if has_tailwind_nudge || has_style_nudge {
             offsets.push(tag.range.start);
         }

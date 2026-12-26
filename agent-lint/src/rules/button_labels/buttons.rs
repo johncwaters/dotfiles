@@ -66,26 +66,15 @@ impl Button {
     fn opened_by(tag: &Tag, written: &str) -> Option<Self> {
         let attributes = attributes_in(tag.attributes);
         let has_button_role = || attributes.iter().any(|attribute| attribute.name == "role" && BUTTON_ROLE.matches(attribute.value));
-        let is_button_input = tag.name.eq_ignore_ascii_case("input")
-            && attributes.iter().any(|attribute| attribute.name == "type" && SUBMIT_INPUT_TYPE.matches(attribute.value));
+        let is_button_input = tag.name.eq_ignore_ascii_case("input") && attributes.iter().any(|attribute| attribute.name == "type" && SUBMIT_INPUT_TYPE.matches(attribute.value));
         if !is_button_name(tag.name) && !has_button_role() && !is_button_input {
             return None;
         }
         let is_label_attr = |name: &str| LABEL_ATTRIBUTES.contains(&name) || (is_button_input && name == "value");
         let label: String = attributes.iter().filter(|attribute| is_label_attr(attribute.name)).map(|attribute| format!("{}\n", attribute.value)).collect();
-        let attribute_labels: Vec<String> = attributes
-            .iter()
-            .filter(|attribute| is_label_attr(attribute.name) && attribute.name != "title")
-            .filter_map(|attribute| extract_attribute_label(attribute.name, attribute.value))
-            .collect();
-        Some(Self {
-            start: tag.range.start,
-            label,
-            attribute_labels,
-            inner_text: String::new(),
-            tags: written.to_owned(),
-            is_whole: tag.shape == Shape::SelfClosing || is_button_input,
-        })
+        let attribute_labels: Vec<String> =
+            attributes.iter().filter(|attribute| is_label_attr(attribute.name) && attribute.name != "title").filter_map(|attribute| extract_attribute_label(attribute.name, attribute.value)).collect();
+        Some(Self { start: tag.range.start, label, attribute_labels, inner_text: String::new(), tags: written.to_owned(), is_whole: tag.shape == Shape::SelfClosing || is_button_input })
     }
 
     fn carries_state(&self) -> bool {
@@ -117,10 +106,7 @@ fn strip_quotes(raw: &str) -> Option<&str> {
 
 fn extract_braced_literal(raw: &str) -> Option<&str> {
     let trimmed = raw.trim();
-    let inner = trimmed
-        .strip_prefix("{{")
-        .and_then(|rest| rest.strip_suffix("}}"))
-        .or_else(|| trimmed.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')))?;
+    let inner = trimmed.strip_prefix("{{").and_then(|rest| rest.strip_suffix("}}")).or_else(|| trimmed.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')))?;
     strip_quotes(inner)
 }
 

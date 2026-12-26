@@ -28,6 +28,7 @@ pub const RISKY_RUST: Rule = Rule {
             refused: "use std::mem as memory;\nfn keep(card: Card) {\n    memory::forget(card);\n}",
             write: "use std::mem as memory;\nfn keep(card: Card) {\n    memory::drop(card);\n}",
         },
+        Rewrite { languages: &[Rust], refused: "fn keep(card: String) {\n    std::mem::forget::<String>(card);\n}", write: "fn keep(card: String) {\n    drop(card);\n}" },
     ],
     passing: &[
         Passing { languages: &[Rust], code: "#![forbid(unsafe_code)]\nfn open() {\n    let cache: LruCache<u32, u32> = LruCache::unbounded();\n}" },
@@ -36,23 +37,33 @@ pub const RISKY_RUST: Rule = Rule {
 };
 
 static RISK: Pattern = Pattern::new(concat!(
-    r"\bunsafe(?:\s*\{|\s+(?:fn|impl|trait|extern)\b)|\bmacro_rules!|\bmpsc::channel(?:::<[^()]{0,200}>)?\(\s*\)|(?<!fn )\bunbounded_channel(?:::<[^()]{0,200}>)?\(",
-    r"|(?:\b(?:mpsc|\w*channel|flume|kanal)::|(?<![\w:.])(?<!fn ))unbounded(?:::<[^()]{0,200}>)?\(",
-    r"|\bmem::forget\(|\bManuallyDrop::new\(|\b(?:Box|Vec|String)::leak\(|\.leak\(\s*\)",
+    r"\bunsafe(?:\s*\{|\s+(?:fn|impl|trait|extern)\b)|\bmacro_rules!|\bmpsc::channel(?:::<[^>]{0,200}>)?\s*\(\s*\)|(?<!fn )\bunbounded_channel(?:::<[^>]{0,200}>)?\s*\(",
+    r"|(?:\b(?:mpsc|\w*channel|flume|kanal)::|(?<![\w:.])(?<!fn ))unbounded(?:::<[^>]{0,200}>)?\s*\(",
+    r"|\bmem::forget(?:::<[^>]{0,200}>)?\s*\(|\bManuallyDrop(?:::<[^>]{0,200}>)?::new\s*\(|\b(?:Box|Vec|String)(?:::<[^>]{0,200}>)?::leak(?:::<[^>]{0,200}>)?\s*\(|\.leak(?:::<[^>]{0,200}>)?\s*\(\s*\)",
 ));
+
+static BARE_LEAK: Pattern = Pattern::new(r"\b(?:mem::forget|ManuallyDrop(?:::<[^>]{0,200}>)?::new|(?:Box|Vec|String)(?:::<[^>]{0,200}>)?::leak)(?:::<[^>]{0,200}>)?\b(?!\s*\()");
 
 static RISKY_IMPORTS: [RenamedImport; 3] = [
     RenamedImport { statement: Pattern::new(r"\buse\s[^;]{0,500}\bmem::[^;]{0,1000};"), renamed: Pattern::new(r"\bforget\b") },
     RenamedImport { statement: Pattern::new(r"\buse\s[^;]{0,500}\bstd::(?:(?!\btokio::)[^;]){0,500}\bmpsc::[^;]{0,1000};"), renamed: Pattern::new(r"\bchannel\b(?!::)") },
     RenamedImport { statement: Pattern::new(r"\buse\s[^;]{0,2000};"), renamed: Pattern::new(r"\b(?:unbounded(?:_channel)?|ManuallyDrop)\s+as\s+(?!(?:unbounded(?:_channel)?|ManuallyDrop|_)\b)\w+") },
 ];
-static RISKY_MODULES: [RenamedPackage; 2] = [
-    RenamedPackage { import: Pattern::new(r"\bmem(?:::\{\s*self)?\s+as\s+(\w+)"), uses: Pattern::new(r"\b(\w+)::forget\(") },
-    RenamedPackage { import: Pattern::new(r"\bmpsc(?:::\{\s*self)?\s+as\s+(\w+)"), uses: Pattern::new(r"\b(\w+)::channel(?:::<[^()]{0,200}>)?\(\s*\)") },
+static RISKY_MODULES: [RenamedPackage; 3] = [
+    RenamedPackage { import: Pattern::new(r"\bmem(?:::\{[^{};]*\bself)?\s+as\s+(\w+)"), uses: Pattern::new(r"\b(\w+)::forget(?:::<[^>]{0,200}>)?\b") },
+    RenamedPackage { import: Pattern::new(r"\bmpsc(?:::\{[^{};]*\bself)?\s+as\s+(\w+)"), uses: Pattern::new(r"\b(\w+)::channel(?:::<[^>]{0,200}>)?\s*\(\s*\)") },
+    RenamedPackage { import: Pattern::new(r"\b(?:crossbeam::channel|\w*channel|flume|kanal)(?:::\{[^{};]*\bself)?\s+as\s+(\w+)"), uses: Pattern::new(r"\b(\w+)::unbounded(?:::<[^>]{0,200}>)?\s*\(") },
 ];
+
+fn is_use_line(code: &str, start: usize) -> bool {
+    let line_start = code[..start].rfind('\n').map_or(0, |index| index + 1);
+    let prefix = code[line_start..start].trim_start();
+    prefix.starts_with("use ") || (prefix.starts_with("pub") && prefix.contains("use "))
+}
 
 fn risks_in(masked: &MaskedText) -> Vec<usize> {
     let mut offsets: Vec<usize> = RISK.ranges_in(&masked.code).into_iter().map(|found| found.end - 1).collect();
+    offsets.extend(BARE_LEAK.ranges_in(&masked.code).into_iter().filter(|found| !is_use_line(&masked.code, found.start)).map(|found| found.end - 1));
     offsets.extend(RISKY_IMPORTS.iter().flat_map(|import| import.offsets_in(&masked.code)));
     offsets.extend(RISKY_MODULES.iter().flat_map(|module| module.offsets_in(masked.text, &masked.code)));
     offsets.sort_unstable();

@@ -60,16 +60,8 @@ pub const GENERIC_BUTTON_LABELS: Rule = Rule {
         Check::Text { languages: &[Dart], offsets: dart::generic_buttons_in },
     ],
     rewrites: &[
-        Rewrite {
-            languages: &[Tsx],
-            refused: "const action = <button onClick={invite}>Submit</button>;",
-            write: "const action = <button onClick={invite}>Send invite</button>;",
-        },
-        Rewrite {
-            languages: &[Markup, Astro, QuotedMarkup],
-            refused: "<button type=\"submit\">Confirm</button>",
-            write: "<button type=\"submit\">Archive class</button>",
-        },
+        Rewrite { languages: &[Tsx], refused: "const action = <button onClick={invite}>Submit</button>;", write: "const action = <button onClick={invite}>Send invite</button>;" },
+        Rewrite { languages: &[Markup, Astro, QuotedMarkup], refused: "<button type=\"submit\">Confirm</button>", write: "<button type=\"submit\">Archive class</button>" },
         Rewrite {
             languages: &[Dart],
             refused: "final action = FilledButton(onPressed: invite, child: const Text('OK'));",
