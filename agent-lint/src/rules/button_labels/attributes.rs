@@ -27,6 +27,12 @@ fn value_length(text: &str) -> usize {
     if QUOTES.contains(&opening) {
         return text[1..].find(opening).map_or(text.len(), |length| length + 2);
     }
+    if opening == '\\'
+        && let Some(quote) = text.as_bytes().get(1).copied().filter(|byte| matches!(byte, b'"' | b'\''))
+    {
+        let closer = [b'\\', quote];
+        return text.as_bytes()[2..].windows(2).position(|window| window == closer).map_or(text.len(), |length| length + 4);
+    }
     if opening == '{' {
         return braced_length(text);
     }

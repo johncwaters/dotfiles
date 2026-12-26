@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 const TEMPLATED_EXTENSIONS: [&str; 2] = ["html", "htm"];
 const QUOTED_KINDS: [&str; 2] = ["string", "template_string"];
-const BUTTON_SPELLINGS: [&str; 3] = ["utton", "btn", "Btn"];
+const BUTTON_SPELLINGS: [&str; 3] = ["utton", "btn", "input"];
 const SUBMISSION_TEMPLATES: [&str; 3] = ["issue_template", "pull_request_template", "merge_request_template"];
 
 pub struct Region<'text> {
@@ -27,8 +27,12 @@ fn is_submission_template(file_path: &str) -> bool {
     lowered.split('/').any(|part| SUBMISSION_TEMPLATES.iter().any(|template| part.starts_with(template)))
 }
 
+fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
+    haystack.as_bytes().windows(needle.len()).any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
 fn quoted_markup_in(script: &str, language: Language) -> Option<Region<'static>> {
-    let may_build_buttons = script.contains('<') && BUTTON_SPELLINGS.iter().any(|spelling| script.contains(spelling));
+    let may_build_buttons = script.contains('<') && BUTTON_SPELLINGS.iter().any(|spelling| contains_ascii_ignore_case(script, spelling));
     let grammar = language.grammar().filter(|_| may_build_buttons)?;
     let quoted_ranges = SyntaxTree::read(script, &grammar, &FileKinds::unnamed(), |tree| tree.outermost_ranges_of(&QUOTED_KINDS))?;
     Some(Region { language: Language::QuotedMarkup, text: Cow::Owned(markup::only(script, &quoted_ranges)), scripts: Vec::new() })

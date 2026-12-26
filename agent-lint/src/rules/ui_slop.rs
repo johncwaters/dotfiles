@@ -2,11 +2,11 @@ mod css;
 mod markup;
 
 use crate::file_kind::FileKind;
-use crate::language::Language::{Astro, Css, Markup, Mdx, NestedCss, Php, QuotedMarkup, Tsx, TypeScript};
+use crate::language::Language::{Astro, Css, Markup, Mdx, NestedCss, Php, Tsx, TypeScript};
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
 
-const STYLE_LANGUAGES: &[crate::language::Language] = &[Css, NestedCss, TypeScript, Tsx, Markup, Astro, Mdx, Php, QuotedMarkup];
-const MARKUP_LANGUAGES: &[crate::language::Language] = &[Css, NestedCss, TypeScript, Tsx, Markup, Astro, Mdx, Php, QuotedMarkup];
+const STYLE_LANGUAGES: &[crate::language::Language] = &[Css, NestedCss, TypeScript, Tsx, Markup, Astro, Mdx, Php];
+const MARKUP_LANGUAGES: &[crate::language::Language] = &[Css, NestedCss, TypeScript, Tsx, Markup, Astro, Mdx, Php];
 const FONT_SIZE_LANGUAGES: &[crate::language::Language] = &[Css, NestedCss, Tsx, Markup, Astro, Mdx];
 
 pub const UI_SLOP_STYLES: Rule = Rule {
@@ -19,26 +19,18 @@ pub const UI_SLOP_STYLES: Rule = Rule {
     instead: "transition specific properties, drop hover scaling and colored glows, reserve pulse animations for skeleton loaders, use 4px grid spacing, and align icons with align-items: start and calc((1lh - size) / 2)",
     checks: &[Check::Text { languages: STYLE_LANGUAGES, offsets: css::style_slop_in }],
     rewrites: &[
-        Rewrite {
-            languages: &[Css, NestedCss],
-            refused: ".card { transition: all 200ms ease; }",
-            write: ".card { transition: border-color 200ms ease; }",
-        },
+        Rewrite { languages: &[Css, NestedCss], refused: ".card { transition: all 200ms ease; }", write: ".card { transition: border-color 200ms ease; }" },
         Rewrite {
             languages: &[TypeScript],
             refused: "export const cardClass = \"transition-all hover:scale-105 bg-clip-text font-extrabold shadow-purple-500 p-[13px] animate-pulse\";",
             write: "export const cardClass = \"font-semibold p-3\";",
         },
         Rewrite {
-            languages: &[Tsx, Markup, Astro, Mdx, Php, QuotedMarkup],
+            languages: &[Tsx, Markup, Astro, Mdx, Php],
             refused: "<div className=\"hover:scale-105 bg-clip-text font-extrabold shadow-purple-500 p-[13px] animate-pulse\">Card</div>",
             write: "<div className=\"font-semibold p-3\">Card</div>",
         },
-        Rewrite {
-            languages: &[Css],
-            refused: ".row-icon { margin-top: 2px; }",
-            write: ".row-icon { margin-block: calc((1lh - 16px) / 2); }",
-        },
+        Rewrite { languages: &[Css], refused: ".row-icon { margin-top: 2px; }", write: ".row-icon { margin-block: calc((1lh - 16px) / 2); }" },
     ],
     passing: &[
         Passing { languages: &[Css], code: ".card { transition: opacity 150ms ease; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); }" },
@@ -60,31 +52,11 @@ pub const UI_SLOP_MARKUP: Rule = Rule {
     instead: "use monochrome vector icons aligned with line-height math and plain headings without decorative symbols",
     checks: &[Check::Text { languages: MARKUP_LANGUAGES, offsets: markup::markup_slop_in }],
     rewrites: &[
-        Rewrite {
-            languages: &[TypeScript],
-            refused: "export const heading = \"\u{00B6} Returns\";",
-            write: "export const heading = \"Returns\";",
-        },
-        Rewrite {
-            languages: &[Tsx, Markup, Astro, Mdx, Php, QuotedMarkup],
-            refused: "<h2>\u{00B6} Returns</h2>",
-            write: "<h2>Returns</h2>",
-        },
-        Rewrite {
-            languages: &[Css, NestedCss],
-            refused: ".badge::before { content: \"\u{1F680}\"; }",
-            write: ".badge::before { content: \"\"; }",
-        },
-        Rewrite {
-            languages: &[Tsx, Markup, Astro, Mdx],
-            refused: "<span>\u{1F680} Launch</span>",
-            write: "<span>Launch</span>",
-        },
-        Rewrite {
-            languages: &[Tsx, Markup, Astro, Mdx],
-            refused: "<CheckIcon className=\"mt-0.5\" />",
-            write: "<CheckIcon />",
-        },
+        Rewrite { languages: &[TypeScript], refused: "export const heading = \"\u{00B6} Returns\";", write: "export const heading = \"Returns\";" },
+        Rewrite { languages: &[Tsx, Markup, Astro, Mdx, Php], refused: "<h2>\u{00B6} Returns</h2>", write: "<h2>Returns</h2>" },
+        Rewrite { languages: &[Css, NestedCss], refused: ".badge::before { content: \"\u{1F680}\"; }", write: ".badge::before { content: \"\"; }" },
+        Rewrite { languages: &[Tsx, Markup, Astro, Mdx], refused: "<span>\u{1F680} Launch</span>", write: "<span>Launch</span>" },
+        Rewrite { languages: &[Tsx, Markup, Astro, Mdx], refused: "<CheckIcon className=\"mt-0.5\" />", write: "<CheckIcon />" },
     ],
     passing: &[
         Passing { languages: &[Tsx, Markup, Astro, Mdx], code: "<section><h2>Returns</h2><p>How to send it back</p></section>" },

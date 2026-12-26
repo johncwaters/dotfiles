@@ -7,7 +7,6 @@ const LABEL_ATTRIBUTES: [&str; 13] = ["label", "text", "children", "title", "con
 const BUTTON_NAMES: [&str; 4] = ["Button", "button", "btn", "Btn"];
 const SUBMIT_TYPES: [&str; 3] = ["submit", "button", "reset"];
 
-static BUTTON_ROLE: Pattern = Pattern::new(r#"^(?:"button"|'button'|\{\s*["'`]button["'`]\s*\})$"#);
 static PROGRESS_LABEL: Pattern = Pattern::new(concat!(
     r"(?i)^(?:Loading|Saving|Submitting|Sending|Deleting|Updating|Creating|Publishing|Processing|Uploading|Analy[sz]ing|Generating",
     r"|Exporting|Importing|Syncing|Connecting|Committing|Retrying|Fetching|Applying|Downloading|Installing|Building|Deploying",
@@ -76,18 +75,37 @@ fn is_button_name(name: &str) -> bool {
         .any(|before| before.is_empty() || before.ends_with(|letter: char| letter.is_ascii_lowercase() || ".-".contains(letter)))
 }
 
+fn is_named_attr(name: &str, target: &str) -> bool {
+    let stripped = name.strip_prefix(':').or_else(|| name.get(..7).filter(|prefix| prefix.eq_ignore_ascii_case("v-bind:")).and_then(|_| name.get(7..))).unwrap_or(name);
+    stripped.eq_ignore_ascii_case(target)
+}
+
 fn is_submit_input(name: &str, attributes: &[super::attributes::Attribute<'_>]) -> bool {
     if !name.eq_ignore_ascii_case("input") {
         return false;
     }
-    attributes
-        .iter()
-        .any(|attribute| attribute.name.eq_ignore_ascii_case("type") && SUBMIT_TYPES.iter().any(|kind| attribute.value.trim_matches(['"', '\'', ' ', '{', '}']).eq_ignore_ascii_case(kind)))
+    attributes.iter().any(|attribute| {
+        is_named_attr(attribute.name, "type") && extract_attribute_label(attribute.name, attribute.value).is_some_and(|value| SUBMIT_TYPES.iter().any(|kind| value.eq_ignore_ascii_case(kind)))
+    })
+}
+
+fn unwrap_progress_text(raw: &str) -> &str {
+    let mut current = raw.trim();
+    if let Some(braced) = extract_braced_literal(current) {
+        current = braced;
+    }
+    for _ in 0..3 {
+        let Some(inner) = strip_quotes(current) else {
+            break;
+        };
+        current = inner;
+    }
+    current.trim_matches(['"', '\'', '`']).trim()
 }
 
 fn has_progress_label(label: &str) -> bool {
     for line in label.lines() {
-        let cleaned = line.trim().trim_matches(['"', '\'', '`']).trim();
+        let cleaned = unwrap_progress_text(line);
         if !cleaned.is_empty() && PROGRESS_LABEL.matches(cleaned) {
             return true;
         }
@@ -121,14 +139,22 @@ impl Button {
     fn opened_by(tag: &Tag, written: &str) -> Option<Self> {
         let attributes = attributes_in(tag.attributes);
         let is_input = is_submit_input(tag.name, &attributes);
-        let has_button_role = || attributes.iter().any(|attribute| attribute.name == "role" && BUTTON_ROLE.matches(attribute.value));
+        let has_button_role = || {
+            attributes.iter().any(|attribute| {
+                is_named_attr(attribute.name, "role")
+                    && extract_attribute_label(attribute.name, attribute.value).is_some_and(|value| value.split_ascii_whitespace().any(|token| token.eq_ignore_ascii_case("button")))
+            })
+        };
         if !is_button_name(tag.name) && !is_input && !has_button_role() {
             return None;
         }
-        let is_label_attr = |name: &str| LABEL_ATTRIBUTES.contains(&name) && (is_input || !matches!(name, "value" | ":value" | "v-bind:value"));
+        let is_label_attr = |name: &str| LABEL_ATTRIBUTES.iter().any(|attr| name.eq_ignore_ascii_case(attr)) && (is_input || !is_named_attr(name, "value"));
         let labels = attributes.iter().filter(|attribute| is_label_attr(attribute.name)).map(|attribute| format!("{}\n", attribute.value));
-        let attribute_labels =
-            attributes.iter().filter(|attribute| is_label_attr(attribute.name) && attribute.name != "title").filter_map(|attribute| extract_attribute_label(attribute.name, attribute.value)).collect();
+        let attribute_labels = attributes
+            .iter()
+            .filter(|attribute| is_label_attr(attribute.name) && !attribute.name.eq_ignore_ascii_case("title"))
+            .filter_map(|attribute| extract_attribute_label(attribute.name, attribute.value))
+            .collect();
         Some(Self {
             start: tag.range.start,
             label: labels.collect(),
@@ -180,13 +206,16 @@ fn extract_braced_literal(raw: &str) -> Option<&str> {
 
 fn extract_attribute_label(name: &str, value: &str) -> Option<String> {
     let trimmed = value.trim();
-    if name.starts_with(':') || name.starts_with("v-bind:") {
+    if trimmed.is_empty() {
+        return None;
+    }
+    if name.starts_with(':') || name.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("v-bind:")) {
         return strip_quotes(trimmed).and_then(strip_quotes).map(str::to_owned);
     }
     if trimmed.starts_with('{') {
         return extract_braced_literal(trimmed).map(str::to_owned);
     }
-    strip_quotes(trimmed).map(str::to_owned)
+    Some(strip_quotes(trimmed).unwrap_or(trimmed).to_owned())
 }
 
 fn extract_inner_label(raw: &str) -> Option<&str> {

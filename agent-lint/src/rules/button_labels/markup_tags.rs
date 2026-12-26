@@ -59,9 +59,14 @@ pub fn tags_in(markup: &str) -> Vec<Tag<'_>> {
                 continue;
             }
         };
-        let attributes = &markup[name_end..end];
+        let raw_attributes = &markup[name_end..end];
+        let shape = shape_of(is_closing, raw_attributes);
+        let attributes = match shape {
+            Shape::SelfClosing => raw_attributes.trim_end().trim_end_matches('/'),
+            Shape::Opening | Shape::Closing => raw_attributes,
+        };
         search_start = end + 1;
-        tags.push(Tag { range: start..search_start, name: &markup[name_start..name_end], attributes, shape: shape_of(is_closing, attributes) });
+        tags.push(Tag { range: start..search_start, name: &markup[name_start..name_end], attributes, shape });
     }
     tags
 }

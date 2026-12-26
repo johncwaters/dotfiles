@@ -308,3 +308,67 @@ fn pipe_targets_oversized_payloads_and_huge_edits_exit_silently_without_hanging(
     let codex_payload = json!({ "tool_name": "apply_patch", "cwd": directory, "tool_input": { "command": patch } }).to_string();
     assert_silent_pass("codex", &codex_payload);
 }
+
+#[test]
+fn button_labels_normalize_attributes_and_ui_slop_does_not_double_count_scripts() {
+    let refused = [
+        ("page.html", "<script>el.innerHTML = '<input type=\"submit\" value=\"Submit\">';</script>\n", "action-button-labels"),
+        ("page.html", "<script>el.innerHTML = `<input type=\"submit\" value=\"${isSaving ? 'Saving...' : 'Save'}\">`;</script>\n", "constant-button-labels"),
+        ("page.html", "<script>const formHtml = \"<input value=\\\"Submit\\\" type=\\\"submit\\\"/>\";</script>\n", "action-button-labels"),
+        ("page.html", "<script>const formHtml = \"<input type=\\\"submit\\\" value=\\\"Saving changes...\\\">\";</script>\n", "constant-button-labels"),
+        ("page.html", "<script>const formHtml = \"<input type=\\\"submit\\\" value=\\\"Please wait\\\">\";</script>\n", "constant-button-labels"),
+        ("Form.tsx", "export const submitControl = <input type={`submit`} value={`Saving...`} />;\n", "constant-button-labels"),
+        ("page.html", "<input type=\"submit\" VALUE=\"Submit\">\n", "action-button-labels"),
+        ("page.html", "<input type=submit value=Submit>\n", "action-button-labels"),
+        ("page.html", "<div role=button>Submit</div>\n", "action-button-labels"),
+        ("page.html", "<div ROLE=\"BUTTON\">Submit</div>\n", "action-button-labels"),
+        ("page.html", "<div role=\" button \">Submit</div>\n", "action-button-labels"),
+        ("page.html", "<script>el.innerHTML = \"<div role=\\\"button\\\">Submit</div>\";</script>\n", "action-button-labels"),
+        ("App.vue", "<Button :label=\"'Saving...'\" />\n", "constant-button-labels"),
+        ("App.vue", "<input type=\"submit\" V-BIND:VALUE=\"'Saving...'\" />\n", "constant-button-labels"),
+        ("App.vue", "<input :type=\"'submit'\" value=\"Submit\" />\n", "action-button-labels"),
+        ("App.vue", "<input v-bind:type=\"'submit'\" value=\"Saving...\" />\n", "constant-button-labels"),
+        ("App.vue", "<div :role=\"'button'\">Submit</div>\n", "action-button-labels"),
+    ];
+    for (file_name, content, expected_rule) in refused {
+        let reason = refusal_text("claude", &claude_payload("Write", json!({ "file_path": format!("/nonexistent/{file_name}"), "content": content })));
+        assert!(reason.contains(&format!("ERROR: {expected_rule} refused")), "{file_name} ({expected_rule}): {reason}");
+    }
+    let passing = [
+        ("App.vue", "<template><button :aria-label=\"okLabel\"><svg /></button><input type=\"submit\" :value=\"submitLabel\" /></template>\n"),
+        ("page.html", "<button TITLE=\"Submit\">Save profile</button>\n"),
+        ("page.html", "<script>el.innerHTML = '<input type=\"text\" value=\"Submit\">';</script>\n"),
+    ];
+    for (file_name, content) in passing {
+        assert_silent_pass("claude", &claude_payload("Write", json!({ "file_path": format!("/nonexistent/{file_name}"), "content": content })));
+    }
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("uislop-regions-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let benign_page = directory.join("benign.html");
+    std::fs::write(&benign_page, "<script>\nconst cardMarkup = '<div class=\"hover:scale-105\">Card</div>';\n</script>\n").unwrap();
+    assert_silent_pass(
+        "claude",
+        &claude_payload(
+            "Edit",
+            json!({
+                "file_path": benign_page,
+                "old_string": "const cardMarkup =",
+                "new_string": "if (inputLength < 10) renderCard();\nconst cardMarkup ="
+            }),
+        ),
+    );
+    let smuggle_page = directory.join("smuggle.html");
+    std::fs::write(&smuggle_page, "<script>\nif (inputLength < 10) renderCard();\nconst cardMarkup = '<div class=\"hover:scale-105\">Card</div>';\n</script>\n").unwrap();
+    let smuggle_reason = refusal_text(
+        "claude",
+        &claude_payload(
+            "Edit",
+            json!({
+                "file_path": smuggle_page,
+                "old_string": "if (inputLength < 10) renderCard();",
+                "new_string": "if (fieldLength < 10) renderCard();\nconst freshBadge = '<div class=\"animate-pulse\">New</div>';"
+            }),
+        ),
+    );
+    assert!(smuggle_reason.contains("ERROR: ui-slop-styles refused"), "{smuggle_reason}");
+}

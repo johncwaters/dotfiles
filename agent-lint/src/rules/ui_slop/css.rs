@@ -15,9 +15,7 @@ static HOVER_SCALE_CLASS: Pattern = Pattern::new(r"(?<![\w-])(?:group-)?hover:sc
 static LOOPING_PULSE_CLASS: Pattern = Pattern::new(r"(?<![\w-])animate-(?:(?:pulse|ping|bounce)\b|\[(?:pulse|ping|bounce)[_\]])");
 static GRADIENT_TEXT: Pattern = Pattern::new(r#"(?i)(?<![\w-])bg-clip-text\b|(?:-webkit-)?background-clip\s*:\s*text\b|(?:webkit)?backgroundClip\s*:\s*["'`]text["'`]"#);
 static HEAVY_WEIGHT: Pattern = Pattern::new(r#"(?:font-weight|fontWeight)\s*:\s*["'`]?(?:800|900|extrabold|black)\b|(?<![\w-])font-(?:extrabold|black)\b"#);
-static TAILWIND_COLORED_SHADOW: Pattern = Pattern::new(
-    r"(?<![\w-])shadow-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b",
-);
+static TAILWIND_COLORED_SHADOW: Pattern = Pattern::new(r"(?<![\w-])shadow-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b");
 static SHADOW_DECL: Pattern = Pattern::new(r#"(?i)(?:box-shadow|text-shadow|boxShadow|textShadow)\s*:\s*["'`]?([^;}"'`]+)"#);
 static ZERO_OFFSET_INLINE_SHADOW: Pattern = Pattern::new(r"(?i)drop-shadow\(\s*0(?:px)?\s+0(?:px)?\s+[1-9][^)]*\)|shadow-\[(?:inset_)?0_0_[1-9][^\]]*\]");
 static SHADOW_COLOR: Pattern = Pattern::new(concat!(
@@ -34,9 +32,7 @@ static PULSE_ANIMATION_DECL: Pattern = Pattern::new(r#"(?i)animation(?:-name)?\s
 static INFINITE_WORD: Pattern = Pattern::new(r"\binfinite\b");
 static ICON_NAME: Pattern = Pattern::new(r"^(?:[Ii]con|svg)$|[-_]icon$|[a-z0-9]Icon$");
 static OUT_OF_FLOW_POSITION: Pattern = Pattern::new(r#"position\s*:\s*["'`]?(?:absolute|fixed)\b"#);
-static CSS_ICON_NUDGE: Pattern = Pattern::new(
-    r"(?:margin-top|(?<![\w-])top)\s*:\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px|translateY\(\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px",
-);
+static CSS_ICON_NUDGE: Pattern = Pattern::new(r"(?:margin-top|(?<![\w-])top)\s*:\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px|translateY\(\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px");
 static CSS_FONT_SIZE: Pattern = Pattern::new(r#"(?i)(?<![\w-])font-size\s*:\s*([^;}"'\n]+)"#);
 static JS_FONT_SIZE: Pattern = Pattern::new(r#"(?<![\w-])fontSize\s*:\s*(?:\d+(?:\.\d+)?|["'`][^"'`\n]+["'`])"#);
 static CSS_FONT_SHORTHAND: Pattern = Pattern::new(r#"(?i)(?<![\w-])font\s*:\s*([^;}"'\n]+)"#);
@@ -276,12 +272,7 @@ fn css_blocks_in(code: &str) -> Vec<CssBlock> {
 }
 
 fn uncommented_offsets(masked: &MaskedText, pattern: &Pattern, body: &str, body_offset: usize) -> Vec<usize> {
-    pattern
-        .ranges_in(body)
-        .into_iter()
-        .filter(|found| !is_in_comment(masked, &(body_offset + found.start..body_offset + found.end)))
-        .map(|found| body_offset + found.start)
-        .collect()
+    pattern.ranges_in(body).into_iter().filter(|found| !is_in_comment(masked, &(body_offset + found.start..body_offset + found.end))).map(|found| body_offset + found.start).collect()
 }
 
 fn css_icon_nudge_offsets(masked: &MaskedText, selector: &str, body: &str, body_offset: usize) -> Vec<usize> {
@@ -409,9 +400,8 @@ pub fn excess_font_sizes(file: &WholeFile) -> Vec<Report> {
     if is_token_stylesheet(file) {
         return Vec::new();
     }
-    let has_candidate = file.text.contains("text-")
-        || file.text.contains("fontSize")
-        || file.text.as_bytes().windows(5).any(|window| window.eq_ignore_ascii_case(b"font:") || window.eq_ignore_ascii_case(b"font-"));
+    let has_candidate =
+        file.text.contains("text-") || file.text.contains("fontSize") || file.text.as_bytes().windows(5).any(|window| window.eq_ignore_ascii_case(b"font:") || window.eq_ignore_ascii_case(b"font-"));
     if !has_candidate {
         return Vec::new();
     }
