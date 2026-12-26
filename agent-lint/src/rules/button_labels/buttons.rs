@@ -1,5 +1,6 @@
 use super::attributes::attributes_in;
 use crate::pattern::Pattern;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -8,17 +9,18 @@ const BUTTON_NAMES: [&str; 4] = ["Button", "button", "btn", "Btn"];
 const SUBMIT_TYPES: [&str; 3] = ["submit", "button", "reset"];
 
 static PROGRESS_LABEL: Pattern = Pattern::new(concat!(
-    r"(?i)^(?:Loading|Saving|Submitting|Sending|Deleting|Updating|Creating|Publishing|Processing|Uploading|Analy[sz]ing|Generating",
+    r"(?i)^(?:Still\s+)?(?:Loading|Saving|Submitting|Sending|Deleting|Updating|Creating|Publishing|Processing|Uploading|Analy[sz]ing|Generating",
     r"|Exporting|Importing|Syncing|Connecting|Committing|Retrying|Fetching|Applying|Downloading|Installing|Building|Deploying",
-    r"|Checking|Validating|Verifying|Searching|Authenticating|Signing\s+in|Logging\s+in|Working|Waiting|Please\s+wait|In\s+progress)",
-    r"(?:\s*(?:\.\.\.|…)|\s+[A-Za-z0-9_-]+(?:\s+[A-Za-z0-9_-]+)?\s*(?:\.\.\.|…))?$",
+    r"|Checking|Validating|Verifying|Searching|Authenticating|Signing\s+(?:in|out)|Logging\s+(?:in|out)|Working|Waiting|Please\s+wait|In\s+progress)",
+    r"(?:\s*(?:\.\.\.|…)|(?:\s+[A-Za-z0-9_%/-]+){1,3}\s*(?:\.\.\.|…))?$",
+    r"|(?i)^[A-Za-z]{3,}ing\s*(?:\.\.\.|…)$",
 ));
-static CHOSEN_TEXT: Pattern = Pattern::new(r#"\{[^{}]*\?[^{}]*:[^{}]*\}"#);
+static CHOSEN_TEXT: Pattern = Pattern::new(r#"\{(?:[^{}?]|\{[^{}]*\})*\?(?:[^{}:]|\{[^{}]*\})*:(?:[^{}]|\{[^{}]*\})*\}"#);
 static REACTIVE_EXPR: Pattern = Pattern::new(r"\{\{[^{}]+\}\}|\{[^{}]*(?:&&|\|\||\?\?)[^{}]*\}|\{#if\b|\{[^{}]*`[^`]*\$\{[^{}]+\}[^`]*`[^{}]*\}");
 static STATE_LOOKUP: Pattern = Pattern::new(concat!(
     r#"\{[^{}]*(?:(?:[A-Za-z_$][\w$]*|\]|\))\s*\[([^\[\]'"`]*[A-Za-z_$][^\[\]'"`]*)\]"#,
     r#"|\.(?:get|at)\(([^()'"`]*[A-Za-z_$][^()'"`]*)\))[^{}]*\}"#,
-    r#"|\{\s*\{[^{}]*\}\s*\[([^\[\]'"`]*[A-Za-z_$][^\[\]'"`]*)\]\s*\}"#,
+    r#"|\{\s*\(?\s*\{[^{}]*\}\s*\)?\s*\[([^\[\]'"`]*[A-Za-z_$][^\[\]'"`]*)\]\s*\}"#,
 ));
 static COUNT: Pattern = Pattern::new(r"\{[^{}]*(?:\b\w*[cC]ount\b|\.length\b|\b\w*[tT]otal\w*\b|\.size\b)[^{}]*\}");
 static SPINNER: Pattern = Pattern::new(concat!(
@@ -89,8 +91,17 @@ fn is_submit_input(name: &str, attributes: &[super::attributes::Attribute<'_>]) 
     })
 }
 
-fn unwrap_progress_text(raw: &str) -> &str {
+fn is_vue_binding(name: &str) -> bool {
+    name.starts_with(':') || name.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("v-bind:"))
+}
+
+fn unwrap_progress_text(raw: &str) -> Cow<'_, str> {
     let mut current = raw.trim();
+    if let Some(prefix) = current.strip_suffix("...").or_else(|| current.strip_suffix('…'))
+        && let Some(braced) = extract_braced_literal(prefix)
+    {
+        return Cow::Owned(format!("{braced}..."));
+    }
     if let Some(braced) = extract_braced_literal(current) {
         current = braced;
     }
@@ -100,13 +111,13 @@ fn unwrap_progress_text(raw: &str) -> &str {
         };
         current = inner;
     }
-    current.trim_matches(['"', '\'', '`']).trim()
+    Cow::Borrowed(current.trim_matches(['"', '\'', '`']).trim())
 }
 
 fn has_progress_label(label: &str) -> bool {
     for line in label.lines() {
         let cleaned = unwrap_progress_text(line);
-        if !cleaned.is_empty() && PROGRESS_LABEL.matches(cleaned) {
+        if !cleaned.is_empty() && PROGRESS_LABEL.matches(&cleaned) {
             return true;
         }
     }
@@ -149,7 +160,14 @@ impl Button {
             return None;
         }
         let is_label_attr = |name: &str| LABEL_ATTRIBUTES.iter().any(|attr| name.eq_ignore_ascii_case(attr)) && (is_input || !is_named_attr(name, "value"));
-        let labels = attributes.iter().filter(|attribute| is_label_attr(attribute.name)).map(|attribute| format!("{}\n", attribute.value));
+        let labels = attributes.iter().filter(|attribute| is_label_attr(attribute.name)).map(|attribute| {
+            if is_vue_binding(attribute.name)
+                && let Some(inner) = strip_quotes(attribute.value)
+            {
+                return format!("{{{inner}}}\n");
+            }
+            format!("{}\n", attribute.value)
+        });
         let attribute_labels = attributes
             .iter()
             .filter(|attribute| is_label_attr(attribute.name) && !attribute.name.eq_ignore_ascii_case("title"))
@@ -209,7 +227,7 @@ fn extract_attribute_label(name: &str, value: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if name.starts_with(':') || name.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("v-bind:")) {
+    if is_vue_binding(name) {
         return strip_quotes(trimmed).and_then(strip_quotes).map(str::to_owned);
     }
     if trimmed.starts_with('{') {

@@ -310,7 +310,7 @@ fn pipe_targets_oversized_payloads_and_huge_edits_exit_silently_without_hanging(
 }
 
 #[test]
-fn button_labels_normalize_attributes_and_ui_slop_does_not_double_count_scripts() {
+fn button_labels_normalize_attributes_across_dialects() {
     let refused = [
         ("page.html", "<script>el.innerHTML = '<input type=\"submit\" value=\"Submit\">';</script>\n", "action-button-labels"),
         ("page.html", "<script>el.innerHTML = `<input type=\"submit\" value=\"${isSaving ? 'Saving...' : 'Save'}\">`;</script>\n", "constant-button-labels"),
@@ -329,6 +329,15 @@ fn button_labels_normalize_attributes_and_ui_slop_does_not_double_count_scripts(
         ("App.vue", "<input :type=\"'submit'\" value=\"Submit\" />\n", "action-button-labels"),
         ("App.vue", "<input v-bind:type=\"'submit'\" value=\"Saving...\" />\n", "constant-button-labels"),
         ("App.vue", "<div :role=\"'button'\">Submit</div>\n", "action-button-labels"),
+        ("App.vue", "<Button :label=\"isSaving ? 'Saving...' : 'Save'\" />\n", "constant-button-labels"),
+        ("App.vue", "<input type=\"submit\" :value=\"isSaving ? 'Saving...' : 'Save'\" />\n", "constant-button-labels"),
+        ("page.html", "<button>Refreshing...</button>\n", "constant-button-labels"),
+        ("page.html", "<button>Uploading 42%...</button>\n", "constant-button-labels"),
+        ("page.html", "<button>Saving 3 of 5...</button>\n", "constant-button-labels"),
+        ("page.html", "<button>Still loading...</button>\n", "constant-button-labels"),
+        ("Form.tsx", "export const saveButton = <button>{isSaving ? translate(\"Saving...\", { ns: \"ui\" }) : \"Save\"}</button>;\n", "constant-button-labels"),
+        ("Form.tsx", "export const saveButton = <button>{({ idle: \"Save\", saving: \"Saving...\" })[status]}</button>;\n", "constant-button-labels"),
+        ("Form.tsx", "export const saveButton = <button>{\"Saving\"}...</button>;\n", "constant-button-labels"),
     ];
     for (file_name, content, expected_rule) in refused {
         let reason = refusal_text("claude", &claude_payload("Write", json!({ "file_path": format!("/nonexistent/{file_name}"), "content": content })));
@@ -342,6 +351,10 @@ fn button_labels_normalize_attributes_and_ui_slop_does_not_double_count_scripts(
     for (file_name, content) in passing {
         assert_silent_pass("claude", &claude_payload("Write", json!({ "file_path": format!("/nonexistent/{file_name}"), "content": content })));
     }
+}
+
+#[test]
+fn ui_slop_does_not_double_count_quoted_markup_scripts() {
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("uislop-regions-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let benign_page = directory.join("benign.html");
