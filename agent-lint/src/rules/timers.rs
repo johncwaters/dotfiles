@@ -1,7 +1,9 @@
 mod calls;
 mod clock_loops;
 mod lengths;
+mod renamed_names;
 mod samples;
+mod script_imports;
 mod shell_sleeps;
 mod syntax;
 
@@ -12,6 +14,8 @@ use crate::source::masked::MaskedText;
 use calls::is_refused_timer;
 use clock_loops::clock_loops_in;
 use lengths::constant_names_in;
+use renamed_names::renamed_names_in;
+use script_imports::renamed_sleeps_in;
 use shell_sleeps::shell_sleeps_in;
 use syntax::{TimerSyntax, syntax_of};
 
@@ -26,6 +30,7 @@ pub const TIMERS: Rule = Rule {
         "await the event itself: the promise the operation returns, an emitted event, a file watch, transitionend, a process exit, or in a test a recorded call resolving a deferred; ",
         "to bound an outside call, pass it a deadline: AbortSignal.timeout, a client's timeout option, asyncio.timeout, or timeout(1); ",
         "to retry one, cap the attempts and await a length the other side or a backoff sets; ",
+        "import a timer under its own name, so its length can be read; ",
         "a schedule nothing emits, such as a heartbeat, belongs to the platform's scheduler, and with none, stop and report it"
     ),
     checks: &[Check::Text { languages: &[TypeScript, Tsx, Python, Rust, Go, Java, C, CSharp, Swift, Kotlin, Dart, GdScript, Ruby, Shell, WorkflowStep], offsets: timers_in }],
@@ -40,7 +45,8 @@ fn starts_of_timers(code: &str, syntax: &TimerSyntax) -> Vec<usize> {
     let imported = syntax.imported_timers.iter().filter(|(import, _)| import.matches(code)).map(|(_, calls)| calls);
     let timers = syntax.timers.iter().chain(imported).flat_map(|pattern| pattern.ranges_in(code));
     let refused_timers = timers.filter(|call| !syntax.is_script || is_refused_timer(code, call, &constant_names)).map(|call| call.start);
-    let sleeps = syntax.sleeps.iter().flat_map(|pattern| pattern.captures_in(code));
+    let renamed_sleeps = if syntax.is_script { renamed_sleeps_in(code) } else { Vec::new() };
+    let sleeps = syntax.sleeps.iter().flat_map(|pattern| pattern.captures_in(code)).chain(renamed_sleeps);
     let constant_sleeps = sleeps.filter(|call| !(syntax.is_script && lengths::is_unawaited_delay(code, call)) && lengths::is_constant_sleep(code, call, &constant_names)).map(|call| call.range.start);
     refused_timers.chain(constant_sleeps).collect()
 }
@@ -50,7 +56,7 @@ fn timers_in(masked: &MaskedText) -> Vec<usize> {
         return offsets_in(masked);
     }
     let joined = masked.text.replace(LINE_JOIN, "  ");
-    offsets_in(&MaskedText::read(&joined, masked.language, masked.is_test_file))
+    offsets_in(&MaskedText::read(&joined, masked.language, masked.file_kinds))
 }
 
 fn offsets_in(masked: &MaskedText) -> Vec<usize> {
@@ -59,6 +65,7 @@ fn offsets_in(masked: &MaskedText) -> Vec<usize> {
     };
     let mut offsets = if masked.language.is_shell() { shell_sleeps_in(masked) } else { starts_of_timers(&masked.code, syntax) };
     offsets.extend(clock_loops_in(masked, syntax));
+    offsets.extend(renamed_names_in(masked));
     offsets.sort_unstable();
     offsets
 }

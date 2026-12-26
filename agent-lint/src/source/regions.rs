@@ -17,7 +17,7 @@ pub struct Region<'text> {
 
 pub struct Host {
     pub code_language: Language,
-    file_language: Language,
+    pub file_language: Language,
     is_templated: bool,
 }
 

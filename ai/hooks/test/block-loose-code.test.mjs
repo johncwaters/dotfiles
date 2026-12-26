@@ -16,12 +16,12 @@ const guards = [
     allowed: [["a.ts", "import { string, any, array } from 'valibot';"], ["a.ts", "const invoice: unknown = load();\nif (rows.some(any)) stop('as any');"], ["a.tsx", "const help = <p>\n  Tell us if there is any\n  unsaved work.\n</p>;"], ["a.py", "from typing import Any\nhas_unpaid = any(row.is_due for row in rows)"], ["a.js", "const pick = { any: 1 };"]],
   },
   {
-    title: "No-nesting guard",
+    title: "ERROR: no-nested-ternaries",
     denied: [["a.ts", "const label = isPaid ? 'paid' : isLate ? 'late' : 'due';"], ["a.vue", "<script>\nconst label = isPaid ? 'paid' : isLate ? 'late' : 'due';\n</script>"]],
     allowed: [["a.ts", "const label = isPaid ? 'paid' : 'due';\nconst total = price?.amount ?? 0;"], ["a.js", wrappedBody], ["a.rs", "fn send(is_paid: bool) { if is_paid { pack(); label(); ship(); } }"]],
   },
   {
-    title: "Endless-loop guard",
+    title: "ERROR: no-endless-loops",
     denied: [["a.ts", "for (;;) step();"], ["a.svelte", "<script>\nfor (;;) step();\n</script>"], ["a.dart", "while (true) {\n  await step();\n}"], ["a.py", "while True:\n    step()"], ["a.sh", "while true; do step; done"]],
     allowed: [["a.ts", "for (let i = 0; i < 3; i++) step(i);"], ["a.py", "while queue:\n    step(queue.pop())"], ["a.sh", "while read -r line; do step \"$line\"; done"]],
   },
@@ -45,6 +45,6 @@ test("an agy edit in chunks adding an endless loop is denied in agy's reply shap
     conversationId: "agy-conversation",
     toolCall: { name: "replace_file_content", args: { TargetFile: "/nonexistent/parse.ts", ReplacementChunks: [{ TargetContent: "parse();", ReplacementContent: "while (true) parse();" }] } },
   };
-  const hookProcess = runGrowthRule("Endless-loop guard", agyEdit, {}, process.cwd(), ["--agent=agy"]);
+  const hookProcess = runGrowthRule("ERROR: no-endless-loops", agyEdit, {}, process.cwd(), ["--agent=agy"]);
   assert.equal(JSON.parse(hookProcess.stdout).decision, "deny");
 });

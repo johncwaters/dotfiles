@@ -17,11 +17,25 @@ impl Stage {
     }
 }
 
+pub struct WholeFile<'text> {
+    pub path: &'text str,
+    pub text: &'text str,
+}
+
+#[derive(Clone)]
+pub struct Report {
+    pub count: usize,
+    pub shown: String,
+}
+
 pub enum Check {
     Nodes { languages: &'static [Language], node_kinds: &'static [&'static str], counts: fn(Place) -> bool },
     Tree { languages: &'static [Language], offsets: for<'tree> fn(&'tree SyntaxTree<'tree>) -> Vec<usize> },
     Text { languages: &'static [Language], offsets: fn(&MaskedText) -> Vec<usize> },
     Comments { languages: &'static [Language], lines: for<'text> fn(&Commented<'text>) -> Vec<CommentLine<'text>> },
+    TreeReports { languages: &'static [Language], reports: for<'tree> fn(&'tree SyntaxTree<'tree>) -> Vec<Report> },
+    TextReports { languages: &'static [Language], reports: fn(&MaskedText) -> Vec<Report> },
+    FileReports { languages: &'static [Language], reports: fn(&WholeFile) -> Vec<Report> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,21 +48,26 @@ impl Check {
     pub fn languages(&self) -> &'static [Language] {
         match self {
             Self::Nodes { languages, .. } | Self::Tree { languages, .. } | Self::Text { languages, .. } | Self::Comments { languages, .. } => languages,
+            Self::TreeReports { languages, .. } | Self::TextReports { languages, .. } | Self::FileReports { languages, .. } => languages,
         }
     }
 
     pub fn counts_place(&self, place: Place) -> bool {
         match self {
             Self::Nodes { counts, .. } => counts(place),
-            Self::Tree { .. } | Self::Text { .. } | Self::Comments { .. } => false,
+            _ => false,
         }
     }
 
     pub fn offsets_in_tree<'tree>(&self, tree: &'tree SyntaxTree<'tree>) -> Vec<usize> {
         match self {
             Self::Tree { offsets, .. } => offsets(tree),
-            Self::Nodes { .. } | Self::Text { .. } | Self::Comments { .. } => Vec::new(),
+            _ => Vec::new(),
         }
+    }
+
+    pub fn reads_masked_text(&self) -> bool {
+        matches!(self, Self::Text { .. } | Self::TextReports { .. })
     }
 }
 

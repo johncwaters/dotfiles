@@ -1,5 +1,5 @@
 use crate::language::Language;
-use crate::rule::Counting;
+use crate::rule::{Counting, Report};
 use crate::source::comments::CommentLine;
 use crate::text::Lines;
 use std::collections::HashMap;
@@ -8,6 +8,7 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub struct FoundLine {
     pub shown: Rc<str>,
+    pub is_quoted: bool,
     pub language: Language,
     pub count: usize,
 }
@@ -49,14 +50,20 @@ fn unmatched(wanted: &[FoundLine], known: impl Iterator<Item = FoundLine>) -> Ve
 impl Findings {
     pub fn at(offsets: &[usize], lines: &Lines, language: Language) -> Self {
         let by_line = offsets.chunk_by(|earlier, later| lines.number_of(*earlier) == lines.number_of(*later));
-        let found = by_line.map(|on_one_line| FoundLine { shown: Rc::from(lines.trimmed(lines.number_of(on_one_line[0]))), language, count: on_one_line.len() });
+        let found = by_line.map(|on_one_line| FoundLine { shown: Rc::from(lines.trimmed(lines.number_of(on_one_line[0]))), is_quoted: true, language, count: on_one_line.len() });
         Self { count: offsets.len(), lines: found.collect(), exempt_lines: Vec::new() }
     }
 
     pub fn of_comments(comment_lines: &[CommentLine], language: Language) -> Self {
-        let (prose, exempt): (Vec<_>, Vec<_>) = comment_lines.iter().map(|line| (line.is_prose, FoundLine { shown: Rc::from(line.text), language, count: 1 })).partition(|(is_prose, _)| *is_prose);
+        let (prose, exempt): (Vec<_>, Vec<_>) =
+            comment_lines.iter().map(|line| (line.is_prose, FoundLine { shown: Rc::from(line.text), is_quoted: true, language, count: 1 })).partition(|(is_prose, _)| *is_prose);
         let found = |lines: Vec<(bool, FoundLine)>| lines.into_iter().map(|(_, line)| line).collect::<Vec<_>>();
         Self { count: prose.len(), lines: found(prose), exempt_lines: found(exempt) }
+    }
+
+    pub fn reported(reports: &[Report], language: Language) -> Self {
+        let lines = reports.iter().map(|report| FoundLine { shown: Rc::from(report.shown.as_str()), is_quoted: false, language, count: report.count });
+        Self { count: reports.iter().map(|report| report.count).sum(), lines: lines.collect(), exempt_lines: Vec::new() }
     }
 
     pub fn is_empty(&self) -> bool {

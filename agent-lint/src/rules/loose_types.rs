@@ -15,7 +15,7 @@ pub const LOOSE_TYPES: Rule = Rule {
     instead: "write the real type, a generic parameter, or a Protocol; for a value from outside, take unknown (object in Python, Object? in Dart) and narrow it with a check or a schema",
     checks: &[
         Check::Tree { languages: &[TypeScript, Tsx], offsets: loose_script_types_in },
-        Check::Nodes { languages: &[Python], node_kinds: &["identifier"], counts: is_loose_python_type },
+        Check::Tree { languages: &[Python], offsets: loose_python_types_in },
         Check::Text { languages: &[Dart], offsets: loose_dart_types_in },
     ],
     rewrites: &[
@@ -25,6 +25,12 @@ pub const LOOSE_TYPES: Rule = Rule {
             write: "const invoice: unknown = await reply.json();\nif (!isInvoice(invoice)) throw new TypeError('not an invoice');",
         },
         Rewrite { languages: &[Python], refused: "def send(invoice: Any) -> None:\n    post(invoice)", write: "def send(invoice: Invoice) -> None:\n    post(invoice)" },
+        Rewrite { languages: &[Python], refused: "from typing import Any as Payload", write: "from invoices import Invoice as Payload" },
+        Rewrite {
+            languages: &[Python],
+            refused: "import typing as types\n\ndef send(invoice: types.Any) -> None:\n    post(invoice)",
+            write: "import typing as types\n\ndef send(invoice: types.Hashable) -> None:\n    post(invoice)",
+        },
         Rewrite { languages: &[Dart], refused: "void send(dynamic invoice) {}", write: "void send(Invoice invoice) {}" },
     ],
     passing: &[
@@ -35,6 +41,8 @@ pub const LOOSE_TYPES: Rule = Rule {
 };
 
 const COMMENT_KINDS: [&str; 2] = ["comment", "html_comment"];
+const TYPING_MODULES: [&str; 2] = ["typing", "typing_extensions"];
+const MAX_TYPING_NAMES: usize = 8;
 const MAX_DART_LOOKBACK_SPACES: usize = 8;
 const DART_DECLARATION_WORDS: [&str; 7] = ["final", "late", "static", "required", "covariant", "external", "abstract"];
 
@@ -64,13 +72,29 @@ fn is_in_an_import(place: Place) -> bool {
     std::iter::successors(place.parent(), |parent| parent.parent()).take(3).any(|parent| parent.kind() == "import_from_statement")
 }
 
-fn is_loose_python_type(place: Place) -> bool {
-    if place.text() != "Any" || is_in_an_import(place) {
-        return false;
+fn new_name_of(imported: Place<'_>) -> Option<&str> {
+    imported.parent().filter(|parent| parent.kind() == "aliased_import")?.field("alias").map(Place::text)
+}
+
+fn is_renamed_typing(place: Place) -> bool {
+    place.kind() == "dotted_name" && TYPING_MODULES.contains(&place.text()) && place.parent().is_some_and(|parent| parent.kind() == "aliased_import")
+}
+
+fn is_loose_python_type(name: Place, typing_names: &[&str]) -> bool {
+    if is_in_an_import(name) {
+        return name.parent().and_then(new_name_of).is_some_and(|new_name| new_name != "Any");
     }
-    let before = place.text_before().strip_suffix("typing.").or(place.text_before().strip_suffix("t.")).unwrap_or(place.text_before());
-    let code_before = before.trim_end_matches([' ', '\t']);
+    let before = name.text_before();
+    let typed_before = typing_names.iter().find_map(|module| before.strip_suffix('.')?.strip_suffix(module)).unwrap_or(before);
+    let code_before = typed_before.trim_end_matches([' ', '\t']);
     code_before.ends_with([':', '[', '|', ',', '(']) || code_before.ends_with("->")
+}
+
+fn loose_python_types_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> Vec<usize> {
+    let new_names = tree.places().filter(|place| is_renamed_typing(*place)).filter_map(new_name_of);
+    let typing_names: Vec<&str> = TYPING_MODULES.into_iter().chain(["t"]).chain(new_names.take(MAX_TYPING_NAMES)).collect();
+    let loose_names = tree.places().filter(|place| place.kind() == "identifier" && place.text() == "Any" && is_loose_python_type(*place, &typing_names));
+    loose_names.map(Place::start).collect()
 }
 
 fn declares_a_dart_name(code: &str, start: usize) -> bool {

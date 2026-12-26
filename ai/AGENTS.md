@@ -92,7 +92,7 @@ Pass `check=` to every Python `subprocess.run`.
 
 <ui_button_labels>
 A button's label never carries state: no progress words, counts, data, outcome variants, or toggled text. Progress shows as a disabled control with a sibling spinner or status text, never inside the button; this binds every action control, mockups included.
-`ai/hooks/growth-rules.mjs` denies an edit that adds a stateful label.
+`agent-lint` denies an edit that adds a stateful label.
 </ui_button_labels>
 
 <research_not_assume>

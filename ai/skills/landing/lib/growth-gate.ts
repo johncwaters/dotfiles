@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { grownRules } from "../../../hooks/diff-growth.mjs";
 import { lintGrowth } from "../../../hooks/lint-growth.mjs";
 import type { Git } from "./git.ts";
 
@@ -47,7 +46,7 @@ export function refuseGrowth(git: Git, pinnedTree: string): string[] {
   const headTree = git.isHeadUnborn() ? git.run(["hash-object", "-t", "tree", os.devNull]).stdout.trim() : "HEAD";
   const verdict = programVerdict(repoRoot, headTree, pinnedTree);
   const lint = lintGrowth(repoRoot, headTree, pinnedTree);
-  const reasons = [...verdict.refusals.map(({ text }) => text), ...grownRules(repoRoot, headTree, pinnedTree).map(({ reason }) => reason), ...lint.refusals];
+  const reasons = [...verdict.refusals.map(({ text }) => text), ...lint.refusals];
   if (reasons.length > 0) throw new GrowthFound(reasons);
   return [...verdict.unjudged, ...lint.unjudged].map((explanation) => `lint gate did not judge: ${explanation}`);
 }

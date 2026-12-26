@@ -3,6 +3,7 @@ mod empty_catches;
 mod samples;
 mod skipped_tests;
 
+use crate::file_kind::FileKind;
 use crate::language::Language::{
     C, CSharp, Css, Dart, GdScript, Go, Groovy, HashText, Java, Kotlin, NestedCss, Perl, Php, Python, Ruby, Rust, Scala, Shell, SlashText, Swift, Terraform, Tsx, TypeScript,
 };
@@ -33,7 +34,7 @@ pub const SUPPRESSIONS: Rule = Rule {
 
 fn suppressions_in(masked: &MaskedText) -> Vec<usize> {
     let code_and_comments = masked.code_and_comments();
-    let skipped_tests = if masked.is_test_file { skipped_tests_in(&code_and_comments, &masked.code) } else { Vec::new() };
+    let skipped_tests = if masked.file_kinds.include(FileKind::Test) { skipped_tests_in(&code_and_comments, &masked.code) } else { Vec::new() };
     let mut offsets = directives_in(&code_and_comments);
     offsets.extend(skipped_tests);
     offsets.extend(empty_catches_in(masked));

@@ -158,6 +158,7 @@
         "kind": "check",
         "by": [
           "agent-lint/src/rules/no_else.rs",
+          "agent-lint/src/rules/nested_ternaries.rs",
           "ai/skills/landing/lib/stamp.ts",
           "ai/hooks/test/block-else.test.mjs"
         ]
@@ -183,7 +184,6 @@
         "by": [
           "agent-lint/src/rules/names.rs",
           "agent-lint/src/rules/loop_variables.rs",
-          "ai/hooks/edit-judge.mjs",
           "ai/hooks/recursion-scanner.py",
           "ai/hooks/test/block-vague-names.test.mjs",
           "ai/hooks/test/diff-growth.test.mjs"
@@ -196,10 +196,15 @@
           "agent-lint/src/rules/loose_types.rs",
           "agent-lint/src/rules/risky_rust.rs",
           "agent-lint/src/rules/suppressions.rs",
+          "agent-lint/src/rules/file_length.rs",
+          "agent-lint/src/rules/function_limits.rs",
+          "agent-lint/src/rules/recursion.rs",
+          "agent-lint/src/rules/endless_loops.rs",
+          "agent-lint/src/rules/uncapped_loops.rs",
           "ai/hooks/growth-rules.mjs",
           "ai/hooks/lint-growth.mjs",
           "ai/hooks/clippy-engine.mjs",
-          "ai/hooks/recursion-scanner.mjs",
+          "ai/hooks/recursion-scanner.py",
           "ai/hooks/import-circles.mjs",
           "ai/hooks/test/block-loose-code.test.mjs",
           "ai/hooks/test/block-fixed-sleep.test.mjs",
@@ -211,7 +216,6 @@
         "kind": "check",
         "by": [
           "agent-lint/src/rules/button_labels.rs",
-          "ai/hooks/edit-judge.mjs",
           "ai/hooks/test/block-button-labels.test.mjs"
         ]
       },

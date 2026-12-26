@@ -1,7 +1,8 @@
 use super::comments::{Comment, Form};
 use super::{lexer, shell};
+use crate::file_kind::FileKinds;
 use crate::language::Language;
-use crate::rule::Check;
+use crate::rule::{Check, Report};
 use crate::text::filled;
 use std::ops::Range;
 
@@ -17,7 +18,7 @@ pub struct CodeLine {
 
 pub struct MaskedText<'text> {
     pub language: Language,
-    pub is_test_file: bool,
+    pub file_kinds: &'text FileKinds,
     pub text: &'text str,
     pub code: String,
     spans: Vec<Span>,
@@ -34,17 +35,21 @@ fn masked<'span>(text: &str, spans: impl IntoIterator<Item = &'span Span>, strin
 }
 
 impl<'text> MaskedText<'text> {
-    pub fn of(text: &'text str, spans: Vec<Span>, language: Language, is_test_file: bool) -> Self {
-        Self { language, is_test_file, text, code: masked(text, &spans, '_'), spans }
+    pub fn of(text: &'text str, spans: Vec<Span>, language: Language, file_kinds: &'text FileKinds) -> Self {
+        Self { language, file_kinds, text, code: masked(text, &spans, '_'), spans }
     }
 
-    pub fn read(text: &'text str, language: Language, is_test_file: bool) -> Self {
+    pub fn read(text: &'text str, language: Language, file_kinds: &'text FileKinds) -> Self {
         let spans = if language.is_shell() { shell::spans_in(text) } else { lexer::spans_in(text, language) };
-        Self::of(text, spans, language, is_test_file)
+        Self::of(text, spans, language, file_kinds)
     }
 
     pub fn code_and_comments(&self) -> String {
         masked(self.text, self.spans.iter().filter(|span| !span.is_comment), '_')
+    }
+
+    pub fn strings(&self) -> impl Iterator<Item = &Range<usize>> {
+        self.spans.iter().filter(|span| !span.is_comment).map(|span| &span.range)
     }
 
     pub fn lines_with_code(&self) -> Vec<CodeLine> {
@@ -61,6 +66,13 @@ impl<'text> MaskedText<'text> {
 
     pub fn into_comments(self) -> Vec<Comment> {
         self.spans.into_iter().filter(|span| span.is_comment).map(|span| Comment { range: span.range, form: Form::Comment }).collect()
+    }
+
+    pub fn reports_of(&self, check: Option<&Check>) -> Vec<Report> {
+        let Some(Check::TextReports { reports, .. }) = check else {
+            return Vec::new();
+        };
+        reports(self)
     }
 
     pub fn offsets_of(&self, check: Option<&Check>) -> Vec<usize> {

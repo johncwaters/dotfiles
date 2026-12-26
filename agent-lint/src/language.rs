@@ -54,6 +54,7 @@ pub enum Language {
     Mdx,
     Notebook,
     QuotedMarkup,
+    OtherScript,
 }
 
 const TEST_FOLDERS: [&str; 5] = ["test", "tests", "__tests__", "spec", "e2e"];
@@ -120,6 +121,7 @@ const KNOWN_LANGUAGES: &[Known] = &[
     known(Language::Mdx, "mdx", &["mdx"]),
     known(Language::Notebook, "notebook", &["ipynb"]),
     known(Language::QuotedMarkup, "markup in a page's script", &[]),
+    known(Language::OtherScript, "script", &[]),
 ];
 
 const LANGUAGES_BY_FILE_NAME: &[(Language, &[&str])] = &[
@@ -204,7 +206,7 @@ impl Language {
 
     fn of_shebang(content: &str) -> Option<Self> {
         let interpreter_line = content.strip_prefix("#!")?.lines().next()?;
-        interpreter_line.split_whitespace().find_map(Self::of_interpreter)
+        interpreter_line.split_whitespace().find_map(Self::of_interpreter).or(Some(Self::OtherScript))
     }
 
     pub fn of_file(file_path: &str, content: &str) -> Option<Self> {
@@ -216,7 +218,7 @@ impl Language {
         if SHELL_STARTUP_NAMES.contains(&file_name.trim_start_matches('.')) {
             return Some(Self::Shell);
         }
-        Self::of_shebang(content)
+        Self::of_shebang(content).filter(|language| *language != Self::OtherScript || extension_of(file_path).is_none())
     }
 }
 

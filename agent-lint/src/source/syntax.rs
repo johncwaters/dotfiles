@@ -102,6 +102,14 @@ impl<'source> SyntaxTree<'source> {
         checks_by_kind_id
     }
 
+    pub fn file_path(&self) -> &str {
+        self.file_kinds.path()
+    }
+
+    pub fn is_a_file_of_any(&self, kinds: &[FileKind]) -> bool {
+        self.file_kinds.include_any_of(kinds)
+    }
+
     pub fn is_broken(&self) -> bool {
         self.nodes.first().is_some_and(Node::has_error)
     }
@@ -137,6 +145,10 @@ impl<'source> SyntaxTree<'source> {
 impl<'source> Place<'source> {
     fn node(self) -> Node<'source> {
         self.tree.nodes[self.index]
+    }
+
+    pub fn id(self) -> usize {
+        self.index
     }
 
     pub fn is_in_a_file_of(self, kind: FileKind) -> bool {

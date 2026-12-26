@@ -59,7 +59,7 @@ fn names_generated_code(file_path: &str) -> bool {
     folders.split('/').any(|folder| GENERATED_FOLDERS.contains(&folder)) || is_generated_name(file_name_of(file_path))
 }
 
-fn path_in_repository(file_path: &str) -> Option<&str> {
+pub fn path_in_repository(file_path: &str) -> Option<&str> {
     let is_top = |folder: &&Path| folder.join(".git").exists();
     let top = Path::new(file_path).ancestors().skip(1).find(is_top)?;
     file_path.strip_prefix(top.to_str()?)

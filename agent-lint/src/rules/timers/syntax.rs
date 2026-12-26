@@ -20,7 +20,7 @@ const NO_TIMERS: TimerSyntax = TimerSyntax { timers: None, imported_timers: None
 
 static SCRIPT: TimerSyntax = TimerSyntax {
     timers: Some(Pattern::new(r"(?<![\w$.])(?:(?:window|globalThis|global|self|timers|timersPromises)\.)?set(?:Timeout|Interval)\s*(?:<[^<>()]*>)?\(")),
-    sleeps: Some(Pattern::new(r"(?<![\w$])(?:sleep|waitForTimeout|cy\.wait|delay)\(|\bawait\s+(?!(?:window|globalThis|global|self|timers|timersPromises)\.)\w+\.setTimeout\(")),
+    sleeps: Some(Pattern::new(r"(?<![\w$])(?:sleep|waitForTimeout|cy\.wait|scheduler\.wait|delay)\(|\bawait\s+(?!(?:window|globalThis|global|self|timers|timersPromises)\.)\w+\.setTimeout\(")),
     loops: Some((Pattern::new(r"\b(?:while|for)\b"), Header::Parenthesised)),
     is_script: true,
     ..NO_TIMERS

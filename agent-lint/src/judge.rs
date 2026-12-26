@@ -14,6 +14,8 @@ pub const IS_TOO_LARGE: &str = "it is larger than 1 MiB";
 pub const IS_UNREADABLE: &str = "it cannot be parsed: it is broken, or takes too much time or memory";
 const WAS_UNREADABLE: &str = "its earlier version cannot be parsed, so nothing shows what this change adds";
 
+type ReadFindings = fn(&Reader, &str, &[&'static Rule]) -> Option<Vec<Findings>>;
+
 pub struct Replaced {
     pub before: String,
     pub after: String,
@@ -68,7 +70,7 @@ impl NewLine {
 
 fn supplied_lines(new_lines: &[FoundLine], supplied: Option<&str>) -> Vec<NewLine> {
     let mut seen = BTreeSet::new();
-    let lines = new_lines.iter().take(MAX_SEARCHED_LINES).filter(|line| supplied.is_none_or(|text| text.contains(&*line.shown)));
+    let lines = new_lines.iter().take(MAX_SEARCHED_LINES).filter(|line| !line.is_quoted || supplied.is_none_or(|text| text.contains(&*line.shown)));
     lines.map(NewLine::of).filter(|line| seen.insert(line.shown.clone())).take(MAX_SHOWN_LINES).collect()
 }
 
@@ -83,20 +85,33 @@ impl FileChange {
     }
 
     pub fn growths(&self, rules: &[&'static Rule], losses: Losses) -> Result<Vec<RuleGrowth>, &'static str> {
-        let Some(reader) = Reader::for_file(&self.file_path, &self.whole_content) else {
-            return Ok(Vec::new());
-        };
-        if self.is_too_large() {
+        if self.is_too_large() && self.reader().is_some() {
             return Err(IS_TOO_LARGE);
         }
+        self.growths_read_by(Reader::findings_by_rule, rules, losses)
+    }
+
+    pub fn growths_at_a_write(&self, rules: &[&'static Rule]) -> Vec<RuleGrowth> {
+        let read = if self.is_too_large() { Reader::file_findings_by_rule } else { Reader::findings_by_rule };
+        self.growths_read_by(read, rules, Losses::Ignored).unwrap_or_default()
+    }
+
+    fn reader(&self) -> Option<Reader> {
+        Reader::for_file(&self.file_path, &self.whole_content)
+    }
+
+    fn growths_read_by(&self, read: ReadFindings, rules: &[&'static Rule], losses: Losses) -> Result<Vec<RuleGrowth>, &'static str> {
+        let Some(reader) = self.reader() else {
+            return Ok(Vec::new());
+        };
         let mut growths: Vec<Growth> = rules.iter().map(|_| Growth::default()).collect();
         for part in &self.parts {
-            let after = reader.findings_by_rule(&part.after, rules).ok_or(IS_UNREADABLE)?;
+            let after = read(&reader, &part.after, rules).ok_or(IS_UNREADABLE)?;
             let has_nothing_to_compare = losses == Losses::Ignored && self.parts.len() == 1 && after.iter().all(Findings::is_empty);
             if has_nothing_to_compare {
                 return Ok(Vec::new());
             }
-            let before = reader.findings_by_rule(&part.before, rules).ok_or(WAS_UNREADABLE)?;
+            let before = read(&reader, &part.before, rules).ok_or(WAS_UNREADABLE)?;
             for ((rule, growth), (found_before, found_after)) in rules.iter().zip(&mut growths).zip(before.iter().zip(&after)) {
                 growth.absorb(Growth::between(found_before, found_after, rule.counting));
             }
@@ -152,7 +167,7 @@ fn growing_names<'growth>(growths: &[&'growth RuleGrowth], name_of: fn(&'growth 
 }
 
 pub fn refused_writes(changes: &[FileChange], rules: &[&'static Rule]) -> Vec<Refusal> {
-    let growths: Vec<RuleGrowth> = changes.iter().filter_map(|change| change.growths(rules, Losses::Ignored).ok()).flatten().collect();
+    let growths: Vec<RuleGrowth> = changes.iter().flat_map(|change| change.growths_at_a_write(rules)).collect();
     refusals_from(&growths, rules, |rule, found| format!("ERROR: {} refused this write to {}.", rule.id, growing_names(found, file_name_of)))
 }
 

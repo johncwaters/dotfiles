@@ -153,6 +153,23 @@ fn a_duration_named_by_the_tool_or_the_caller_that_reads_it_passes_and_any_other
 }
 
 #[test]
+fn a_size_is_measured_whatever_the_file_holds_and_a_long_test_or_migration_passes() {
+    let written = |file_path: &str, content: &str| claude_payload("Write", json!({ "file_path": format!("/nonexistent/{file_path}"), "content": content }));
+    let long_rust = format!("fn copy() {{\n    find(\"src/*.rs\");\n{}}}\n", "    copy_one();\n".repeat(70));
+    assert!(refusal_text("claude", &written("src/copy.rs", &long_rust)).contains("copy has 71 lines"));
+    assert_silent_pass("claude", &written("tests/copy.rs", &long_rust));
+    let long_dart = format!("void up() {{\n{}}}\n", "  addColumn();\n".repeat(70));
+    assert!(refusal_text("claude", &written("lib/schema.dart", &long_dart)).contains("up has 71 lines"));
+    assert_silent_pass("claude", &written("lib/migrations/schema.dart", &long_dart));
+    let long_lines = [("bin/deploy", format!("#!/usr/bin/env fish\n{}", "echo ready\n".repeat(501))), ("orders.py", format!("{}\n", "orders.append(1)  \n".repeat(80_000)))];
+    for (file_path, content) in long_lines {
+        assert!(refusal_text("claude", &written(file_path, &content)).contains("max-file-lines"), "{file_path}");
+    }
+    let long_dart_after_a_getter = format!("class Cafe {{\n  int get menü => 1;\n}}\n{long_dart}");
+    assert!(refusal_text("claude", &written("lib/cafe.dart", &long_dart_after_a_getter)).contains("up has 71 lines"));
+}
+
+#[test]
 fn a_fragment_that_does_not_parse_is_still_refused_for_its_else() {
     let fragment = json!({ "file_path": "/nonexistent/deck.ts", "old_string": "start();", "new_string": "} else {" });
     assert!(refusal_text("claude", &claude_payload("Edit", fragment)).contains("it adds 1 else branch;"));

@@ -1,9 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import { extensionOf } from "./judged-code.mjs";
 import { hasGeneratedHeader, isGeneratedPath } from "./size-scanner.mjs";
 import { installedPackage, parserFor } from "./syntax-parser.mjs";
-import { languageNameOf } from "./syntax-scanner.mjs";
 
+const LANGUAGE_NAME_BY_EXTENSION = {
+  ".js": "JavaScript", ".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript",
+  ".ts": "TypeScript", ".mts": "TypeScript", ".cts": "TypeScript", ".tsx": "Tsx",
+};
 const RESOLVER_PACKAGE = "oxc-resolver";
 const RESOLVER_OPTIONS = {
   tsconfig: "auto",
@@ -61,7 +65,7 @@ function runtimeImportsIn(root, languageName) {
 }
 
 function importLinesOf(filePath, resolver) {
-  const languageName = languageNameOf(filePath);
+  const languageName = LANGUAGE_NAME_BY_EXTENSION[extensionOf(filePath)];
   if (!languageName || isGeneratedPath(filePath)) return new Map();
   const source = fs.readFileSync(filePath, "utf8");
   if (hasGeneratedHeader(source)) return new Map();

@@ -1,5 +1,4 @@
 import ast
-import builtins
 import json
 import sys
 from typing import NamedTuple
@@ -12,19 +11,12 @@ NAMED_TYPES = (*FUNCTION_TYPES, ast.ClassDef, ast.ExceptHandler)
 COMPREHENSION_TYPES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 CAPTURE_TYPES = (ast.MatchAs, ast.MatchStar)
 CONVENTIONAL_NAMES = {"_", *RECEIVER_NAMES}
-TRY_TYPES = (ast.Try, ast.TryStar) if sys.version_info >= (3, 11) else (ast.Try,)
-EXIT_TYPES = (ast.Return, ast.Raise, ast.Break)
-CHANGING_CONDITION_TYPES = (ast.Call, ast.Attribute, ast.Subscript, ast.Await, ast.NamedExpr)
-CHANGE_TYPES = (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)
-EXIT_CALLS = {"sys.exit", "exit", "quit", "os._exit"}
-RISKY_BUILTINS = {"__import__", "eval", "exec", "input", "next", "open"}
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 Scope = ast.Module | Function | ast.Lambda | ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 LexicalNames = dict[tuple[int, str], Function | None]
 MemberNames = dict[tuple[int, str], Function]
 Call = tuple[Function, Function, int]
-Change = ast.Assign | ast.AnnAssign | ast.AugAssign | ast.NamedExpr
 
 
 class Binding(NamedTuple):
@@ -32,15 +24,6 @@ class Binding(NamedTuple):
     name: str
     line: int
     is_parameter: bool
-
-
-class Attempt(NamedTuple):
-    condition_names: set[str]
-    awaited_names: set[str]
-    stepped_names: set[str]
-    first_risk: tuple[int, int]
-    advancing: ast.stmt | None
-    guarded_by: dict[int, list[ast.If]]
 
 
 class Placement(NamedTuple):
@@ -237,151 +220,11 @@ def nested_ternaries(placements: list[Placement]) -> list[dict[str, object]]:
     return [{"rule": "house(no-nested-ternary)", "line": branch.lineno, "message": "nested ternary; return early or use a lookup"} for branch in nested]
 
 
-def nodes_run_by(statements: list[ast.stmt]) -> list[ast.AST]:
-    found: list[ast.AST] = []
-    pending: list[ast.AST] = list(statements)
-    while pending:
-        node = pending.pop()
-        found.append(node)
-        if not isinstance(node, (*FUNCTION_TYPES, ast.Lambda, ast.ClassDef)):
-            pending.extend(ast.iter_child_nodes(node))
-    return found
-
-
-def names_changed_by(nodes: list[ast.AST]) -> set[str]:
-    return {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
-
-
-def is_exit(node: ast.AST) -> bool:
-    return isinstance(node, EXIT_TYPES) or (isinstance(node, ast.Call) and ast.unparse(node.func) in EXIT_CALLS)
-
-
-def position_of(node: ast.AST) -> tuple[int, int]:
-    return getattr(node, "lineno", 0), getattr(node, "col_offset", 0)
-
-
-def names_read_in(node: ast.AST) -> set[str]:
-    return {part.id for part in ast.walk(node) if isinstance(part, ast.Name)}
-
-
-def awaited_names_of(condition: ast.expr) -> set[str]:
-    negated = [node.operand for node in ast.walk(condition) if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)]
-    compared = [node.left for node in ast.walk(condition) if isinstance(node, ast.Compare) and isinstance(node.ops[0], (ast.Is, ast.Eq))]
-    return {node.id for node in [*negated, *compared] if isinstance(node, ast.Name)}
-
-
-def is_harmless(call: ast.Call, condition_names: set[str]) -> bool:
-    if isinstance(call.func, ast.Attribute):
-        return isinstance(call.func.value, ast.Name) and call.func.value.id in condition_names
-    return isinstance(call.func, ast.Name) and hasattr(builtins, call.func.id) and call.func.id not in RISKY_BUILTINS
-
-
-def first_risk_in(nodes: list[ast.AST], condition_names: set[str]) -> tuple[int, int]:
-    awaits = [position_of(node) for node in nodes if isinstance(node, ast.Await)]
-    calls = [position_of(node) for node in nodes if isinstance(node, ast.Call) and not is_harmless(node, condition_names)]
-    return min(awaits or calls or [(sys.maxsize, 0)])
-
-
-def guards_in(nodes: list[ast.AST]) -> dict[int, list[ast.If]]:
-    guarded_by: dict[int, list[ast.If]] = {}
-    for guard in nodes:
-        if not isinstance(guard, ast.If):
-            continue
-        for inner in nodes_run_by([*guard.body, *guard.orelse]):
-            guarded_by.setdefault(id(inner), []).append(guard)
-    return guarded_by
-
-
-def breaks_of(loop: ast.While) -> list[ast.AST]:
-    found: list[ast.AST] = []
-    pending: list[ast.AST] = list(loop.body)
-    while pending:
-        node = pending.pop()
-        if isinstance(node, ast.Break):
-            found.append(node)
-        is_inner_loop = isinstance(node, (ast.For, ast.AsyncFor, ast.While))
-        pending.extend(node.orelse if is_inner_loop else ast.iter_child_nodes(node))
-    return found
-
-
-def names_changed_in(change: Change) -> set[str]:
-    targets = change.targets if isinstance(change, ast.Assign) else [change.target]
-    return names_changed_by([part for target in targets for part in ast.walk(target)])
-
-
-def needs_success(change: Change, attempt: Attempt) -> bool:
-    end = (change.end_lineno or change.lineno, change.end_col_offset or change.col_offset)
-    if isinstance(change, ast.AugAssign) or end <= attempt.first_risk:
-        return False
-    is_awaited = bool(names_changed_in(change) & attempt.awaited_names)
-    return is_awaited or not (change is attempt.advancing or id(change) in attempt.guarded_by)
-
-
-def is_reached_after_failure(exit_node: ast.AST, attempt: Attempt) -> bool:
-    guards = attempt.guarded_by.get(id(exit_node), [])
-    is_capped = any(names_read_in(guard.test) & attempt.stepped_names for guard in guards)
-    return position_of(exit_node) < attempt.first_risk or is_capped or (bool(guards) and not attempt.awaited_names)
-
-
-def attempt_in(statement: "ast.Try | ast.TryStar", loop: ast.While, inside: list[ast.AST]) -> Attempt:
-    condition_names = names_read_in(loop.test)
-    stepped = [node.target for node in nodes_run_by(loop.body) if isinstance(node, ast.AugAssign)]
-    return Attempt(
-        condition_names=condition_names,
-        awaited_names=awaited_names_of(loop.test),
-        stepped_names=names_changed_by(list(stepped)),
-        first_risk=first_risk_in(inside, condition_names),
-        advancing=statement.body[0] if len(statement.body) > 1 else None,
-        guarded_by=guards_in(inside),
-    )
-
-
-def ends_only_inside(statement: "ast.Try | ast.TryStar", loop: ast.While) -> bool:
-    if not statement.handlers:
-        return False
-    inside = nodes_run_by([*statement.body, *statement.orelse])
-    inside_ids = {id(node) for node in inside}
-    attempt = attempt_in(statement, loop, inside)
-    outside = [node for node in nodes_run_by(loop.body) if id(node) not in inside_ids]
-    exits = [*breaks_of(loop), *(node for node in [*outside, *inside] if is_exit(node) and not isinstance(node, ast.Break))]
-    if any(id(node) not in inside_ids or (not isinstance(node, ast.Raise) and is_reached_after_failure(node, attempt)) for node in exits):
-        return False
-    changes = [node for node in inside if isinstance(node, CHANGE_TYPES) and names_changed_in(node) & attempt.condition_names]
-    changed_names = names_changed_by(inside)
-    is_changed_outside = bool(attempt.condition_names & names_changed_by(outside))
-    return not is_changed_outside and attempt.condition_names <= changed_names and all(needs_success(change, attempt) for change in changes)
-
-
-def names_shared_by_functions(placements: list[Placement]) -> dict[str, set[int]]:
-    sharers: dict[str, set[int]] = {}
-    for placement in placements:
-        shared = placement.node.names if isinstance(placement.node, (ast.Global, ast.Nonlocal)) else []
-        for name in shared:
-            sharers.setdefault(name, set()).add(id(placement.function))
-    return sharers
-
-
-def uncapped_retries(placements: list[Placement]) -> list[dict[str, object]]:
-    rows: list[dict[str, object]] = []
-    sharers = names_shared_by_functions(placements)
-    for placement in placements:
-        loop = placement.node
-        if not isinstance(loop, ast.While) or any(isinstance(node, CHANGING_CONDITION_TYPES) for node in ast.walk(loop.test)):
-            continue
-        condition_names = names_read_in(loop.test)
-        if not condition_names or any(sharers.get(name, set()) - {id(placement.function)} for name in condition_names):
-            continue
-        attempts = [node for node in nodes_run_by(loop.body) if isinstance(node, TRY_TYPES)]
-        if any(ends_only_inside(statement, loop) for statement in attempts):
-            rows.append({"rule": "house(no-uncapped-retry)", "line": loop.lineno, "message": "the loop ends only when its try succeeds; count the attempts and stop at a cap"})
-    return rows
-
-
 def scanned_file(file_path: str) -> list[dict[str, object]]:
     try:
         with open(file_path, "rb") as source_file:
             placements = placements_in(ast.parse(source_file.read()))
-        rows = [*recursive_calls(placements), *rebound_names(placements), *nested_ternaries(placements), *uncapped_retries(placements)]
+        rows = [*recursive_calls(placements), *rebound_names(placements), *nested_ternaries(placements)]
         return [{**row, "path": file_path} for row in rows]
     except (SyntaxError, ValueError, RecursionError, MemoryError) as unread:
         return [{"unread": f"{file_path}: {unread}"}]

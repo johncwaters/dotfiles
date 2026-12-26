@@ -1,0 +1,56 @@
+mod bounds;
+mod elsewhere;
+mod facts;
+mod paging;
+mod replies;
+mod retries;
+mod samples;
+mod syntax;
+
+use crate::file_kind::FileKind;
+use crate::language::Language::{Python, Rust, Tsx, TypeScript};
+use crate::rule::{Check, Counted, Counting, Rule, Stage};
+use crate::source::syntax::SyntaxTree;
+use elsewhere::ChangesElsewhere;
+use facts::LoopFacts;
+use std::cell::LazyCell;
+use syntax::LoopSyntax;
+
+pub const UNCAPPED_LOOPS: Rule = Rule {
+    id: "no-uncapped-loops",
+    stage: Stage::Write,
+    counting: Counting::NetGrowth,
+    skipped_files: &[FileKind::Generated],
+    counted: Counted { one: "loop only the other side can end", many: "loops only the other side can end" },
+    why: "it runs for as long as the call keeps failing or the reply keeps naming a next page, so one bad answer hangs the program",
+    instead: "count the turns and stop at a cap, in the header or in a guard that throws or returns",
+    checks: &[
+        Check::Tree { languages: &[TypeScript, Tsx], offsets: |tree| uncapped_loops_in(tree, &syntax::SCRIPT) },
+        Check::Tree { languages: &[Python], offsets: |tree| uncapped_loops_in(tree, &syntax::PYTHON) },
+        Check::Tree { languages: &[Rust], offsets: |tree| uncapped_loops_in(tree, &syntax::RUST) },
+    ],
+    rewrites: samples::REWRITES,
+    passing: samples::PASSING,
+};
+
+const MAX_LOOPS_AROUND: usize = 8;
+
+fn uncapped_loops_in<'tree>(tree: &'tree SyntaxTree<'tree>, syntax: &'static LoopSyntax) -> Vec<usize> {
+    let mut open_loop_ends: Vec<usize> = Vec::new();
+    let mut offsets = Vec::new();
+    let changes_elsewhere = LazyCell::new(|| ChangesElsewhere::read_in(tree, syntax));
+    for place in tree.places().filter(|place| syntax.condition_loops.contains(&place.kind())) {
+        while open_loop_ends.pop_if(|end| *end <= place.start()).is_some() {}
+        open_loop_ends.push(place.range().end);
+        if open_loop_ends.len() > MAX_LOOPS_AROUND {
+            continue;
+        }
+        let Some(facts) = LoopFacts::of(syntax, place) else {
+            continue;
+        };
+        let is_uncapped = retries::ends_only_when_its_try_succeeds(&facts) || paging::ends_only_by_a_reply(&facts);
+        let is_ended_elsewhere = || changes_elsewhere.may_end(&place.range(), syntax.names_read_in(facts.condition));
+        offsets.extend((is_uncapped && !is_ended_elsewhere()).then_some(place.start()));
+    }
+    offsets
+}

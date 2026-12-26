@@ -34,7 +34,8 @@ pub fn failures_of(rule: &'static Rule) -> Vec<String> {
     let refused = rule.rewrites.iter().flat_map(|rewrite| rewrite.languages.iter().filter_map(|language| sample_failure(rule, *language, rewrite.refused, true)));
     let rewritten = rule.rewrites.iter().flat_map(|rewrite| rewrite.languages.iter().filter_map(|language| sample_failure(rule, *language, rewrite.write, false)));
     let passing = rule.passing.iter().flat_map(|sample| sample.languages.iter().filter_map(|language| sample_failure(rule, *language, sample.code, false)));
-    let without_rewrite = rule.languages().filter(|language| rule.rewrite_for(*language).is_none());
+    let judges_code = |language: &Language| !matches!(rule.check_for(*language), Some(Check::FileReports { .. }));
+    let without_rewrite = rule.languages().filter(|language| judges_code(language) && rule.rewrite_for(*language).is_none());
     let mut failures: Vec<String> = refused.chain(rewritten).chain(passing).collect();
     failures.extend(without_rewrite.map(|language| format!("{} checks {} and shows no rewrite for it", rule.id, language.name())));
     failures.extend(unknown_kinds(rule));

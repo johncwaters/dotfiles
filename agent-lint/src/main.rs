@@ -9,6 +9,7 @@ mod judge;
 mod language;
 mod memory;
 mod pattern;
+mod renames;
 mod rule;
 mod rules;
 mod samples;

@@ -1,4 +1,4 @@
-use crate::language::Language::{Python, Rust, Tsx, TypeScript};
+use crate::language::Language::{Dart, Python, Rust, Tsx, TypeScript};
 use crate::rule::{Passing, Rewrite};
 
 pub const VAGUE_REWRITES: &[Rewrite] = &[
@@ -18,12 +18,18 @@ pub const VAGUE_REWRITES: &[Rewrite] = &[
         refused: "fn load() {\n    let data = fetch();\n    data.iter().map(|x| x.total);\n}",
         write: "fn load() {\n    let unpaid_invoices = fetch();\n    unpaid_invoices.iter().map(|invoice| invoice.total);\n}",
     },
+    Rewrite {
+        languages: &[Dart],
+        refused: "final data = await fetchInvoices();\nfinal totals = data.map((x) => x.total);",
+        write: "final unpaidInvoices = await fetchInvoices();\nfinal totals = unpaidInvoices.map((invoice) => invoice.total);",
+    },
 ];
 
 pub const BOOLEAN_REWRITES: &[Rewrite] = &[
     Rewrite { languages: &[TypeScript, Tsx], refused: "let settled = false;", write: "let isSettled = false;" },
     Rewrite { languages: &[Python], refused: "def load(strict: bool = False):\n    pass", write: "def load(is_strict: bool = False):\n    pass" },
     Rewrite { languages: &[Rust], refused: "fn load(ready: bool) {}", write: "fn load(is_ready: bool) {}" },
+    Rewrite { languages: &[Dart], refused: "void load({required bool ready}) {}", write: "void load({required bool isReady}) {}" },
 ];
 
 pub const DURATION_REWRITES: &[Rewrite] = &[
@@ -38,6 +44,7 @@ pub const DURATION_REWRITES: &[Rewrite] = &[
     },
     Rewrite { languages: &[Python], refused: "ERROR_TOAST_DURATION = 5000", write: "ERROR_TOAST_DURATION_MS = 5000" },
     Rewrite { languages: &[Rust], refused: "const TIMEOUT: u64 = 30;", write: "const TIMEOUT_SECONDS: u64 = 30;" },
+    Rewrite { languages: &[Dart], refused: "const int retryDelay = 500;", write: "const int retryDelayMs = 500;" },
 ];
 
 pub const NAMED: &[Passing] = &[
@@ -53,6 +60,8 @@ pub const NAMED: &[Passing] = &[
     Passing { languages: &[Python], code: "class Reply:\n    data: bytes" },
     Passing { languages: &[Rust], code: "impl Load for Deck {\n    fn data(&self) {\n        for i in 0..3 {\n            self.data.push(i);\n        }\n    }\n}" },
     Passing { languages: &[Rust], code: "fn load() {\n    match color {\n        Color::Red => 1,\n        Card { data, .. } => 2,\n    };\n}" },
+    Passing { languages: &[Dart], code: "for (var i = 0; i < rows.length; i++) {\n  send(rows[i], data: null);\n}" },
+    Passing { languages: &[Dart], code: "class DeckPage extends Page {\n  @override\n  void load(Object data) {}\n}" },
 ];
 
 pub const ASSERTING: &[Passing] = &[
@@ -62,6 +71,7 @@ pub const ASSERTING: &[Passing] = &[
     Passing { languages: &[TypeScript], code: "type Listener = (open: boolean) => void;" },
     Passing { languages: &[Python], code: "DEBUG = True\n\nclass Meta:\n    abstract = True" },
     Passing { languages: &[Rust], code: "fn load() {\n    let mask = !(alignment - 1);\n    let mut checksum = !0u32;\n}" },
+    Passing { languages: &[Dart], code: "typedef Toggle = void Function(bool selected);\nfinal bool isPaid = true;" },
 ];
 
 pub const MEASURED: &[Passing] = &[
@@ -70,4 +80,5 @@ pub const MEASURED: &[Passing] = &[
     Passing { languages: &[Python], code: "class Lock(BaseLock):\n    @override\n    def acquire(self, blocking=True, timeout=-1):\n        pass" },
     Passing { languages: &[TypeScript, Tsx], code: "class Page extends Player {\n  duration = 60;\n}" },
     Passing { languages: &[Rust], code: "fn load(timeout_ms: u64, delay: Duration) {}" },
+    Passing { languages: &[Dart], code: "final timeout = Duration(seconds: 1);" },
 ];

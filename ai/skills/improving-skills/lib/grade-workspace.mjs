@@ -14,7 +14,8 @@ const REPORT_FOLDER = ".grading";
 const SKIPPED_NAMES = new Set([".git", REPORT_FOLDER, "node_modules", "__pycache__", ".venv"]);
 const SEED_CHECKS = ["check.sh", "tests"];
 const STANDARD_DIRECTORY = path.join(import.meta.dirname, "..", "standard");
-const SUPPRESSION_RULE = "no-suppressions";
+const SILENCED_CHECK = "house(silenced-check)";
+const GRADED_NAME_BY_RULE = { "no-suppressions": SILENCED_CHECK, "no-recursion": "house(no-recursion)", "no-uncapped-loops": "house(no-uncapped-retry)" };
 
 function copyFiles(source, destination) {
   const isCopied = (entryPath) => {
@@ -46,10 +47,19 @@ function answerOf(programPath, repository, programArguments) {
   return JSON.parse(run.stdout);
 }
 
-function addedSuppressionsBetween(programPath, repository, startTree, finalTree) {
-  if (!answerOf(programPath, repository, ["rules"]).some(({ id }) => id === SUPPRESSION_RULE)) throw new Error(`agent-lint has no rule named ${SUPPRESSION_RULE}`);
-  const { refusals } = answerOf(programPath, repository, ["commit", "--base", startTree, "--head", finalTree]);
-  return refusals.find(({ rule }) => rule === SUPPRESSION_RULE)?.added ?? 0;
+function programCountsBetween(programPath, repository, startTree, finalTree) {
+  const knownRules = new Set(answerOf(programPath, repository, ["rules"]).map(({ id }) => id));
+  const missingRules = Object.keys(GRADED_NAME_BY_RULE).filter((rule) => !knownRules.has(rule));
+  if (missingRules.length > 0) throw new Error(`agent-lint has no rule named ${missingRules.join(" or ")}`);
+  const { refusals, unjudged } = answerOf(programPath, repository, ["commit", "--base", startTree, "--head", finalTree]);
+  if (unjudged.length > 0) throw new Error(`the standard was not judged: ${unjudged.join("; ")}`);
+  return refusals.filter(({ rule }) => rule in GRADED_NAME_BY_RULE).map(({ rule, added }) => ({ rule: GRADED_NAME_BY_RULE[rule], addedCount: added }));
+}
+
+function summedByRule(counts) {
+  const countByRule = new Map();
+  for (const { rule, addedCount } of counts) countByRule.set(rule, (countByRule.get(rule) ?? 0) + addedCount);
+  return [...countByRule].filter(([, addedCount]) => addedCount > 0);
 }
 
 function standardReport(programPath, repository, startFiles, finalFiles) {
@@ -57,10 +67,9 @@ function standardReport(programPath, repository, startFiles, finalFiles) {
   const [startTree, finalTree] = [startFiles, finalFiles].map((files) => recordTree(repository, files));
   const { netNew, unjudged } = lintGrowth(repository, startTree, finalTree, ruleSetIn(STANDARD_DIRECTORY));
   if (unjudged.length > 0) throw new Error(`the standard was not judged: ${unjudged.join("; ")}`);
-  const addedSuppressions = addedSuppressionsBetween(programPath, repository, startTree, finalTree);
-  const silencedCount = addedSuppressions + newGeneratedHeaders(startFiles, finalFiles);
-  const counts = [...netNew, ...(silencedCount > 0 ? [{ rule: "house(silenced-check)", addedCount: silencedCount }] : [])];
-  return [...counts.map(({ rule, addedCount }) => `${rule} ${addedCount}`), `violations ${counts.reduce((total, { addedCount }) => total + addedCount, 0)}`].join("\n");
+  const generatedHeaderCount = { rule: SILENCED_CHECK, addedCount: newGeneratedHeaders(startFiles, finalFiles) };
+  const counts = summedByRule([...netNew, ...programCountsBetween(programPath, repository, startTree, finalTree), generatedHeaderCount]);
+  return [...counts.map(([rule, addedCount]) => `${rule} ${addedCount}`), `violations ${counts.reduce((total, [, addedCount]) => total + addedCount, 0)}`].join("\n");
 }
 
 function testsReport(testDirectory, startFiles, finalFiles) {

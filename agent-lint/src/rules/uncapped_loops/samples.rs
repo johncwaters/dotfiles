@@ -1,0 +1,64 @@
+use crate::language::Language::{Python, Rust, Tsx, TypeScript};
+use crate::rule::{Passing, Rewrite};
+
+pub const REWRITES: &[Rewrite] = &[
+    Rewrite {
+        languages: &[TypeScript, Tsx],
+        refused: "do {\n  const page = await client.listOrders({ cursor });\n  orders.push(...page.orders);\n  cursor = page.nextCursor;\n} while (cursor);",
+        write: "for (let pageCount = 0; pageCount < MAX_PAGES; pageCount += 1) {\n  const page = await client.listOrders({ cursor });\n  orders.push(...page.orders);\n  if (!page.nextCursor) return orders;\n  cursor = page.nextCursor;\n}\nthrow new Error(`more than ${MAX_PAGES} pages of orders`);",
+    },
+    Rewrite {
+        languages: &[TypeScript, Tsx],
+        refused: "while (!isSent) {\n  try {\n    await send(order);\n    isSent = true;\n  } catch (error) {\n    report(error);\n  }\n}",
+        write: "for (let attempt = 0; attempt < MAX_ATTEMPTS && !isSent; attempt += 1) {\n  try {\n    await send(order);\n    isSent = true;\n  } catch (error) {\n    report(error);\n  }\n}",
+    },
+    Rewrite {
+        languages: &[Python],
+        refused: "while cursor:\n    page = client.list_orders(cursor=cursor)\n    orders.extend(page.orders)\n    cursor = page.next_cursor",
+        write: "for _ in range(MAX_PAGES):\n    page = client.list_orders(cursor=cursor)\n    orders.extend(page.orders)\n    cursor = page.next_cursor\n    if not cursor:\n        return orders\nraise TooManyPages(MAX_PAGES)",
+    },
+    Rewrite {
+        languages: &[Rust],
+        refused: "while let Some(from) = cursor {\n    let page = client.list_orders(&from).await?;\n    orders.extend(page.orders);\n    cursor = page.next_cursor;\n}",
+        write: "for _ in 0..MAX_PAGES {\n    let page = client.list_orders(&cursor).await?;\n    orders.extend(page.orders);\n    let Some(next_cursor) = page.next_cursor else {\n        return Ok(orders);\n    };\n    cursor = next_cursor;\n}\nreturn Err(TooManyPages);",
+    },
+    Rewrite {
+        languages: &[TypeScript, Tsx],
+        refused: "while (this.cursor) {\n  const page = await this.client.listOrders(this.cursor);\n  this.cursor = page.nextCursor;\n}",
+        write: "for (let pageCount = 0; this.cursor && pageCount < MAX_PAGES; pageCount += 1) {\n  const page = await this.client.listOrders(this.cursor);\n  this.cursor = page.nextCursor;\n}",
+    },
+    Rewrite {
+        languages: &[Python],
+        refused: "while not is_sent:\n    for host in hosts:\n        try:\n            send(host)\n            is_sent = True\n        except OSError as error:\n            report(error)",
+        write: "for _ in range(MAX_ATTEMPTS):\n    for host in hosts:\n        try:\n            return send(host)\n        except OSError as error:\n            report(error)\nraise NotSent(hosts)",
+    },
+];
+
+pub const PASSING: &[Passing] = &[
+    Passing {
+        languages: &[TypeScript, Tsx],
+        code: "while (cursor && pageCount < MAX_PAGES) {\n  const page = await client.listOrders({ cursor });\n  cursor = page.nextCursor;\n  pageCount += 1;\n}",
+    },
+    Passing {
+        languages: &[TypeScript, Tsx],
+        code: "do {\n  const page = await client.listOrders({ cursor });\n  cursor = page.nextCursor;\n  pageCount += 1;\n  if (pageCount > MAX_PAGES) throw new Error(\"too many pages\");\n} while (cursor);",
+    },
+    Passing { languages: &[TypeScript, Tsx], code: "while (waiting.length > 0) {\n  const order = waiting.pop();\n  const lines = await linesOf(order);\n  waiting.push(...lines);\n}" },
+    Passing { languages: &[TypeScript, Tsx], code: "let chunk = await reader.read();\nwhile (!chunk.done) {\n  write(chunk.value);\n  chunk = await reader.read();\n}" },
+    Passing { languages: &[TypeScript, Tsx], code: "while (folder !== root) {\n  folder = parentOf(folder);\n}" },
+    Passing { languages: &[Python], code: "while node:\n    names.append(node.name)\n    node = parent_of(node)" },
+    Passing { languages: &[Rust], code: "while let Some(order) = waiting.pop() {\n    send(order).await?;\n}" },
+    Passing {
+        languages: &[TypeScript, Tsx],
+        code: "process.on('SIGTERM', () => {\n  isStopping = true;\n});\nwhile (!isStopping) {\n  try {\n    await serve(connection);\n    isStopping = connection.isClosed;\n  } catch (error) {\n    report(error);\n  }\n}",
+    },
+    Passing { languages: &[TypeScript, Tsx], code: "let match = text.indexOf(word);\nwhile (match !== -1) {\n  match = text.indexOf(word, match + 1);\n}" },
+    Passing { languages: &[TypeScript, Tsx], code: "while (nextPage) {\n  nextPage = splitPage(nextPage).next;\n}" },
+    Passing { languages: &[TypeScript, Tsx], code: "while (orders.length < MAX_ORDERS) {\n  const page = await client.listOrders({ cursor });\n  orders = [...orders, ...page.orders];\n}" },
+    Passing {
+        languages: &[Python],
+        code: "def stop():\n    global is_stopping\n    is_stopping = True\n\n\nwhile not is_stopping:\n    try:\n        serve()\n        is_stopping = is_closed()\n    except OSError as error:\n        report(error)",
+    },
+    Passing { languages: &[Python], code: "event = await anext(events, None)\nwhile event is not None:\n    show(event)\n    event = await anext(events, None)" },
+    Passing { languages: &[Rust], code: "let mut row = rows.try_next().await?;\nwhile row.is_some() {\n    show(row);\n    row = rows.try_next().await?;\n}" },
+];
