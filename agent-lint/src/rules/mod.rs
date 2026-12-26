@@ -44,6 +44,7 @@ pub const ALL: &[&Rule] = &[
     &declarations::SHARED_DECLARATIONS,
     &declarations::GLOBAL_STATEMENTS,
     &button_labels::BUTTON_LABELS,
+    &button_labels::GENERIC_BUTTON_LABELS,
     &timers::TIMERS,
     &loose_types::LOOSE_TYPES,
     &non_null::NON_NULL_ASSERTIONS,

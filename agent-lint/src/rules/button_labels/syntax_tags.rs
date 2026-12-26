@@ -1,4 +1,4 @@
-use super::buttons::{Shape, Tag, stateful_buttons};
+use super::buttons::{Shape, Tag, generic_buttons, stateful_buttons};
 use super::markup_tags;
 use crate::source::syntax::{Place, SyntaxTree};
 
@@ -41,11 +41,19 @@ fn tags_outside_quotes<'tree>(tree: &'tree SyntaxTree<'tree>) -> Vec<Tag<'tree>>
     markup_tags::tags_in(tree.text).into_iter().filter(|tag| !is_unshown(tag.range.start)).collect()
 }
 
-pub fn stateful_buttons_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> Vec<usize> {
+fn collect_buttons<'tree>(tree: &'tree SyntaxTree<'tree>, select: fn(&'tree str, Vec<Tag<'tree>>) -> Vec<usize>) -> Vec<usize> {
     if tree.is_broken() {
-        return stateful_buttons(tree.text, tags_outside_quotes(tree));
+        return select(tree.text, tags_outside_quotes(tree));
     }
-    let mut offsets: Vec<usize> = tags_by_enclosing_tag(tree).into_iter().flat_map(|tags| stateful_buttons(tree.text, tags)).collect();
+    let mut offsets: Vec<usize> = tags_by_enclosing_tag(tree).into_iter().flat_map(|tags| select(tree.text, tags)).collect();
     offsets.sort_unstable();
     offsets
+}
+
+pub fn stateful_buttons_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> Vec<usize> {
+    collect_buttons(tree, stateful_buttons)
+}
+
+pub fn generic_buttons_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> Vec<usize> {
+    collect_buttons(tree, generic_buttons)
 }
