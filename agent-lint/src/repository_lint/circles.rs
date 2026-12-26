@@ -2,16 +2,15 @@ use super::{Answer, Finding, Request};
 use crate::file_kind::{FileKind, FileKinds};
 use crate::language::Language;
 use crate::linters::Linter;
+use crate::module_paths::script_resolver;
 use crate::source::syntax::{Place, SyntaxTree};
 use crate::text::Lines;
-use oxc_resolver::{ResolveError, ResolveOptions, Resolver, TsconfigDiscovery};
+use oxc_resolver::{ResolveError, Resolver};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
 
-const EXTENSIONS: [&str; 9] = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"];
-const SOURCES_BY_WRITTEN_EXTENSION: [(&str, &[&str]); 4] = [(".js", &[".ts", ".tsx", ".js"]), (".jsx", &[".tsx", ".jsx"]), (".mjs", &[".mts", ".mjs"]), (".cjs", &[".cts", ".cjs"])];
 const READ_EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 const TYPE_POSITIONS: [&str; 3] = ["import_statement", "type_query", "nested_type_identifier"];
 const CIRCLE_CODE: &str = "house(no-import-circle)";
@@ -34,21 +33,6 @@ struct Circle {
     file_path: String,
     line: usize,
     members: Vec<String>,
-}
-
-fn owned(texts: &[&str]) -> Vec<String> {
-    texts.iter().map(|text| (*text).to_owned()).collect()
-}
-
-fn resolver() -> Resolver {
-    Resolver::new(ResolveOptions {
-        tsconfig: Some(TsconfigDiscovery::Auto),
-        extensions: owned(&EXTENSIONS),
-        extension_alias: SOURCES_BY_WRITTEN_EXTENSION.iter().map(|(written, sources)| ((*written).to_owned(), owned(sources))).collect(),
-        condition_names: owned(&["import", "module", "default"]),
-        main_fields: owned(&["module", "main"]),
-        ..ResolveOptions::default()
-    })
 }
 
 fn is_type_only(statement_or_name: Place) -> bool {
@@ -177,7 +161,7 @@ impl ImportReader<'_> {
 }
 
 pub fn judge(request: &Request, must_end_at: Instant, is_told: impl Fn(&str, usize) -> bool, answer: &mut Answer) {
-    let mut reader = ImportReader { root: request.root, must_end_at, resolver: resolver(), imports_by_file: HashMap::new(), complaints: BTreeSet::new() };
+    let mut reader = ImportReader { root: request.root, must_end_at, resolver: script_resolver(), imports_by_file: HashMap::new(), complaints: BTreeSet::new() };
     let mut seen = HashSet::new();
     let told = request.files.iter().flat_map(|file_path| reader.circles_through(file_path)).filter(|circle| is_told(&circle.file_path, circle.line));
     let circles: Vec<Circle> = told.filter(|circle| seen.insert(circle.members.clone())).collect();

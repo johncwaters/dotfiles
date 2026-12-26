@@ -50,6 +50,11 @@ pub const NO_ELSE: Rule = Rule {
             refused: "fn run(ready: bool) {\n    if ready {\n        start();\n    } else {\n        stop();\n    }\n}",
             write: "fn run(ready: bool) {\n    if !ready {\n        return stop();\n    }\n    start();\n}",
         },
+        Rewrite {
+            languages: &[Rust],
+            refused: "fn size(ready: bool, big: bool) -> u8 {\n    if ready {\n        if big { 1 } else { 2 }\n    } else {\n        3\n    }\n}",
+            write: "fn size(ready: bool, big: bool) -> u8 {\n    if !ready {\n        return 3;\n    }\n    if big { 1 } else { 2 }\n}",
+        },
         Rewrite { languages: &[Shell], refused: "if ready; then start; else stop; fi", write: "if ! ready; then stop; return; fi\nstart" },
         Rewrite { languages: &[Ruby], refused: "def run\n  if ready\n    start\n  else\n    stop\n  end\nend", write: "def run\n  return stop unless ready\n  start\nend" },
         Rewrite { languages: &[Perl], refused: "if ($ready) { start(); } else { stop(); }", write: "return stop() unless $ready;\nstart();" },

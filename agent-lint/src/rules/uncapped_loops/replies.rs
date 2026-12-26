@@ -64,7 +64,7 @@ pub fn callee_of(call: Place<'_>) -> Option<&str> {
     call.field("function").map(last_name)
 }
 
-fn is_draining(call: Place) -> bool {
+pub fn is_draining(call: Place) -> bool {
     let waits_on_a_queue = |callee: &str| callee == "get" && call.field("arguments").is_some_and(|arguments| QUEUE_WAIT.matches(arguments.text()));
     callee_of(call).is_some_and(|callee| DRAINING_CALL.matches(callee) || waits_on_a_queue(callee))
 }

@@ -1,4 +1,5 @@
 use super::facts::{Change, LoopFacts};
+use super::finite_stores::FiniteStores;
 use super::replies::{MAX_PLACES_READ, Replies, callee_of, grows_itself};
 use super::syntax::LoopSyntax;
 use crate::pattern::Pattern;
@@ -11,7 +12,7 @@ const COMPARING_OPERATORS: [&str; 10] = ["<", ">", "<=", ">=", "==", "===", "!="
 pub const INSPECTING_CALLS: [&str; 17] =
     ["is_some", "is_none", "is_ok", "is_err", "is_empty", "as_ref", "as_deref", "as_str", "as_mut", "take", "clone", "len", "bool", "Boolean", "get", "trim", "strip"];
 pub const EMPTY_VALUES: [&str; 7] = ["null", "undefined", "None", "false", "False", "\"\"", "''"];
-static CLOCK_WORD: Pattern = Pattern::new(r"(?i)^now$|elapsed|monotonic|perf_counter|deadline|timed_?out|budget|remaining|exhausted|too_?many");
+static CLOCK_WORD: Pattern = Pattern::new(r"(?i)^now$|elapsed|monotonic|perf_counter|deadline|timed_?out|budget|remaining|exhausted|too_?many(?!_?requests)");
 static CAP_WORD: Pattern = Pattern::new(r"(?i)attempt|retries|\bmax|_max|limit");
 static RATE_LIMIT: Pattern = Pattern::new(r"(?i)rate_?limit");
 
@@ -21,6 +22,7 @@ pub struct Bounds<'facts, 'source> {
     counters: HashSet<&'source str>,
     fresh_names: HashSet<&'source str>,
     restarted_names: HashSet<&'source str>,
+    is_ended_by_an_empty_store: bool,
 }
 
 fn holders_of<'source>(place: Place<'source>, outermost: Place<'source>) -> impl Iterator<Item = (Place<'source>, Place<'source>)> {
@@ -46,12 +48,14 @@ impl<'facts, 'source> Bounds<'facts, 'source> {
         let fresh_names = names_of(facts.changes.iter().filter(|change| is_given_anew(syntax, change)).collect());
         let loop_targets = names_of(facts.changes.iter().filter(|change| syntax.loops.contains(&change.place.kind())).collect());
         let restarted_names = stepped_names.intersection(&fresh_names).chain(&loop_targets).copied().collect();
-        let counters = stepped_names.difference(&fresh_names).copied().collect();
-        let mut bounds = Self { facts, replies, counters, fresh_names, restarted_names };
+        let stores = FiniteStores::drawn_on_in(facts);
+        let counters = stepped_names.difference(&fresh_names).chain(&stores.names).copied().collect();
+        let mut bounds = Self { facts, replies, counters, fresh_names, restarted_names, is_ended_by_an_empty_store: stores.one_raises_when_empty };
         for change in &facts.changes {
             let parts = || change.value.into_iter().flat_map(Place::within).take(MAX_PLACES_READ);
             let asks = parts().any(|part| syntax.is_await(part) || syntax.is_call(part) && callee_of(part).is_none_or(|callee| !INSPECTING_CALLS.contains(&callee)));
-            if !asks && parts().any(|part| bounds.is_a_counter(part)) {
+            let is_drawn = change.value.is_some_and(|value| stores.are_drawn_on_by(syntax, value));
+            if is_drawn || !asks && parts().any(|part| bounds.is_a_counter(part)) {
                 bounds.counters.extend(change.names.iter().filter(|name| !bounds.restarted_names.contains(*name)));
             }
         }
@@ -142,7 +146,8 @@ impl<'facts, 'source> Bounds<'facts, 'source> {
         let body_id = self.facts.place.field("body").map(Place::id);
         let always_leaves = |way_out: &Place| way_out.parent().is_some_and(|parent| Some(parent.id()) == body_id);
         let is_emptied_at_a_cap = |change: &Change<'source>| change.value.is_some_and(|value| EMPTY_VALUES.contains(&value.text())) && self.is_counted(change.place);
-        self.facts.changes.iter().any(is_emptied_at_a_cap)
+        self.is_ended_by_an_empty_store
+            || self.facts.changes.iter().any(is_emptied_at_a_cap)
             || self.facts.assertions.iter().any(|assertion| self.counts_in(*assertion))
             || self.facts.ways_out.iter().any(|way_out| always_leaves(way_out) || self.is_counted(*way_out))
     }

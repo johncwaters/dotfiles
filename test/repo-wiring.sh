@@ -547,6 +547,7 @@ function ruleKeysIn(text) {
 const isEnforcerFile = (enforcerPath) => existingListedPaths.has(enforcerPath)
   && path.basename(enforcerPath) !== 'AGENTS.md'
   && fs.statSync(path.join(root, enforcerPath)).isFile();
+const sectionTheProgramReplaced = /^(?:code_\w+|tests|ui_button_labels)$/;
 const problems = [];
 const agentsPaths = [...existingListedPaths].filter((listedPath) => path.basename(listedPath) === 'AGENTS.md');
 for (const agentsPath of agentsPaths) {
@@ -561,6 +562,9 @@ for (const [agentsPath, entriesByRuleKey] of Object.entries(registry.files)) {
   const ruleKeys = ruleKeysIn(fs.readFileSync(path.join(root, agentsPath), 'utf8'));
   const duplicateRuleKeys = new Set(ruleKeys.filter((ruleKey, index) => ruleKeys.indexOf(ruleKey) !== index));
   for (const ruleKey of duplicateRuleKeys) problems.push(`${agentsPath} ${ruleKey}: two rules share this key; reword one's first six words`);
+  for (const ruleKey of ruleKeys.filter((ruleKey) => sectionTheProgramReplaced.test(ruleKey))) {
+    problems.push(`${agentsPath} ${ruleKey}: agent-lint refuses the write and says why, so drop the section every session pays to load`);
+  }
   for (const ruleKey of ruleKeys) {
     if (!entriesByRuleKey[ruleKey]) problems.push(`${agentsPath} ${ruleKey}: classify it as check, review, or prose`);
   }
@@ -575,6 +579,7 @@ for (const [agentsPath, entriesByRuleKey] of Object.entries(registry.files)) {
       problems.push(`${agentsPath} ${ruleKey}: kind must be check, review, or prose, and check or review needs by`);
       continue;
     }
+    if (entry.by.some((enforcerPath) => enforcerPath.startsWith('agent-lint/src/rules/'))) problems.push(`${agentsPath} ${ruleKey}: agent-lint refuses the write and says why, so drop the sentence every session pays to load`);
     for (const enforcerPath of entry.by) {
       if (!isEnforcerFile(enforcerPath)) problems.push(`${agentsPath} ${ruleKey}: enforcer ${enforcerPath} is not a repo file other than an AGENTS.md`);
     }

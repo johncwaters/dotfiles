@@ -85,7 +85,7 @@ const isBeyondAllowedDip = (qualityDifference: number): boolean => qualityDiffer
 function gains(comparison: Comparison, quality: Interval, tokens: Interval, seconds: Interval): string[] {
   const areTokensUp = tokens.point > 1;
   const hasQualityDipped = quality.point < -ROUNDING_SLACK;
-  const isClearlySmaller = comparison.candidateBytes <= comparison.currentBytes * (1 - SMALLEST_SIZE_GAIN);
+  const isClearlySmaller = comparison.candidateBytes < comparison.currentBytes && comparison.candidateBytes <= comparison.currentBytes * (1 - SMALLEST_SIZE_GAIN);
   return [
     quality.low > ROUNDING_SLACK ? "quality is reliably higher" : "",
     tokens.high < 1 ? "it reliably uses fewer tokens" : "",

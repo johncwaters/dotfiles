@@ -73,12 +73,20 @@ fn read_code(region: &Region, checks: &[Option<&Check>], kinds: &FileKinds) -> O
 }
 
 impl Reader {
-    pub fn for_language(language: Language) -> Self {
-        Self { host: Host::plain(language), kinds: FileKinds::unnamed() }
+    pub fn for_sample(language: Language, code: &str) -> Self {
+        Self { host: Host::plain(language), kinds: FileKinds::unnamed().judged_by_its_code(language, code) }
     }
 
     pub fn for_file(file_path: &str, whole_content: &str) -> Option<Self> {
-        Some(Self { host: Host::of_file(file_path, &plain_text(whole_content))?, kinds: FileKinds::of_path(file_path) })
+        let readable = plain_text(whole_content);
+        let host = Host::of_file(file_path, &readable)?;
+        let kinds = FileKinds::of_path(file_path).judged_by_its_code(host.code_language, &readable);
+        Some(Self { host, kinds })
+    }
+
+    pub fn has_stopped_driving(&self, before: &str) -> bool {
+        let drove = |text: &str| FileKinds::of_path(self.kinds.path()).judged_by_its_code(self.host.code_language, text).include(FileKind::DrivesTheProgram);
+        !self.kinds.include(FileKind::DrivesTheProgram) && drove(&plain_text(before))
     }
 
     pub fn language(&self) -> Language {

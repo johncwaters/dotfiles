@@ -7,7 +7,7 @@ description: Cleans AI-generated code slop with a regression-safe, deletion-firs
 
 Simplify working code without changing its observable output: what callers, carbon units, and stored data see. Types, branches, files, and helpers are free to reshape. Not for feature work, a broad redesign, a generic refactor with no simplification or anti-slop intent, or behavior too unclear to protect with tests or a concrete check.
 
-Tests, reuse, scope, and failing gates follow `~/.claude/AGENTS.md`'s `<tests>`, `<reuse_before_create>`, `<scope_boundary>`, and `<research_not_assume>`. When those sections are not already in context, search the file for the one you need instead of printing all of it.
+Reuse, scope, and failing gates follow `~/.claude/AGENTS.md`'s `<reuse_before_create>`, `<scope_boundary>`, and `<research_not_assume>`. When those sections are not already in context, search the file for the one you need instead of printing all of it.
 
 ## Bounds
 
@@ -28,7 +28,7 @@ Tests, reuse, scope, and failing gates follow `~/.claude/AGENTS.md`'s `<tests>`,
    - **Boundary violations**: hidden coupling, misplaced responsibilities, wrong-layer imports or side effects.
    - **Bolted-on shape**: a feature layered onto code built before it, such as an `if (newKind)` branch in code that already dispatches on kind, a near-copy file or component for one variant, a flag repeating what a type already says, an optional parameter only one caller passes, or a second system beside one that already owns the concern. Reshape the existing types, dispatch, and systems to what they would be had the feature been in the original design, delete the workaround, and grep its removed symbols for leftovers. A bug fix is not this class; it stays the smallest change that fixes it.
    - **Naming and error handling** that hides what the code does or what failed.
-   - **Low-value tests**: the kinds `<tests>` rules out, and ones that only prove a removed workaround survived.
+   - **Low-value tests**: ones that restate the code, pin its details, mock the unit under test, snapshot output, or only prove a removed workaround survived.
    - **Comments**, in code the session-start `Repo ownership:` line marks owned, when the carbon unit asks for a comment audit: sort each existing comment into delete (it restates the code), redesign (it explains a workaround, so reshape the code and drop it), or record (a real decision, moved to an ADR or the nearest AGENTS.md). Code marked foreign keeps its comments.
 
 3. **Verify.** Keep regression tests green, and run the lint, typecheck, unit and integration tests, and static or security checks the repo has for the touched area.

@@ -9,7 +9,7 @@ fn sample_failure(rule: &'static Rule, language: Language, code: &str, should_be
     if language.grammar().is_some_and(|grammar| has_syntax_errors(code, &grammar)) {
         return Some(format!("{label} has syntax errors"));
     }
-    let found_count: usize = Reader::for_language(language).findings_by_rule(code, &[rule]).unwrap_or_default().iter().map(|findings| findings.count).sum();
+    let found_count: usize = Reader::for_sample(language, code).findings_by_rule(code, &[rule]).unwrap_or_default().iter().map(|findings| findings.count).sum();
     match (should_be_refused, found_count == 0) {
         (true, true) if is_linted(rule, language) => None,
         (true, true) => Some(format!("{label} should be refused and passed")),

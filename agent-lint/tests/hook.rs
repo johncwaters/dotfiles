@@ -239,3 +239,42 @@ fn a_file_an_edit_creates_and_a_script_named_only_by_its_first_line_reach_the_li
     let nameless = json!({ "file_path": "/nonexistent/deck", "content": "#!/usr/bin/env node\nvar total = 1;\nshow(total);\n" });
     assert!(refusal_text("claude", &claude_payload("Write", nameless)).starts_with("ERROR: no-var "));
 }
+
+#[test]
+fn a_new_unit_test_is_refused_and_a_test_that_starts_the_program_passes() {
+    let suite = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("suite");
+    for folder in ["helpers", "tests", "src"] {
+        std::fs::create_dir_all(suite.join(folder)).unwrap();
+    }
+    std::fs::write(suite.join("helpers/start-deck.ts"), "import { spawn } from \"node:child_process\";\nexport const startDeck = () => spawn(\"deck\");\n").unwrap();
+    let written = |name: &str, content: &str| claude_payload("Write", json!({ "file_path": suite.join(name), "content": content }));
+    let refused = [
+        ("price.test.ts", "import { priceOf } from \"./price\";\ntest(\"adds tax\", () => {\n  expect(priceOf(1)).toBe(2);\n});\n"),
+        ("test_price.py", "from price import price_of\n\n\ndef test_adds_tax() -> None:\n    assert price_of(1) == 2\n"),
+        ("src/price.rs", "#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds_tax() {\n        assert_eq!(super::price_of(1), 2);\n    }\n}\n"),
+        ("mocked.test.ts", "import { spawn } from \"node:child_process\";\njest.mock(\"node:child_process\");\ntest(\"starts the deck\", () => {\n  expect(spawn(\"deck\")).toBeUndefined();\n});\n"),
+        ("quoted.test.ts", "test(\"names the call\", () => {\n  expect(callIn(\"spawnSync('deck')\")).toBe(\"spawnSync\");\n});\n"),
+        ("narrow.test.ts", "\u{feff}test(\"adds tax\", () => {\n  expect(priceOf(1)).toBe(2);\n});\n"),
+    ];
+    for (name, content) in refused {
+        let reason = refusal_text("claude", &written(name, content));
+        assert!(reason.contains("ERROR: no-unit-tests refused"), "{reason}");
+    }
+    let passing = [
+        ("deck.test.ts", "import { spawnSync } from \"node:child_process\";\ntest(\"prints the deck\", () => {\n  expect(spawnSync(\"deck\").status).toBe(0);\n});\n"),
+        ("served.test.ts", "import { startDeck } from \"./helpers/start-deck\";\ntest(\"serves the deck\", () => {\n  expect(startDeck().pid).toBeGreaterThan(0);\n});\n"),
+        ("deck.e2e.ts", "test(\"shows the deck\", async ({ page }) => {\n  await page.goto(\"/\");\n});\n"),
+        ("tests/deck.rs", "#[test]\nfn reads_the_deck() {\n    assert!(deck::read(\"a\").is_ok());\n}\n"),
+    ];
+    for (name, content) in passing {
+        assert_silent_pass("claude", &written(name, content));
+    }
+    let file_path = suite.join("covered.test.ts");
+    std::fs::write(&file_path, "test(\"adds tax\", () => {\n  expect(priceOf(1)).toBe(2);\n});\n").unwrap();
+    let assertion = json!({ "file_path": file_path, "old_string": "toBe(2);\n", "new_string": "toBe(2);\n  expect(priceOf(2)).toBe(4);\n" });
+    assert_silent_pass("claude", &claude_payload("Edit", assertion));
+    let driven = suite.join("driven.test.ts");
+    std::fs::write(&driven, passing[0].1).unwrap();
+    let swapped = refusal_text("claude", &written("driven.test.ts", refused[0].1));
+    assert!(swapped.contains("ERROR: no-unit-tests refused"), "{swapped}");
+}

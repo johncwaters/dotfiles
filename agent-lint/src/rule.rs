@@ -47,6 +47,7 @@ pub enum Check {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Counting {
     NetGrowth,
+    NetGrowthOfUndrivenTests,
     EveryNewLine,
 }
 

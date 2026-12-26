@@ -8,16 +8,14 @@ import { textsUnder } from "./case-text.ts";
 import { contentHash, EXPORTED_PATHS, filesUnder, git, hashFiles, markdownBytes, SKILLS_PATH, touchedSkills } from "./skill-tree.ts";
 
 export const RULES_TARGET = "coding-rules";
-const AGENT_RULES_PATH = "ai/AGENTS.md";
 const OXLINT_CONFIG_PATH = "agent-lint/tools/oxlint.json";
 const RUFF_RULES_PATH = "agent-lint/tools/ruff-rules.json";
 const STANDARD_OXLINT_PATH = path.join(import.meta.dirname, "..", "standard", "oxlint.json");
-export const RULES_SURFACE = [AGENT_RULES_PATH, OXLINT_CONFIG_PATH, RUFF_RULES_PATH];
+export const RULES_SURFACE = [OXLINT_CONFIG_PATH, RUFF_RULES_PATH];
 const FORMER_PATH_BY_FILE: Record<string, string> = { [OXLINT_CONFIG_PATH]: "ai/lint/oxlint.json", [RUFF_RULES_PATH]: "ai/lint/ruff-rules.json" };
 export const RULES_SURFACE_IN_HISTORY = [...RULES_SURFACE, ...Object.values(FORMER_PATH_BY_FILE)];
 
-const CODE_SECTION = /^<(code_[a-z_]+)>\n([\s\S]*?)^<\/\1>$/gm;
-const TAG_LINE = /^\s*<\/?[a-z_]+>/m;
+export const BYTES_AN_AGENT_READS_OF_THE_RULES = 0;
 const MISSING_PART = "missing";
 const SEVERITIES = ["off", "warn", "error"];
 const LINT_TIMEOUT_MS = 60_000;
@@ -32,16 +30,12 @@ type OxlintConfig = { plugins?: string[]; rules?: Record<string, unknown> } & Re
 type RuffRules = { limitRules: string[]; generalRules: string[]; limits: Record<string, number>; settings?: Record<string, unknown> };
 type FileTexts = Map<string, string>;
 
-const codeSections = (agentsText: string): string[] => Array.from(agentsText.matchAll(CODE_SECTION), ([section]) => section);
-const textOutsideCodeSections = (agentsText: string): string => agentsText.replace(CODE_SECTION, "<$1>");
-
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 function rulesParts(texts: FileTexts): string[] {
   return RULES_SURFACE.map((file) => {
     const text = texts.get(file);
-    if (text === undefined) return MISSING_PART;
-    return sha256(file === AGENT_RULES_PATH ? codeSections(text).join("\n") : text);
+    return text === undefined ? MISSING_PART : sha256(text);
   });
 }
 
@@ -54,8 +48,6 @@ function rulesHash(texts: FileTexts): string | null {
   const parts = rulesParts(texts);
   return parts.includes(MISSING_PART) ? null : sha256(parts.join());
 }
-
-const rulesBytes = (texts: FileTexts): number => Buffer.byteLength(codeSections(texts.get(AGENT_RULES_PATH) ?? "").join("\n"));
 
 const pathsOverTime = (file: string): string[] => [file, FORMER_PATH_BY_FILE[file] ?? []].flat();
 
@@ -98,14 +90,10 @@ export const rulesChangeBetween = (baseTree: string, tree: string): string => ch
 
 export function treeKeys(target: string, treeId: string): string[] {
   if (target !== RULES_TARGET) return [`${target} ${treeId}`];
-  return treeId.split(",").flatMap((part, index) => (part === "" || part === MISSING_PART ? [] : [`${target} ${RULES_SURFACE[index]} ${part}`]));
+  return treeId.split(",").slice(-RULES_SURFACE.length).flatMap((part, index) => (part === "" || part === MISSING_PART ? [] : [`${target} ${RULES_SURFACE[index]} ${part}`]));
 }
 
-export function rulesAt(revision: string): { treeId: string; bytes: number } | null {
-  const texts = surfaceTextsAt([revision]).get(revision) ?? new Map();
-  const treeId = rulesHash(texts);
-  return treeId === null ? null : { treeId, bytes: rulesBytes(texts) };
-}
+export const rulesTreeIdAt = (revision: string): string | null => rulesHash(surfaceTextsAt([revision]).get(revision) ?? new Map());
 
 export function targetHash(tree: string, targets: string[]): string {
   if (!targets.includes(RULES_TARGET)) return contentHash(path.join(tree, SKILLS_PATH), targets);
@@ -123,27 +111,20 @@ export function recordedFailureCounts(targets: string[]): Map<string, number> {
 export function touchedTargets(target: string, baseTree: string, candidateTree: string): string[] {
   if (target !== RULES_TARGET) return touchedSkills(path.join(baseTree, SKILLS_PATH), path.join(candidateTree, SKILLS_PATH));
   const [base, candidate] = [surfaceTexts(baseTree), surfaceTexts(candidateTree)];
-  const changedProblems = [...changesOutsideRules(baseTree, candidateTree, base, candidate), ...loosenedRules(base, candidate)];
+  const changedProblems = [...changesOutsideRules(baseTree, candidateTree), ...loosenedRules(base, candidate)];
   const problems = changedProblems.length > 0 ? changedProblems : rulesThatDoNotRun(candidateTree);
-  if (problems.length > 0) throw new Error(`a ${RULES_TARGET} change may only tighten or reword the code rules:\n${problems.join("\n")}`);
+  if (problems.length > 0) throw new Error(`a ${RULES_TARGET} change may only tighten the code rules:\n${problems.join("\n")}`);
   return targetHash(baseTree, [target]) === targetHash(candidateTree, [target]) ? [] : [target];
 }
 
-function changesOutsideRules(baseTree: string, candidateTree: string, base: FileTexts, candidate: FileTexts): string[] {
+function changesOutsideRules(baseTree: string, candidateTree: string): string[] {
   const hashesByFile = (tree: string): Map<string, string> => {
     const files = EXPORTED_PATHS.flatMap((exportedPath) => filesUnder(path.join(tree, exportedPath)));
     return new Map(files.map((file) => [path.relative(tree, file), hashFiles(tree, [file])]));
   };
   const [baseHashes, candidateHashes] = [hashesByFile(baseTree), hashesByFile(candidateTree)];
   const changedFiles = [...new Set([...baseHashes.keys(), ...candidateHashes.keys()])].filter((file) => !RULES_SURFACE.includes(file) && baseHashes.get(file) !== candidateHashes.get(file));
-  return [...changedFiles.map((file) => `${file} is off limits`), ...changedSectionLayout(base.get(AGENT_RULES_PATH) ?? "", candidate.get(AGENT_RULES_PATH) ?? "")];
-}
-
-function changedSectionLayout(baseText: string, candidateText: string): string[] {
-  const sectionNames = (text: string): string => Array.from(text.matchAll(CODE_SECTION), ([, name]) => name).join();
-  const isLayoutChanged = textOutsideCodeSections(baseText) !== textOutsideCodeSections(candidateText) || sectionNames(baseText) !== sectionNames(candidateText);
-  const nestedTags = Array.from(candidateText.matchAll(CODE_SECTION), ([, name = "", body = ""]) => (TAG_LINE.test(body) ? [`${name} holds a line that opens or closes another section`] : [])).flat();
-  return [...(isLayoutChanged ? [`${AGENT_RULES_PATH} changed outside its code_ sections, or a section was added, renamed, or removed`] : []), ...nestedTags];
+  return changedFiles.map((file) => `${file} is off limits`);
 }
 
 export const builtProgramPath = (programDirectory: string = PROGRAM_DIRECTORY): string => execFileSync("bash", [path.join(programDirectory, "build.sh")], { encoding: "utf8" }).trim();
@@ -234,10 +215,8 @@ function loosenedRuffRules(base: RuffRules, candidate: RuffRules): string[] {
   ];
 }
 
-export const codeSectionsIn = (tree: string): string => codeSections(fs.readFileSync(path.join(tree, AGENT_RULES_PATH), "utf8")).join("\n");
-
 export function targetBytes(tree: string, targets: string[]): number {
-  return targets.includes(RULES_TARGET) ? rulesBytes(surfaceTexts(tree)) : markdownBytes(path.join(tree, SKILLS_PATH), targets);
+  return targets.includes(RULES_TARGET) ? BYTES_AN_AGENT_READS_OF_THE_RULES : markdownBytes(path.join(tree, SKILLS_PATH), targets);
 }
 
 export function targetTexts(tree: string, targets: string[]): string[] {

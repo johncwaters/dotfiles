@@ -38,6 +38,11 @@ pub const REWRITES: &[Rewrite] = &[
         write: "def is_busy(reply):\n    return reply.status_code == 429\n\nfor _ in range(MAX_ATTEMPTS):\n    reply = client.get(url)\n    if not is_busy(reply):\n        break",
     },
     Rewrite {
+        languages: &[Python],
+        refused: "while reply.status_code == 429:\n    sleep(reply.retry_after)\n    reply = printer.send(label)",
+        write: "for _ in range(MAX_ATTEMPTS):\n    reply = printer.send(label)\n    if reply.status_code != 429:\n        return reply\n    sleep(reply.retry_after)\nraise PrinterBusy(MAX_ATTEMPTS)",
+    },
+    Rewrite {
         languages: &[Rust],
         refused: "while let Some(from) = cursor {\n    let page = client.list_orders(&from).await?;\n    orders.extend(page.orders);\n    cursor = page.next_cursor;\n}",
         write: "for _ in 0..MAX_PAGES {\n    let page = client.list_orders(&cursor).await?;\n    orders.extend(page.orders);\n    let Some(next_cursor) = page.next_cursor else {\n        return Ok(orders);\n    };\n    cursor = next_cursor;\n}\nreturn Err(TooManyPages);",
@@ -76,6 +81,8 @@ pub const PASSING: &[Passing] = &[
     },
     Passing { languages: &[TypeScript, Tsx], code: "const hasOrders = (orders) => orders.length > 0;\nwhile (hasOrders(waiting)) {\n  await send(waiting[0]);\n  waiting = waiting.slice(1);\n}" },
     Passing { languages: &[Python], code: "def is_missing(node):\n    return node is None\n\nwhile not is_missing(node):\n    names.append(node.name)\n    node = parent_of(node)" },
+    Passing { languages: &[Python], code: "while reply.status_code == 429:\n    sleep(next(delays))\n    reply = printer.send(label)" },
+    Passing { languages: &[Python], code: "while node.status == \"open\":\n    node = parent_of(node)" },
     Passing { languages: &[Python], code: "while folder is not None:\n    folder = await parent_of(folder)" },
     Passing { languages: &[Python], code: "while node:\n    names.append(node.name)\n    node = parent_of(node)" },
     Passing { languages: &[Rust], code: "while let Some(order) = waiting.pop() {\n    send(order).await?;\n}" },

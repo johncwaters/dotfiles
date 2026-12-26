@@ -1,7 +1,7 @@
 import path from "node:path";
 import { EVERY_SKILL, readLedger, type LedgerRow } from "./ledger.ts";
 import { git, SKILLS_PATH } from "./skill-tree.ts";
-import { RULES_SURFACE, RULES_SURFACE_IN_HISTORY, RULES_TARGET, rulesAt, rulesChangesAt, rulesPartsAt, treeKeys } from "./target.ts";
+import { BYTES_AN_AGENT_READS_OF_THE_RULES, RULES_SURFACE, RULES_SURFACE_IN_HISTORY, RULES_TARGET, rulesChangesAt, rulesPartsAt, rulesTreeIdAt, treeKeys } from "./target.ts";
 
 export const MAINLINE = "origin/main";
 export const START_TAG = "skill-loop-start";
@@ -102,10 +102,10 @@ export function skillFilesOnMainline(): { treeIdBySkill: Map<string, string>; ma
     const [, size = "0", skill = "", file = ""] = line.match(/^\S+ \S+ \S+\s+(\S+)\tai\/skills\/([^/]+)\/(.+)$/) ?? [];
     if (file.endsWith(".md")) markdownBytesBySkill.set(skill, (markdownBytesBySkill.get(skill) ?? 0) + Number(size));
   }
-  const rules = rulesAt(MAINLINE);
-  if (rules) {
-    treeIdBySkill.set(RULES_TARGET, rules.treeId);
-    markdownBytesBySkill.set(RULES_TARGET, rules.bytes);
+  const rulesTreeId = rulesTreeIdAt(MAINLINE);
+  if (rulesTreeId !== null) {
+    treeIdBySkill.set(RULES_TARGET, rulesTreeId);
+    markdownBytesBySkill.set(RULES_TARGET, BYTES_AN_AGENT_READS_OF_THE_RULES);
   }
   return { treeIdBySkill, markdownBytesBySkill };
 }

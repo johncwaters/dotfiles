@@ -5,7 +5,7 @@ import path from "node:path";
 import { miseDataDirectory, npmGlobalRoots, pythonBin, pythonToolCommand } from "../../../hooks/validate-file.mjs";
 import { runInSandbox } from "./case-sandbox.ts";
 import { filesUnder, hashFiles } from "./skill-tree.ts";
-import { builtProgramPath, codeSectionsIn, PROGRAM_DIRECTORY, rulesThatDoNotRun } from "./target.ts";
+import { builtProgramPath, PROGRAM_DIRECTORY, rulesThatDoNotRun } from "./target.ts";
 
 const AI_DIRECTORY = path.join(import.meta.dirname, "..", "..", "..");
 const CHECKER_PROGRAM_SOURCES = ["Cargo.lock", "Cargo.toml", "src", "tools/python-scopes.py"];
@@ -39,8 +39,6 @@ function engineVersions(): string[] {
 }
 
 export const rulesCheckerSetup = (): string => [hashFiles(AI_DIRECTORY, checkerFiles()), hashFiles(PROGRAM_DIRECTORY, CHECKER_PROGRAM_SOURCES.flatMap((source) => filesUnder(path.join(PROGRAM_DIRECTORY, source)))), ...engineVersions()].join(" ");
-
-export const codeRulesText = (tree: string): string => `Rules for the code you write in this session:\n\n${codeSectionsIn(tree)}`;
 
 export function assertRulesCanBeMeasured(tree: string): void {
   const emptyDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "sandbox-check-"));

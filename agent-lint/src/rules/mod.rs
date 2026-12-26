@@ -22,6 +22,7 @@ mod suppressions;
 mod timers;
 mod typed_code;
 mod uncapped_loops;
+mod unit_tests;
 mod unproven_names;
 mod whole_repository;
 
@@ -47,6 +48,7 @@ pub const ALL: &[&Rule] = &[
     &effect_hooks::EFFECT_HOOKS,
     &risky_rust::RISKY_RUST,
     &suppressions::SUPPRESSIONS,
+    &unit_tests::UNIT_TESTS,
     &python_calls::BLIND_EXCEPTS,
     &python_calls::UNCHECKED_SUBPROCESSES,
     &python_calls::LOST_ASYNC_WORK,

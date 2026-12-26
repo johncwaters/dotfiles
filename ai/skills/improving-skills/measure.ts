@@ -8,7 +8,7 @@ import { keepTraces, readRound, RUNNER_SETUP, withEvalReport, type EvalReport, t
 import { judgeCandidate, type CaseRuns, type Interval, type Run, type Verdict } from "./lib/keep-rule.ts";
 import { START_TAG } from "./lib/landed.ts";
 import { appendLedger, stateDirectory } from "./lib/ledger.ts";
-import { addRuleHooks, assertRulesCanBeMeasured, checkerFaultOf, codeRulesText, rulesCheckerSetup } from "./lib/rules-run.ts";
+import { addRuleHooks, assertRulesCanBeMeasured, checkerFaultOf, rulesCheckerSetup } from "./lib/rules-run.ts";
 import { assertHouseRules, attemptDirectory, createBundle, EXPORTED_PATHS, exportTree, filesUnder, git, hashFiles, LINT_RULES_PATH, readAttempt, SKILLS_PATH, touchedSkills, tracesDirectory } from "./lib/skill-tree.ts";
 import { isTargetIn, RULES_TARGET, targetBytes, targetHash, targetTexts, touchedTargets } from "./lib/target.ts";
 
@@ -24,21 +24,20 @@ const measurementSetup = (target: string): string => [...RUNNER_SETUP, SESSION_N
 const casesDirectory = (skill: string, caseSet?: CaseSet): string => path.join(stateDirectory(), "cases", skill, caseSet ?? "");
 const caseNamesOf = (skill: string, caseSet: CaseSet): string[] => fs.readdirSync(casesDirectory(skill, caseSet)).sort();
 
-function addCaseToBundle(caseDirectory: string, bundledCase: string, systemPrompt: string): void {
+function addCaseToBundle(caseDirectory: string, bundledCase: string): void {
   fs.cpSync(caseDirectory, bundledCase, { recursive: true });
   const promptPath = path.join(bundledCase, "prompt.md");
   const prompt = fs.readFileSync(promptPath, "utf8");
   const promptAfterOpening = prompt.startsWith("---\n") ? prompt.slice("---\n".length) : `---\n${prompt}`;
-  fs.writeFileSync(promptPath, `---\nappend_system_prompt: ${JSON.stringify(systemPrompt)}\n${promptAfterOpening}`);
+  fs.writeFileSync(promptPath, `---\nappend_system_prompt: ${JSON.stringify(SESSION_NOTE)}\n${promptAfterOpening}`);
 }
 
 function measureVersion(version: Version, target: string, caseSet: CaseSet, caseNames: string[], runs: number): Promise<Round> {
   const isRules = target === RULES_TARGET;
-  const systemPrompt = isRules ? `${SESSION_NOTE}\n\n${codeRulesText(version.treeDirectory)}` : SESSION_NOTE;
   return withEvalReport(runs, (bundleDirectory) => {
     createBundle(version.baseDirectory, path.join(version.treeDirectory, SKILLS_PATH), bundleDirectory);
     if (isRules) addRuleHooks(bundleDirectory, version.baseDirectory);
-    for (const caseName of caseNames) addCaseToBundle(path.join(casesDirectory(target, caseSet), caseName), path.join(bundleDirectory, "evals", caseName), systemPrompt);
+    for (const caseName of caseNames) addCaseToBundle(path.join(casesDirectory(target, caseSet), caseName), path.join(bundleDirectory, "evals", caseName));
   }, (report, bundleDirectory) => {
     if (caseSet === "tuning") keepTuningTraces(report, version, target);
     return readRound(report, caseNames, runs, isRules ? (tracePath) => checkerFaultOf(bundleDirectory, tracePath) : undefined);

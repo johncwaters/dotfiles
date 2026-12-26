@@ -108,6 +108,14 @@ impl FileChange {
         Reader::for_file(&self.file_path, &self.whole_content)
     }
 
+    fn growth_of(&self, rule: &Rule, reader: &Reader, text_before: &str, (found_before, found_after): (&Findings, &Findings)) -> Growth {
+        let replaces_driving_tests = rule.counting == Counting::NetGrowthOfUndrivenTests && self.is_whole && !found_after.is_empty() && reader.has_stopped_driving(text_before);
+        if replaces_driving_tests {
+            return Growth::of_new_lines(found_before, found_after);
+        }
+        Growth::between(found_before, found_after, rule.counting)
+    }
+
     fn growths_read_by(&self, read: ReadFindings, rules: &[&'static Rule], losses: Losses) -> Result<Vec<RuleGrowth>, &'static str> {
         let Some(reader) = self.reader() else {
             return Ok(Vec::new());
@@ -120,8 +128,8 @@ impl FileChange {
                 return Ok(Vec::new());
             }
             let before = read(&reader, &part.before, rules).ok_or(WAS_UNREADABLE)?;
-            for ((rule, growth), (found_before, found_after)) in rules.iter().zip(&mut growths).zip(before.iter().zip(&after)) {
-                growth.absorb(Growth::between(found_before, found_after, rule.counting));
+            for ((rule, growth), found) in rules.iter().zip(&mut growths).zip(before.iter().zip(&after)) {
+                growth.absorb(self.growth_of(rule, &reader, &part.before, found));
             }
         }
         let changed = rules.iter().zip(&growths).filter(|(_, growth)| growth.added > 0 || (losses == Losses::Counted && (growth.added < 0 || !growth.gone_lines.is_empty())));

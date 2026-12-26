@@ -93,6 +93,10 @@ impl Growth {
         Self { added: (signed(after.count) - signed(before.count)).min(signed(new_count)), new_lines, gone_lines: Vec::new() }
     }
 
+    pub fn of_new_lines(before: &Findings, after: &Findings) -> Self {
+        Self { gone_lines: Vec::new(), ..Self::between(before, after, Counting::EveryNewLine) }
+    }
+
     pub fn absorb(&mut self, other: Self) {
         self.added += other.added;
         self.new_lines.extend(other.new_lines);

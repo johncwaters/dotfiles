@@ -2,6 +2,7 @@ use crate::source::syntax::Place;
 
 const EXIT_KINDS: [&str; 3] = ["return_expression", "break_expression", "continue_expression"];
 const EXIT_WORDS: [&str; 3] = ["return", "break", "continue"];
+const BRANCH_WORDS: [&str; 2] = ["if", "else"];
 const LOOP_KINDS: [&str; 2] = ["for_expression", "while_expression"];
 const LOOP_WORDS: [&str; 2] = ["for", "while"];
 
@@ -33,8 +34,8 @@ fn ending_of(block: Place) -> Ending {
     if EXIT_KINDS.contains(&expression.kind()) {
         return Ending::Exit;
     }
-    let is_unit_block = LOOP_KINDS.contains(&expression.kind()) || is_branch_alone(expression);
-    let is_statement = last.kind().ends_with("_item") || is_unit_block || last.text().ends_with(';');
+    let is_loop_or_branch = expression.kind() == "if_expression" || LOOP_KINDS.contains(&expression.kind());
+    let is_statement = last.kind().ends_with("_item") || is_loop_or_branch || last.text().ends_with(';');
     if is_statement { Ending::Statement } else { Ending::Value }
 }
 
@@ -75,7 +76,7 @@ fn is_braced(word: &Place) -> bool {
     word.kind() == "token_tree" && word.text().starts_with('{')
 }
 
-fn ends_with_a_unit_block(words: &[Place]) -> bool {
+fn ends_with_a_loop_or_branch(words: &[Place]) -> bool {
     let [earlier @ .., last] = words else {
         return false;
     };
@@ -85,8 +86,8 @@ fn ends_with_a_unit_block(words: &[Place]) -> bool {
     let is_boundary = |word: &Place| is_braced(word) || word.text() == ";";
     let header_start = earlier.iter().rposition(is_boundary).map_or(1, |boundary| boundary + 1);
     let header = earlier.get(header_start..).unwrap_or_default();
-    let opens_with_an_if = header.first().is_some_and(|word| word.text() == "if");
-    opens_with_an_if || header.iter().any(|word| LOOP_WORDS.contains(&word.text()))
+    let is_a_branch = header.first().is_some_and(|word| BRANCH_WORDS.contains(&word.text()));
+    is_a_branch || header.iter().any(|word| LOOP_WORDS.contains(&word.text()))
 }
 
 fn macro_block_runs_statements(block: Place) -> bool {
@@ -94,7 +95,7 @@ fn macro_block_runs_statements(block: Place) -> bool {
     let Some(last) = words.len().checked_sub(2).and_then(|index| words.get(index)).filter(|last| last.kind() != "{") else {
         return true;
     };
-    if ends_with_a_unit_block(&words[..words.len() - 1]) {
+    if ends_with_a_loop_or_branch(&words[..words.len() - 1]) {
         return true;
     }
     let has_exit = words.iter().any(|word| EXIT_WORDS.contains(&word.text()));

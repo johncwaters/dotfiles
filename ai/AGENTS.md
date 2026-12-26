@@ -35,17 +35,8 @@ Main loop only. Run /specifying before the first edit of any change that involve
 </spec_first>
 
 <verification>
-Before any completion claim or landing: zero pending tasks, tests passing, and verification evidence collected by actually exercising the change, not just typechecking. Never self-approve in the same context. Review is a ladder of read-only engines with one writer: `reviewing-code` finds through its lanes, triages, and judges, the gate's fix step is the only thing that edits inside the loop, and the caller owns the loop. Local work passes /gating-reviews then /landing, and `land.ts` refuses a tree no gate stamped; /reviewing-prs is the gate for a pull request and never fixes anything. Never spawn a reviewer agent directly; `reviewing-code` owns lane selection, and a second review path is how findings stop composing. If verification fails, keep iterating.
+Before any completion claim or landing: zero pending tasks, tests passing, and verification evidence collected by actually exercising the change, not just typechecking: verification is running the change and the existing suite, not writing a test for it. Never self-approve in the same context. Review is a ladder of read-only engines with one writer: `reviewing-code` finds through its lanes, triages, and judges, the gate's fix step is the only thing that edits inside the loop, and the caller owns the loop. Local work passes /gating-reviews then /landing, and `land.ts` refuses a tree no gate stamped; /reviewing-prs is the gate for a pull request and never fixes anything. Never spawn a reviewer agent directly; `reviewing-code` owns lane selection, and a second review path is how findings stop composing. If verification fails, keep iterating.
 </verification>
-
-<tests>
-Write few tests; the default for a change is zero new ones. Agent-written unit tests mostly restate the code, pin implementation details, or mock the unit under test, so they catch nothing and tax every later change.
-- Add a test only for a bug actually fixed (one regression test reproducing it, seen failing with the fix reverted) or a contract other code depends on whose break would be silent. Drive it through the real components, not doubles.
-- Never write tests per function or branch for coverage; tests of constants, config shape, getters, or framework behavior; assertions that mirror the implementation; or snapshots of incidental output.
-- Extend an existing test before adding one. One end-to-end check beats many unit tests of its parts.
-- Verification is running the change and the existing suite, not writing a test for it.
-- A repo's own instruction file that requires tests wins.
-</tests>
 
 <land_when_done>
 Main session loop only; subagents skip per `<scope>`. Change complete and every `<verification>` gate passed: run the /landing workflow immediately, without waiting to be asked. Skip only when the user said not to commit, the work was assessment or exploration with no code change, or the change is one slice of a larger plan still in flight.
@@ -59,41 +50,6 @@ Before writing a new component, hook, util, fetcher, schema, script, skill, or a
 - A fix brief for a spawned agent names the defect and asks it to find the existing flow first; it never prescribes a new mechanism.
 Skip only for trivial one-liners with no plausible prior art.
 </reuse_before_create>
-
-<code_style_no_else>
-No `else` in any language or context: a guard clause returns early (`if (deck.isEmpty) return;`) and the happy path runs straight down, unindented; else-if chains and nested ternaries become lookup maps or a `switch` with early returns. Exempt: ternaries, exhaustive pattern-match arms, one plain Rust `if`-`else` value, and Python `else` on `for`, `while`, or `try`. Refactor every `else` on lines you touch.
-</code_style_no_else>
-
-<code_style_no_use_effect>
-Never write `useEffect` or `useLayoutEffect`: derive during render, act in the event handler, fetch through the data layer, subscribe with `useSyncExternalStore`, reset with a `key`.
-</code_style_no_use_effect>
-
-<code_style_comments>
-Write no comments in any repo, on their own line or after code: put the reason in a name, and test intent in the test name. Only text a tool reads passes: type tags, directives, licence headers. Where a repo's own check demands doc comments, report the conflict.
-</code_style_comments>
-
-<code_style_naming>
-Names read as natural language in domain words: booleans as `is`/`has`/`can`/`should` assertions, collections plural or `xById`, units in the name (`timeoutMs`); no abbreviations beyond `id`, `url`, `max`, `min`, and loop `i`/`j`, and no `tmp`/`data`/`info`/`result` where a specific name exists. A name that needs a comment is wrong: rename it.
-Never shadow a name, reassign a parameter, or overwrite a loop variable in its body. All bind everywhere.
-</code_style_naming>
-
-<code_limits>
-At most 500 lines per file, 60 per function, 5 parameters, 4 nested blocks, complexity 15, and in Python 50 statements and 12 branches; no recursion (use a loop with an explicit stack), import circle (move what both files share into a third), floating promise (a bare `void` still floats), empty `.catch`, or blind Python `except`. Split by responsibility, never to satisfy a number; what is already oversized may shrink, not grow.
-Every limit binds in every repo, above its own conventions; the review stamp refuses what a change adds.
-No `any` or non-null `!` in TypeScript, nor `Any` in Python: take `unknown` or `object` from outside and narrow it.
-Shell passes ShellCheck.
-In Rust, no `unsafe`, `macro_rules!`, unbounded channel, `mem::forget`, `Box::leak`, dropped `Result`, or `unwrap` outside tests.
-No `while (true)`, `for (;;)`, or Python `while True`; give every retry, poll, and paging loop an attempt cap, and step every `for` counter toward its bound.
-No timers in any language, tests included: no `setTimeout`, `setInterval`, constant sleep, or loop that reads the clock, since each guesses when something happens. Await the event itself. A deadline passed to an outside call is fine, as is a wait whose length the other side or a backoff sets.
-Narrow a value that may be an object before `String()`.
-No `var` or Python `global`.
-Pass `check=` to every Python `subprocess.run`.
-</code_limits>
-
-<ui_button_labels>
-A button's label never carries state: no progress words, counts, data, outcome variants, or toggled text. Progress shows as a disabled control with a sibling spinner or status text, never inside the button; this binds every action control, mockups included.
-`agent-lint` denies an edit that adds a stateful label.
-</ui_button_labels>
 
 <research_not_assume>
 Do not assume. Research. Do not bandaid. Fix upstream when it is inside the assigned surface; otherwise report it.

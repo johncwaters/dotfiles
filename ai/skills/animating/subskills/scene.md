@@ -14,4 +14,4 @@ Direct the eye with a camera shot list keyed to the narration windows: `{ at, ce
 
 A product feature is drawn inside the product's own chrome (top bar, sidebar, panes side by side, the real colors), sampled from the running app or a screenshot first, so it reads as part of the product rather than an outside app; dim the pane the beat is not about.
 
-Page chrome: buttons have fixed labels (`<ui_button_labels>`), there is a dark-mode token set, and prefers-reduced-motion gets a still frame.
+Page chrome: buttons have fixed labels, there is a dark-mode token set, and prefers-reduced-motion gets a still frame.

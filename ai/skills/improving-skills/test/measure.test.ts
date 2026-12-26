@@ -26,7 +26,7 @@ const tracePath = path.join(path.dirname(report), "trace.jsonl");
 const skillTexts = ["sorting", "numbering"].map((name) => fs.readFileSync(path.join(process.argv[4], "skills", name, "SKILL.md"), "utf8"));
 if (process.env.CHECKED_SESSION) fs.mkdirSync(path.join(process.argv[4], "..", "grading", process.env.CHECKED_SESSION), { recursive: true });
 fs.writeFileSync(tracePath, JSON.stringify({ type: "result", session_id: "s1", skillTexts, modelUsage: { model: { inputTokens: 10, outputTokens: 5 } } }) + "\\n");
-if (process.env.BUNDLE_LOG) fs.appendFileSync(process.env.BUNDLE_LOG, JSON.stringify({ rules: fs.readFileSync(path.join(evals, fs.readdirSync(evals)[0], "prompt.md"), "utf8").split("\\n")[1], lint: fs.readFileSync(path.join(process.argv[4], "..", "agent-lint", "tools", "oxlint.json"), "utf8"), hooks: Object.keys(JSON.parse(fs.readFileSync(path.join(process.argv[4], "hooks", "hooks.json"), "utf8")).hooks) }) + "\\n");
+if (process.env.BUNDLE_LOG) fs.appendFileSync(process.env.BUNDLE_LOG, JSON.stringify({ note: fs.readFileSync(path.join(evals, fs.readdirSync(evals)[0], "prompt.md"), "utf8").split("\\n")[1], lint: fs.readFileSync(path.join(process.argv[4], "..", "agent-lint", "tools", "oxlint.json"), "utf8"), hooks: Object.keys(JSON.parse(fs.readFileSync(path.join(process.argv[4], "hooks", "hooks.json"), "utf8")).hooks) }) + "\\n");
 const interrupted = JSON.parse(process.env.INTERRUPTED || "{}");
 const names = fs.readdirSync(evals).sort();
 fs.appendFileSync(process.env.RUNNER_LOG, names.map((name) => name + " x" + runs).join(", ") + "\\n");
@@ -166,7 +166,7 @@ test("a skill put back after a blocked commit does not keep the blocked text", (
   assert.equal(fs.readFileSync(path.join(checkout, "ai", "skills", "numbering", "SKILL.md"), "utf8"), publishedNumbering);
 });
 
-test("each version of the coding rules is measured with its own rule text, lint rules, and edit hooks", () => {
+test("each version of the coding rules is measured with its own lint rules and edit hooks, and is told no rule", () => {
   for (const sharedPath of ["AGENTS.md", "hooks", "skills/running-retros", "skills/specifying"]) fs.cpSync(path.join(SKILL_DIRECTORY, "..", "..", sharedPath), path.join(checkout, "ai", sharedPath), { recursive: true });
   fs.cpSync(path.join(SKILL_DIRECTORY, "..", "..", "..", "agent-lint"), path.join(checkout, "agent-lint"), { recursive: true });
   for (const args of [["add", "-A"], ["commit", "-qm", "chore: add the code rules"], ["push", "-q", "origin", "HEAD:main"]]) execFileSync("git", args, { cwd: checkout, env });
@@ -185,17 +185,15 @@ test("each version of the coding rules is measured with its own rule text, lint 
   assert.match(compare().output, /Oxlint cannot run these rules: /);
   const candidateConfig = currentConfig.replace('"rules": {', '"rules": {\n    "no-var": "error",');
   fs.writeFileSync(lintConfig, candidateConfig);
-  const rulesPath = path.join(proposerFolder, "ai", "AGENTS.md");
-  fs.writeFileSync(rulesPath, fs.readFileSync(rulesPath, "utf8").replace("<code_limits>\n", "<code_limits>\nDeclare with const.\n"));
 
   assert.match(compare().output, /NOT_MEASURED[^]*the checker never saw this run start/);
   fs.writeFileSync(measuringEnv.BUNDLE_LOG, "");
   measuringEnv.CHECKED_SESSION = "s1";
   const compared = compare();
   assert.deepEqual(compared.asked, ["a x3, b x3, c x3", "a x3, b x3, c x3"], compared.output);
-  const bundles = fs.readFileSync(measuringEnv.BUNDLE_LOG, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { rules: string; lint: string; hooks: string[] });
-  assert.deepEqual(new Set(bundles.map(({ rules, lint }) => `${rules.includes("Declare with const.")} ${[currentConfig, candidateConfig].indexOf(lint)}`)), new Set(["false 0", "true 1"]));
-  assert.ok(bundles.every(({ rules, hooks }) => rules.includes("<code_limits>") && !rules.includes("<spec_first>") && hooks.join() === "SessionStart,PreToolUse,PostToolUse,Stop"));
+  const bundles = fs.readFileSync(measuringEnv.BUNDLE_LOG, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { note: string; lint: string; hooks: string[] });
+  assert.deepEqual(new Set(bundles.map(({ lint }) => [currentConfig, candidateConfig].indexOf(lint))), new Set([0, 1]));
+  assert.ok(bundles.every(({ note, hooks }) => /^append_system_prompt: "Shell commands [^\\]+"$/.test(note) && hooks.join() === "SessionStart,PreToolUse,PostToolUse,Stop"));
   const traceFolder = path.join(env.XDG_STATE_HOME, "dotfiles", "skill-loop", "traces", "coding-rules");
   const versionTexts = fs.readdirSync(traceFolder).filter((file) => file.endsWith(".txt")).map((file) => fs.readFileSync(path.join(traceFolder, file), "utf8"));
   assert.ok(versionTexts.length > 0 && versionTexts.every((text) => !text.includes(`"session_id":"s1"`) && !/case .*tuning/.test(text)));

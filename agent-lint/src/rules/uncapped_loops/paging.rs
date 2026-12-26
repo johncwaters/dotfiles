@@ -1,4 +1,5 @@
 use super::bounds::{Bounds, EMPTY_VALUES, INSPECTING_CALLS};
+use super::busy::{BusyReply, names_a_busy_status};
 use super::facts::{Change, LoopFacts};
 use super::helpers::MEMBERSHIP_CALLS;
 use super::replies::{MAX_PLACES_READ, Replies, callee_of, grows_itself, is_drained, is_fetched, parts_outside_drains};
@@ -56,6 +57,9 @@ fn names_the_condition_reads<'source>(facts: &LoopFacts<'source>) -> Option<Hash
         if !is_root || is_called || CONSTANT_NAME.matches(part.text()) || is_pattern_part(part, facts.condition) {
             continue;
         }
+        if paths_from(syntax, part).any(names_a_busy_status) {
+            continue;
+        }
         let known_count = names.len();
         names.extend(paths_from(syntax, part).filter(|path| changed_names.contains(path)));
         if names.len() == known_count {
@@ -89,6 +93,7 @@ struct Condition<'facts, 'source> {
     changes: Vec<&'facts Change<'source>>,
     does_read_a_part: bool,
     waits_for_a_state: bool,
+    busy_reply: Option<BusyReply<'source>>,
     awaits_a_page: bool,
     calls_for_a_page: bool,
 }
@@ -109,6 +114,7 @@ impl<'facts, 'source> Condition<'facts, 'source> {
         let waits_for_a_state = texts_judged.iter().any(|text| STATE_NAME.matches(text)) || waits_for_a_state(facts);
         Self {
             waits_for_a_state,
+            busy_reply: BusyReply::awaited_in(facts).filter(|_| waits_for_a_state),
             does_read_a_part: facts.places_judged().any(|judged| judged.within().take(MAX_PLACES_READ).any(|part| syntax.is_member(part))),
             awaits_a_page: read_texts().any(|text| AWAITED_PAGE.matches(text)) || waits_for_a_state,
             calls_for_a_page: replies.is_fetched && names.iter().any(|name| FETCHED_PLACE.matches(name)) || read_places().flat_map(|place| place.within().take(MAX_PLACES_READ)).any(names_a_page),
@@ -131,7 +137,7 @@ impl<'facts, 'source> Condition<'facts, 'source> {
         let is_awaited = || parts().any(|part| syntax.is_await(part) && !is_drained(syntax, part) || syntax.is_name_or_path_read(part) && replies.awaited.contains(part.text()));
         let is_part_of_a_reply = || parts().any(|part| syntax.is_name_or_path_read(part) && replies.is_part_of_called(part.text()));
         let is_asked_again = || self.does_read_a_part && parts().any(|part| replies.is_asked_by(syntax, part));
-        let is_fetched_again = || parts().any(|part| is_fetched(syntax, part));
+        let is_fetched_again = || parts().any(|part| is_fetched(syntax, part) || self.busy_reply.as_ref().is_some_and(|busy| busy.is_asked_for_by(syntax, part, change)));
         self.awaits_a_page && is_awaited() || self.waits_for_a_state && is_fetched_again() || self.calls_for_a_page && (is_part_of_a_reply() || is_asked_again())
     }
 }

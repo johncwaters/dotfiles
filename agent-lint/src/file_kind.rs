@@ -1,5 +1,6 @@
 use crate::generated::{has_generated_header, is_generated_path, path_in_repository};
-use crate::language::{extension_of, file_name_of, is_test_file};
+use crate::language::{Language, extension_of, file_name_of, is_test_file};
+use crate::running_program::is_driven_by;
 use std::path::Path;
 
 const SETTINGS_FOLDERS: [&str; 3] = ["settings", "config", "conf"];
@@ -13,6 +14,7 @@ pub enum FileKind {
     ToolSettings,
     Migration,
     Svelte,
+    DrivesTheProgram,
 }
 
 pub struct FileKinds {
@@ -53,6 +55,11 @@ impl FileKinds {
     pub fn with_header_of(&self, text: &str) -> Self {
         let from_header = has_generated_header(text).then_some(FileKind::Generated);
         Self { path: self.path.clone(), kinds: self.kinds.iter().copied().chain(from_header).collect() }
+    }
+
+    pub fn judged_by_its_code(self, language: Language, text: &str) -> Self {
+        let from_code = is_driven_by(&self, language, text).then_some(FileKind::DrivesTheProgram);
+        Self { kinds: self.kinds.into_iter().chain(from_code).collect(), path: self.path }
     }
 
     pub fn include(&self, kind: FileKind) -> bool {
