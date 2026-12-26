@@ -248,7 +248,9 @@ pub fn codes_no_linter_reports(rule: &'static Rule) -> Vec<String> {
     let mut failures = Vec::new();
     for linter in Linter::ALL {
         let turned_on = [rule_data.limit_codes_of(linter), rule_data.general_codes_of(linter)].concat();
-        let is_reported = |named: &str| turned_on.iter().any(|code| code.starts_with(named) || named.starts_with(code.as_str()));
+        let ignored = if linter == Linter::Ruff { rule_data.ruff.ignored_codes.as_slice() } else { &[] };
+        let is_ignored = |named: &str| ignored.iter().any(|code| named == code || named.starts_with(code.as_str()));
+        let is_reported = |named: &str| !is_ignored(named) && turned_on.iter().any(|code| code.starts_with(named) || named.starts_with(code.as_str()));
         let unknown = linted_checks_of(rule, linter).flat_map(|linted| linted.codes).filter(|named| !named.is_empty() && !is_reported(named));
         failures.extend(unknown.map(|named| format!("{} names {named}, which the rule data does not turn on in {}", rule.id, linter.name())));
     }

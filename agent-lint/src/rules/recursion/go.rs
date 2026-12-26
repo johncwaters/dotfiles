@@ -1,6 +1,6 @@
 use super::cycles::{Call, reports_of_cycles};
 use super::go_names::{DeclaredNames, Receiver, receiver_of};
-use super::script_names::mentions_type_name;
+use super::own_type::{OwnKind, TypeDialect, own_type_kind};
 use crate::pattern::Pattern;
 use crate::rule::Report;
 use crate::source::syntax::{Place, SyntaxTree};
@@ -26,7 +26,12 @@ struct OpenFrames<'source> {
     callers: Vec<Option<usize>>,
     literals_by_name: HashMap<&'source str, Vec<Place<'source>>>,
     aliases_by_name: HashMap<&'source str, Vec<usize>>,
-    same_type_counts: HashMap<&'source str, usize>,
+    same_type_vars: HashMap<&'source str, Vec<OwnKind>>,
+}
+
+enum GoStep<'source> {
+    Field(&'source str),
+    Index,
 }
 
 fn is_iterating(callee: Place) -> bool {
@@ -51,12 +56,8 @@ fn callee_of(call: Place<'_>) -> Option<Place<'_>> {
 fn unwrap_go_expr(place: Place<'_>) -> Place<'_> {
     let mut current = place;
     for _ in 0..8 {
-        let next = match current.kind() {
-            "parenthesized_expression" | "unary_expression" => current.children().find(|child| child.is_named()),
-            "index_expression" => current.field("operand"),
-            _ => None,
-        };
-        let Some(inner) = next else {
+        let is_wrap = matches!(current.kind(), "parenthesized_expression" | "unary_expression");
+        let Some(inner) = is_wrap.then(|| current.children().find(|child| child.is_named())).flatten() else {
             break;
         };
         current = inner;
@@ -101,18 +102,24 @@ fn collect_go_callable_params(tree: &SyntaxTree) -> HashMap<usize, Vec<usize>> {
     callable
 }
 
-fn own_method_parameters<'source>(place: Place<'source>) -> Vec<&'source str> {
+fn own_method_parameters<'source>(place: Place<'source>) -> Vec<(&'source str, OwnKind)> {
     if place.kind() != "method_declaration" {
         return Vec::new();
     }
     let receiver = receiver_of(place);
-    place
-        .field("parameters")
-        .into_iter()
-        .flat_map(Place::children)
-        .filter(|child| child.kind() == "parameter_declaration" && child.field("type").is_some_and(|kind| mentions_type_name(kind.text(), receiver.type_name)))
-        .flat_map(|param| param.children().filter(|child| child.kind() == "identifier").map(Place::text))
-        .collect()
+    let mut bound = Vec::new();
+    for param in place.field("parameters").into_iter().flat_map(Place::children).filter(|child| matches!(child.kind(), "parameter_declaration" | "variadic_parameter_declaration")) {
+        let raw_type = param.field("type").map(Place::text).unwrap_or_default();
+        let own_kind = if param.kind() == "variadic_parameter_declaration" {
+            own_type_kind(raw_type, receiver.type_name, TypeDialect::Go).map(|_| OwnKind::Collection)
+        } else {
+            own_type_kind(raw_type, receiver.type_name, TypeDialect::Go)
+        };
+        if let Some(kind) = own_kind {
+            bound.extend(param.children().filter(|child| child.kind() == "identifier").map(|id| (id.text(), kind)));
+        }
+    }
+    bound
 }
 
 impl<'source> OpenFrames<'source> {
@@ -126,13 +133,13 @@ impl<'source> OpenFrames<'source> {
                 self.aliases_by_name.get_mut(name).and_then(Vec::pop);
             }
             for name in ended.same_type_vars {
-                self.same_type_counts.entry(name).and_modify(|count| *count -= 1);
+                self.same_type_vars.get_mut(name).and_then(Vec::pop);
             }
         }
     }
 
-    fn mark_same_type(&mut self, name: &'source str) {
-        *self.same_type_counts.entry(name).or_default() += 1;
+    fn mark_same_type(&mut self, name: &'source str, kind: OwnKind) {
+        self.same_type_vars.entry(name).or_default().push(kind);
         if let Some(frame) = self.frames.last_mut() {
             frame.same_type_vars.push(name);
         }
@@ -162,42 +169,55 @@ impl<'source> OpenFrames<'source> {
         if let Some(known) = literal_name {
             self.literals_by_name.entry(known).or_default().push(place);
         }
-        let same_type_vars = own_method_parameters(place);
-        for name in &same_type_vars {
-            *self.same_type_counts.entry(name).or_default() += 1;
+        let own_params = own_method_parameters(place);
+        let mut same_type_vars = Vec::with_capacity(own_params.len());
+        for (param_name, kind) in own_params {
+            self.same_type_vars.entry(param_name).or_default().push(kind);
+            same_type_vars.push(param_name);
         }
         self.callers.push(name.map(|_| place.id()));
         self.frames.push(OpenFrame { end: place.range().end, literal_name, aliases: Vec::new(), same_type_vars });
     }
 
-    fn is_own_receiver_expr(&self, expr: Place<'source>, declared: &DeclaredNames<'source>) -> bool {
-        let Some(receiver) = self.current_receiver() else {
-            return false;
-        };
+    fn own_receiver_kind(&self, expr: Place<'source>, declared: &DeclaredNames<'source>) -> Option<OwnKind> {
+        let receiver = self.current_receiver()?;
         let mut current = unwrap_go_expr(expr);
+        let mut steps = Vec::new();
         for _ in 0..8 {
-            if current.kind() == "identifier" {
-                let is_receiver = Some(current.text()) == receiver.name && !declared.is_replaced_at(current.text(), current.start());
-                return is_receiver || self.same_type_counts.get(current.text()).is_some_and(|count| *count > 0);
+            match current.kind() {
+                "index_expression" => {
+                    steps.push(GoStep::Index);
+                    current = unwrap_go_expr(current.field("operand")?);
+                }
+                "selector_expression" => {
+                    steps.push(GoStep::Field(current.field("field")?.text()));
+                    current = unwrap_go_expr(current.field("operand")?);
+                }
+                _ => break,
             }
-            let Some(field) = (current.kind() == "selector_expression").then(|| current.field("field")).flatten() else {
-                return false;
-            };
-            let Some(operand) = declared.is_own_type_field(receiver.type_name, field.text()).then(|| current.field("operand")).flatten() else {
-                return false;
-            };
-            current = unwrap_go_expr(operand);
         }
-        false
+        let mut kind = match current.kind() {
+            "identifier" if Some(current.text()) == receiver.name && !declared.is_replaced_at(current.text(), current.start()) => OwnKind::Direct,
+            "identifier" => self.same_type_vars.get(current.text())?.last().copied()?,
+            _ => return None,
+        };
+        for step in steps.into_iter().rev() {
+            kind = match (kind, step) {
+                (OwnKind::Direct, GoStep::Field(field)) => declared.own_type_field_kind(receiver.type_name, field)?,
+                (OwnKind::Collection, GoStep::Index) => OwnKind::Direct,
+                _ => return None,
+            };
+        }
+        Some(kind)
     }
 
     fn record_range_own(&mut self, place: Place<'source>, declared: &DeclaredNames<'source>) {
-        if !place.field("right").is_some_and(|iterable| self.is_own_receiver_expr(iterable, declared)) {
+        if place.field("right").and_then(|iterable| self.own_receiver_kind(iterable, declared)) != Some(OwnKind::Collection) {
             return;
         }
         let ids: Vec<&str> = place.field("left").into_iter().flat_map(Place::children).filter(|child| child.kind() == "identifier").map(Place::text).collect();
-        if let Some(&value_name) = ids.last().filter(|&&name| name != "_") {
-            self.mark_same_type(value_name);
+        if let Some(&value_name) = ids.get(1).filter(|&&name| name != "_") {
+            self.mark_same_type(value_name, OwnKind::Direct);
         }
     }
 
@@ -209,18 +229,19 @@ impl<'source> OpenFrames<'source> {
         if !matches!(place.kind(), "short_var_declaration" | "var_spec") {
             return;
         }
-        let (Some(left), Some(right)) = (place.field("left").or_else(|| place.field("name")), place.field("right").or_else(|| place.field("value"))) else {
+        let Some(left) = place.field("left").or_else(|| place.field("name")) else {
             return;
         };
         let lhs = left.children().find(|child| child.kind() == "identifier").unwrap_or(left);
-        let rhs = right.children().find(|child| child.is_named()).unwrap_or(right);
         if lhs.kind() != "identifier" {
             return;
         }
-        if self.is_own_receiver_expr(rhs, declared) {
-            self.mark_same_type(lhs.text());
+        let annotated = self.current_receiver().and_then(|receiver| place.field("type").and_then(|kind| own_type_kind(kind.text(), receiver.type_name, TypeDialect::Go)));
+        let rhs = place.field("right").or_else(|| place.field("value")).map(|right| right.children().find(|child| child.is_named()).unwrap_or(right));
+        if let Some(kind) = annotated.or_else(|| rhs.and_then(|expr| self.own_receiver_kind(expr, declared))) {
+            self.mark_same_type(lhs.text(), kind);
         }
-        if let Some(target) = (rhs.kind() == "identifier").then(|| self.target_named(rhs.text(), self.function?, declared)).flatten() {
+        if let Some(target) = rhs.filter(|node| node.kind() == "identifier").and_then(|node| self.target_named(node.text(), self.function?, declared)) {
             self.bind_alias(lhs.text(), target);
         }
     }
@@ -250,7 +271,7 @@ impl<'source> OpenFrames<'source> {
             "identifier" | "type_identifier" => self.target_named(callee.text(), function, declared),
             "selector_expression" => self
                 .current_receiver()
-                .filter(|_| callee.field("operand").is_some_and(|operand| self.is_own_receiver_expr(operand, declared)))
+                .filter(|_| callee.field("operand").and_then(|operand| self.own_receiver_kind(operand, declared)) == Some(OwnKind::Direct))
                 .and_then(|receiver| declared.function_on(receiver.type_name, callee.field("field")?.text())),
             _ => None,
         };

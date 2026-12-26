@@ -1,8 +1,9 @@
 use super::cycles::{Call, reports_of_cycles};
+use super::own_type::OwnKind;
 use super::reaches::Reaches;
 use super::rust_names::{CallSite, CalledPath, DeclaredNames, Owner, without_generics};
 use super::rust_shadows::record_shadows;
-use super::script_names::mentions_type_name;
+use super::rust_types::{OwnTypes, RustStep, collect_own_types, match_pattern_bindings, rust_expr_step, rust_own_type, variant_matches_owner};
 use crate::call_target::Target;
 use crate::call_target::rust::RustTargets;
 use crate::pattern::Pattern;
@@ -47,7 +48,6 @@ const ITERATING_CALLS: [&str; 34] = [
     "unwrap_or_else",
 ];
 const SPAWNING_CALLS: [&str; 3] = ["spawn", "spawn_blocking", "spawn_local"];
-const TRANSPARENT_METHODS: [&str; 10] = ["as_ref", "as_mut", "as_deref", "as_deref_mut", "borrow", "borrow_mut", "iter", "into_iter", "unwrap", "expect"];
 
 static CALLED_ON_SELF: Pattern = Pattern::new(r"^\(\s*&?\s*(?:mut\s+)?self\s*[,)]");
 
@@ -71,12 +71,7 @@ struct OpenFrames<'source> {
     owners: Vec<Option<Owner<'source>>>,
     callers: Vec<Option<usize>>,
     scopes_by_name: HashMap<&'source str, Vec<VisibleScope>>,
-    same_type_counts: HashMap<&'source str, usize>,
-}
-
-struct OwnTypes<'source> {
-    fields_by_type: HashMap<&'source str, HashSet<&'source str>>,
-    variants_by_type: HashMap<&'source str, HashSet<&'source str>>,
+    same_type_vars: HashMap<&'source str, Vec<OwnKind>>,
 }
 
 struct Resolver<'source> {
@@ -96,78 +91,22 @@ fn is_spawned(place: Place) -> bool {
     call.and_then(|known| known.field("function")).is_some_and(|callee| SPAWNING_CALLS.contains(&last_name_of(callee)))
 }
 
-fn is_own_type_text(type_text: &str, owner_name: &str) -> bool {
-    mentions_type_name(type_text, owner_name) || mentions_type_name(type_text, "Self")
-}
-
-fn record_struct_own_fields<'source>(place: Place<'source>, owner_name: &'source str, own_types: &mut OwnTypes<'source>) {
-    let fields = own_types.fields_by_type.entry(owner_name).or_default();
-    for field in place.within().filter(|node| node.kind() == "field_declaration") {
-        let is_own = field.field("type").is_some_and(|declared_type| is_own_type_text(declared_type.text(), owner_name));
-        fields.extend(is_own.then(|| field.field("name")).flatten().map(Place::text));
-    }
-}
-
-fn record_enum_own_variants<'source>(place: Place<'source>, owner_name: &'source str, own_types: &mut OwnTypes<'source>) {
-    let variants = own_types.variants_by_type.entry(owner_name).or_default();
-    for variant in place.within().filter(|node| node.kind() == "enum_variant") {
-        if let Some(name) = variant.field("name").filter(|_| is_own_type_text(variant.text(), owner_name)) {
-            variants.insert(name.text());
-        }
-    }
-}
-
-fn collect_own_types<'source>(tree: &'source SyntaxTree<'source>) -> OwnTypes<'source> {
-    let mut own_types = OwnTypes { fields_by_type: HashMap::new(), variants_by_type: HashMap::new() };
-    for place in tree.places() {
-        let Some(name) = place.field("name").map(Place::text) else {
-            continue;
-        };
-        if place.kind() == "struct_item" {
-            record_struct_own_fields(place, name, &mut own_types);
-        }
-        if place.kind() == "enum_item" {
-            record_enum_own_variants(place, name, &mut own_types);
-        }
-    }
-    own_types
-}
-
-fn unwrap_rust_receiver(place: Place<'_>) -> Place<'_> {
-    let mut current = place;
-    for _ in 0..8 {
-        let next = match current.kind() {
-            "parenthesized_expression" | "reference_expression" | "unary_expression" | "try_expression" | "index_expression" => current.children().find(|child| child.is_named()),
-            "call_expression" => {
-                let callee = current.field("function").filter(|node| node.kind() == "field_expression");
-                let is_transparent = callee.and_then(|node| node.field("field")).is_some_and(|field| TRANSPARENT_METHODS.contains(&field.text()));
-                is_transparent.then(|| callee.and_then(|node| node.field("value"))).flatten()
-            }
-            _ => None,
-        };
-        let Some(inner) = next else {
-            break;
-        };
-        current = inner;
-    }
-    current
-}
-
 fn pattern_identifiers<'source>(pattern: Place<'source>) -> Vec<&'source str> {
     pattern.within().filter(|node| node.kind() == "identifier" && node.parent().is_none_or(|parent| parent.kind() != "scoped_identifier")).map(Place::text).collect()
 }
 
-fn own_parameters_of<'source>(function: Place<'source>, owner_name: &'source str) -> Vec<&'source str> {
+fn own_parameters_of<'source>(function: Place<'source>, owner_name: &'source str) -> Vec<(&'source str, OwnKind)> {
     let Some(params) = function.field("parameters") else {
         return Vec::new();
     };
-    let mut names = Vec::new();
+    let mut bound = Vec::new();
     for param in params.children().filter(|child| child.kind() == "parameter") {
-        if let Some(pattern) = param.field("type").is_some_and(|declared_type| is_own_type_text(declared_type.text(), owner_name)).then(|| param.field("pattern")).flatten() {
-            names.extend(pattern_identifiers(pattern));
+        let own_kind = param.field("type").and_then(|declared| rust_own_type(declared.text(), owner_name));
+        if let (Some(kind), Some(pattern)) = (own_kind, param.field("pattern")) {
+            bound.extend(pattern_identifiers(pattern).into_iter().map(|name| (name, kind)));
         }
     }
-    names
+    bound
 }
 
 impl<'source> OpenFrames<'source> {
@@ -179,16 +118,16 @@ impl<'source> OpenFrames<'source> {
         self.owners.last().copied().flatten().map(|owner| owner.name())
     }
 
-    fn mark_same_type(&mut self, name: &'source str) {
-        *self.same_type_counts.entry(name).or_default() += 1;
+    fn mark_same_type(&mut self, name: &'source str, kind: OwnKind) {
+        self.same_type_vars.entry(name).or_default().push(kind);
         if let Some(frame) = self.frames.last_mut() {
             frame.same_type_vars.push(name);
         }
     }
 
-    fn mark_pattern_same_type(&mut self, pattern: Option<Place<'source>>) {
+    fn mark_pattern_same_type(&mut self, pattern: Option<Place<'source>>, kind: OwnKind) {
         if let Some(known) = pattern {
-            pattern_identifiers(known).into_iter().for_each(|name| self.mark_same_type(name));
+            pattern_identifiers(known).into_iter().for_each(|name| self.mark_same_type(name, kind));
         }
     }
 
@@ -198,7 +137,7 @@ impl<'source> OpenFrames<'source> {
                 self.scopes_by_name.get_mut(name).and_then(Vec::pop);
             }
             for name in ended.same_type_vars {
-                self.same_type_counts.entry(name).and_modify(|count| *count -= 1);
+                self.same_type_vars.get_mut(name).and_then(Vec::pop);
             }
             match ended.kind {
                 "mod_item" => self.modules.truncate(self.modules.len() - 1),
@@ -223,35 +162,54 @@ impl<'source> OpenFrames<'source> {
         for name in &names {
             self.scopes_by_name.entry(name).or_default().push(visible);
         }
-        let same_type_vars = if place.kind() == "function_item" { self.current_owner_name().map(|owner| own_parameters_of(place, owner)).unwrap_or_default() } else { Vec::new() };
-        for name in &same_type_vars {
-            *self.same_type_counts.entry(name).or_default() += 1;
+        let own_params = if place.kind() == "function_item" { self.current_owner_name().map(|owner| own_parameters_of(place, owner)).unwrap_or_default() } else { Vec::new() };
+        let mut same_type_vars = Vec::with_capacity(own_params.len());
+        for (name, kind) in own_params {
+            self.same_type_vars.entry(name).or_default().push(kind);
+            same_type_vars.push(name);
         }
         self.frames.push(OpenFrame { end: place.range().end, kind: place.kind(), names, same_type_vars });
     }
 
-    fn is_own_expression(&self, expression: Place<'source>, own_types: &OwnTypes<'source>) -> bool {
-        let Some(owner_name) = self.current_owner_name() else {
-            return false;
-        };
-        let mut current = unwrap_rust_receiver(expression);
-        for _ in 0..8 {
-            if current.kind() == "self" {
-                return true;
-            }
-            if current.kind() == "identifier" {
-                return self.same_type_counts.get(current.text()).is_some_and(|count| *count > 0);
-            }
-            let Some(field) = (current.kind() == "field_expression").then(|| current.field("field")).flatten() else {
-                return false;
+    fn own_expr_kind(&self, expression: Place<'source>, own_types: &OwnTypes<'source>) -> Option<OwnKind> {
+        let owner_name = self.current_owner_name()?;
+        let mut current = expression;
+        let mut steps = Vec::new();
+        for _ in 0..10 {
+            let Some((step, next)) = rust_expr_step(current) else {
+                break;
             };
-            let is_own_field = own_types.fields_by_type.get(owner_name).is_some_and(|fields| fields.contains(field.text()));
-            let Some(base) = is_own_field.then(|| current.field("value")).flatten() else {
-                return false;
-            };
-            current = unwrap_rust_receiver(base);
+            steps.extend(step);
+            current = next;
         }
-        false
+        let mut kind = match current.kind() {
+            "self" => OwnKind::Direct,
+            "identifier" => self.same_type_vars.get(current.text())?.last().copied()?,
+            _ => return None,
+        };
+        for step in steps.into_iter().rev() {
+            kind = match (kind, step) {
+                (OwnKind::Direct, RustStep::Field(field_name)) => *own_types.fields_by_type.get(owner_name)?.get(field_name)?,
+                (OwnKind::Collection, RustStep::Index) => OwnKind::Direct,
+                (OwnKind::Collection, RustStep::GetOptional) => OwnKind::Optional,
+                (OwnKind::Optional, RustStep::UnwrapOptional) => OwnKind::Direct,
+                (other, RustStep::UnwrapOptional) => other,
+                (OwnKind::Collection | OwnKind::Optional, RustStep::Iter) => OwnKind::Collection,
+                _ => return None,
+            };
+        }
+        Some(kind)
+    }
+
+    fn record_pattern_enum_own(&mut self, pattern: Place<'source>, owner_name: &'source str, own_types: &OwnTypes<'source>) {
+        for node in pattern.within().filter(|node| matches!(node.kind(), "tuple_struct_pattern" | "struct_pattern")) {
+            let Some(type_node) = node.field("type").filter(|kind| variant_matches_owner(kind.text(), owner_name)) else {
+                continue;
+            };
+            for (bound_pattern, kind) in match_pattern_bindings(node, owner_name, last_name_of(type_node), own_types) {
+                self.mark_pattern_same_type(Some(bound_pattern), kind);
+            }
+        }
     }
 
     fn record_own_binding(&mut self, place: Place<'source>, own_types: &OwnTypes<'source>) {
@@ -260,31 +218,44 @@ impl<'source> OpenFrames<'source> {
         };
         match place.kind() {
             "let_declaration" => {
-                let is_own = place.field("type").is_some_and(|kind| is_own_type_text(kind.text(), owner_name)) || place.field("value").is_some_and(|value| self.is_own_expression(value, own_types));
-                self.mark_pattern_same_type(is_own.then(|| place.field("pattern")).flatten());
+                let annotated = place.field("type").and_then(|kind| rust_own_type(kind.text(), owner_name));
+                let Some(kind) = annotated.or_else(|| place.field("value").and_then(|value| self.own_expr_kind(value, own_types))) else {
+                    return;
+                };
+                let Some(pattern) = place.field("pattern") else {
+                    return;
+                };
+                if kind == OwnKind::Direct && matches!(pattern.kind(), "tuple_struct_pattern" | "struct_pattern") {
+                    self.record_pattern_enum_own(pattern, owner_name, own_types);
+                    return;
+                }
+                let is_some_or_ok = pattern.kind() == "tuple_struct_pattern" && pattern.field("type").is_some_and(|node| matches!(last_name_of(node), "Some" | "Ok"));
+                let bound_kind = if kind == OwnKind::Optional && is_some_or_ok { OwnKind::Direct } else { kind };
+                self.mark_pattern_same_type(Some(pattern), bound_kind);
             }
-            "let_condition" | "for_expression" => {
-                let is_own = place.field("value").is_some_and(|value| self.is_own_expression(value, own_types));
-                self.mark_pattern_same_type(is_own.then(|| place.field("pattern")).flatten());
+            "let_condition" => {
+                let Some(pattern) = place.field("pattern") else {
+                    return;
+                };
+                match place.field("value").and_then(|value| self.own_expr_kind(value, own_types)) {
+                    Some(OwnKind::Direct) => self.record_pattern_enum_own(pattern, owner_name, own_types),
+                    Some(OwnKind::Optional) => self.mark_pattern_same_type(Some(pattern), OwnKind::Direct),
+                    Some(OwnKind::Collection) => self.mark_pattern_same_type(Some(pattern), OwnKind::Collection),
+                    None => {}
+                }
             }
-            "match_arm" => self.record_match_arm_own(place, owner_name, own_types),
+            "for_expression" => {
+                if matches!(place.field("value").and_then(|value| self.own_expr_kind(value, own_types)), Some(OwnKind::Collection | OwnKind::Optional)) {
+                    self.mark_pattern_same_type(place.field("pattern"), OwnKind::Direct);
+                }
+            }
+            "match_arm" => {
+                if let Some(pattern) = place.field("pattern") {
+                    self.record_pattern_enum_own(pattern, owner_name, own_types);
+                }
+            }
             "call_expression" => self.record_closure_own(place, own_types),
             _ => {}
-        }
-    }
-
-    fn record_match_arm_own(&mut self, arm: Place<'source>, owner_name: &'source str, own_types: &OwnTypes<'source>) {
-        let (Some(variants), Some(pattern)) = (own_types.variants_by_type.get(owner_name), arm.field("pattern")) else {
-            return;
-        };
-        for node in pattern.within().filter(|node| matches!(node.kind(), "tuple_struct_pattern" | "struct_pattern")) {
-            let is_own_variant = node.field("type").is_some_and(|kind| variants.contains(last_name_of(kind)));
-            if !is_own_variant {
-                continue;
-            }
-            for child in node.children().filter(|child| !child.is_field("type")) {
-                self.mark_pattern_same_type(Some(child));
-            }
         }
     }
 
@@ -292,11 +263,12 @@ impl<'source> OpenFrames<'source> {
         let Some(callee) = call.field("function").filter(|node| node.kind() == "field_expression") else {
             return;
         };
-        if !ITERATING_CALLS.contains(&last_name_of(callee)) || !callee.field("value").is_some_and(|base| self.is_own_expression(base, own_types)) {
+        let is_iterable = matches!(callee.field("value").and_then(|base| self.own_expr_kind(base, own_types)), Some(OwnKind::Collection | OwnKind::Optional));
+        if !ITERATING_CALLS.contains(&last_name_of(callee)) || !is_iterable {
             return;
         }
         let closure = call.field("arguments").and_then(|args| args.children().find(|child| child.kind() == "closure_expression"));
-        self.mark_pattern_same_type(closure.and_then(|node| node.field("parameters")));
+        self.mark_pattern_same_type(closure.and_then(|node| node.field("parameters")), OwnKind::Direct);
     }
 
     fn scope_of(&self, name: &str) -> Option<usize> {
@@ -352,7 +324,7 @@ impl<'source> Resolver<'source> {
             "identifier" => self.bare_targets(callee, &site, open_frames),
             "scoped_identifier" => self.scoped_targets(callee, arguments_text, &site),
             "field_expression" => {
-                let is_own = callee.field("value").is_some_and(|value| open_frames.is_own_expression(value, &self.own_types));
+                let is_own = callee.field("value").and_then(|value| open_frames.own_expr_kind(value, &self.own_types)) == Some(OwnKind::Direct);
                 callee.field("field").filter(|_| is_own).map_or_else(Vec::new, |field| self.declared.own_targets(field.text(), &site, None))
             }
             _ => Vec::new(),

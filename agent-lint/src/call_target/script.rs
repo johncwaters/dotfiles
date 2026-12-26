@@ -183,7 +183,13 @@ fn bind_pattern(state: &mut ScriptState, root_pattern: Place<'_>, root_value: Op
 fn resolve_rhs(state: &ScriptState, pattern: Place<'_>, expr: Place<'_>) -> Option<ScriptBinding> {
     let inner = unwrap_transparent(expr);
     if inner.kind() == "object" {
-        return Some(ScriptBinding::Properties(Rc::new(state.object_properties(inner))));
+        let properties = state.object_properties(inner);
+        if properties.is_empty()
+            && let Some(spread) = state.object_spread_binding(inner)
+        {
+            return Some(spread);
+        }
+        return Some(ScriptBinding::Properties(Rc::new(properties)));
     }
     if FUNCTION_KINDS.contains(&inner.kind()) && pattern.kind() == "identifier" {
         return Some(ScriptBinding::Resolved(Target::LocalFunction { id: inner.id(), name: pattern.text().to_owned() }));
@@ -272,8 +278,12 @@ fn open_function(state: &mut ScriptState, place: Place<'_>) {
     {
         bind(state, name.text().to_owned(), ScriptBinding::Resolved(Target::LocalFunction { id: place.id(), name: name.text().to_owned() }));
     }
-    for (param, type_name) in parameter_specs_of(place) {
-        let binding = type_name.as_deref().and_then(|known| state.classes_by_name.get(known)).map_or(ScriptBinding::Dynamic, |class_id| ScriptBinding::ClassInstance(*class_id));
+    for (param, type_name, is_typeof) in parameter_specs_of(place) {
+        let binding = match type_name.as_deref() {
+            Some(known) if is_typeof => state.resolve_typeof_binding(known),
+            Some(known) => state.classes_by_name.get(known).map_or(ScriptBinding::Dynamic, |class_id| ScriptBinding::ClassInstance(*class_id)),
+            None => ScriptBinding::Dynamic,
+        };
         bind_string(state, param.clone(), None);
         bind(state, param, binding);
     }

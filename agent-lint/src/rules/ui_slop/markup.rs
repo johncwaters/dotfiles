@@ -2,16 +2,30 @@ use super::css::is_in_comment;
 use crate::language::Language;
 use crate::pattern::Pattern;
 use crate::rules::button_labels::attributes::attributes_in;
-use crate::rules::button_labels::buttons::Shape;
+use crate::rules::button_labels::buttons::{Shape, Tag};
 use crate::rules::button_labels::markup_tags::tags_in;
 use crate::source::masked::MaskedText;
+use std::ops::Range;
 
 static ICON_NAME: Pattern = Pattern::new(r"^(?:[Ii]con|svg)$|[-_]icon$|[a-z0-9]Icon$");
 static TAILWIND_ICON_NUDGE: Pattern = Pattern::new(r"^-?(?:mt|top|translate-y)-(?:px|0\.5|1|1\.5|\[-?\d+(?:\.\d+)?px\])$");
 static CSS_ICON_NUDGE: Pattern = Pattern::new(r"(?:margin-top|(?<![\w-])top)\s*:\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px|translateY\(\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px");
 static STYLE_OBJECT_ICON_NUDGE: Pattern = Pattern::new(r#"(?:marginTop|(?<![\w-])top)\s*:\s*(?:-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)(?![\w.%])|["'`]-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px)"#);
 static OUT_OF_FLOW_POSITION: Pattern = Pattern::new(r#"position\s*:\s*["'`]?(?:absolute|fixed)\b"#);
-static DECORATIVE_SYMBOL: Pattern = Pattern::new(r"(?i)[\u{00B6}\u{00A7}]|&(?:para|sect|#0*182|#0*167|#x0*b6|#x0*a7);");
+static PILCROW_SYMBOL: Pattern = Pattern::new(r"(?i)\u{00B6}|&(?:para|#0*182|#x0*b6);");
+static SECTION_SYMBOL: Pattern = Pattern::new(r"(?i)\u{00A7}|&(?:sect|#0*167|#x0*a7);");
+static MARKDOWN_HEADING_LINE: Pattern = Pattern::new(r"(?m)^[ \t]*#{1,6}[ \t]+[^\n]*");
+static SCRIPT_UI_CONTEXT: Pattern = Pattern::new(concat!(
+    r"(?i)<(?:div|span|button|h[1-6]|p|section|article|header|footer|nav|main|aside|ul|ol|li|a|svg|label|form|input|style|template)(?:[\s/>])",
+    r"|\b(?:innerHTML|outerHTML|insertAdjacentHTML|className|styled\.)|\b(?:css|html)`|::(?:before|after)\b"
+));
+const VOID_TAGS: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
+const NON_PLACEHOLDER_TAGS: [&str; 16] = ["img", "svg", "path", "circle", "rect", "line", "polygon", "input", "button", "a", "hr", "br", "video", "audio", "iframe", "canvas"];
+const CONTENT_ATTRS: [&str; 12] = ["label", "text", "aria-label", "title", "alt", "src", "content", "children", "value", "placeholder", "icon", "name"];
+const HEADING_TAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
+static DOT_SIZE_CLASS: Pattern = Pattern::new(r"^(?:h|w|size)-(?:1|1\.5|2|2\.5|3|3\.5|px)$");
+static CHROMATIC_BG_CLASS: Pattern = Pattern::new(r"^bg-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b");
+static PLACEHOLDER_SIZE_CUE: Pattern = Pattern::new(r"(?<![\w-])(?:h|w|min-h|min-w|size)-(?:\d|full|\[)|(?i)\b(?:width|height)\s*:");
 
 fn is_emoji_char(ch: char) -> bool {
     let code = ch as u32;
@@ -67,6 +81,9 @@ fn is_emoji_char(ch: char) -> bool {
 }
 
 fn emoji_offsets(masked: &MaskedText) -> Vec<usize> {
+    if masked.language == Language::TypeScript && !SCRIPT_UI_CONTEXT.matches(masked.text) {
+        return Vec::new();
+    }
     let mut offsets = Vec::new();
     let mut chars = masked.text.char_indices().peekable();
     while let Some((byte_offset, ch)) = chars.next() {
@@ -82,6 +99,21 @@ fn emoji_offsets(masked: &MaskedText) -> Vec<usize> {
     offsets
 }
 
+fn has_interactive_variant(token: &str) -> bool {
+    let cleaned = token.trim_start_matches('!');
+    let Some((prefix, _)) = cleaned.rsplit_once(':') else {
+        return false;
+    };
+    prefix.split(':').any(|segment| {
+        matches!(segment, "hover" | "focus" | "focus-visible" | "focus-within" | "active")
+            || segment.ends_with("-hover")
+            || segment.ends_with("-focus")
+            || segment.ends_with("-focus-visible")
+            || segment.ends_with("-focus-within")
+            || segment.ends_with("-active")
+    })
+}
+
 fn strip_variant_prefix(token: &str) -> &str {
     token.trim_start_matches('!').rsplit(':').next().unwrap_or(token)
 }
@@ -90,12 +122,147 @@ fn is_top_nudge(text: &str) -> bool {
     text.starts_with("top") || text.starts_with("-top")
 }
 
-fn icon_tag_nudge_offsets(masked: &MaskedText) -> Vec<usize> {
+fn is_void_tag(name: &str) -> bool {
+    VOID_TAGS.iter().any(|tag| name.eq_ignore_ascii_case(tag))
+}
+
+fn text_chunk_has_visible_text(chunk: &str) -> bool {
+    let mut rest = chunk;
+    while let Some(open) = rest.find("<!--") {
+        if !rest[..open].trim().is_empty() {
+            return true;
+        }
+        let Some(close) = rest[open + 4..].find("-->") else {
+            return false;
+        };
+        rest = &rest[open + 4 + close + 3..];
+    }
+    !rest.trim().is_empty()
+}
+
+fn is_skeleton_tag_shape(tag: &Tag<'_>) -> bool {
+    if NON_PLACEHOLDER_TAGS.iter().any(|name| tag.name.eq_ignore_ascii_case(name)) || ICON_NAME.matches(tag.name) {
+        return false;
+    }
+    let attributes = attributes_in(tag.attributes);
+    if attributes.iter().any(|attr| CONTENT_ATTRS.iter().any(|blocked| attr.name.eq_ignore_ascii_case(blocked))) {
+        return false;
+    }
+    let class_value = attributes.iter().find(|attr| attr.name == "class" || attr.name == "className").map_or("", |attr| attr.value);
+    let tokens: Vec<&str> = class_value.split(|ch: char| ch.is_whitespace() || "\"'`{}(),".contains(ch)).filter(|token| !token.is_empty()).collect();
+    let is_rounded_full = tokens.iter().any(|token| strip_variant_prefix(token) == "rounded-full");
+    let has_dot_size = tokens.iter().any(|token| DOT_SIZE_CLASS.matches(strip_variant_prefix(token)));
+    let has_chromatic_bg = tokens.iter().any(|token| CHROMATIC_BG_CLASS.matches(strip_variant_prefix(token)));
+    if (is_rounded_full && has_dot_size) || has_chromatic_bg {
+        return false;
+    }
+    !tag.name.eq_ignore_ascii_case("span") || PLACEHOLDER_SIZE_CUE.matches(tag.attributes)
+}
+
+fn empty_containers_in(text: &str, tags: &[Tag<'_>]) -> Vec<bool> {
+    let mut is_empty = vec![false; tags.len()];
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    let mut cursor = 0_usize;
+    for (index, tag) in tags.iter().enumerate() {
+        let gap_has_text = !stack.is_empty() && text_chunk_has_visible_text(&text[cursor..tag.range.start]);
+        if let Some(top) = stack.last_mut() {
+            top.1 |= gap_has_text;
+        }
+        cursor = tag.range.end;
+        if tag.shape == Shape::Closing {
+            if let Some((open_index, has_content)) = stack.pop() {
+                is_empty[open_index] = !has_content;
+            }
+            continue;
+        }
+        if let Some(top) = stack.last_mut() {
+            top.1 = true;
+        }
+        if tag.shape == Shape::SelfClosing || is_void_tag(tag.name) {
+            is_empty[index] = true;
+            continue;
+        }
+        stack.push((index, false));
+    }
+    is_empty
+}
+
+pub(super) struct SkeletonTags<'source> {
+    tags: Vec<Tag<'source>>,
+    is_empty_skeleton: Vec<bool>,
+}
+
+impl<'source> SkeletonTags<'source> {
+    pub(super) fn empty() -> Self {
+        Self { tags: Vec::new(), is_empty_skeleton: Vec::new() }
+    }
+
+    pub(super) fn of(text: &'source str) -> Self {
+        let tags = tags_in(text);
+        let is_empty = empty_containers_in(text, &tags);
+        let is_empty_skeleton = tags.iter().enumerate().map(|(index, tag)| is_empty[index] && is_skeleton_tag_shape(tag)).collect();
+        Self { tags, is_empty_skeleton }
+    }
+
+    pub(super) fn is_skeleton_pulse(&self, range: &Range<usize>) -> bool {
+        let index = self.tags.partition_point(|tag| tag.range.end <= range.start);
+        self.tags.get(index).is_some_and(|tag| tag.shape != Shape::Closing && tag.range.start <= range.start && range.end <= tag.range.end && self.is_empty_skeleton[index])
+    }
+}
+
+fn heading_level_index(name: &str) -> Option<usize> {
+    HEADING_TAGS.iter().position(|heading| name.eq_ignore_ascii_case(heading))
+}
+
+fn merge_sorted_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    ranges.sort_unstable_by_key(|range| (range.start, range.end));
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if let Some(last) = merged.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+            continue;
+        }
+        merged.push(range);
+    }
+    merged
+}
+
+fn is_within_merged(ranges: &[Range<usize>], target: &Range<usize>) -> bool {
+    let index = ranges.partition_point(|range| range.end < target.end);
+    ranges.get(index).is_some_and(|range| range.start <= target.start && target.end <= range.end)
+}
+
+fn heading_ranges_in(masked: &MaskedText, tags: &[Tag<'_>]) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut open_starts: [Vec<usize>; 6] = Default::default();
+    for tag in tags {
+        let Some(level) = heading_level_index(tag.name) else {
+            continue;
+        };
+        if tag.shape == Shape::Opening {
+            open_starts[level].push(tag.range.end);
+            continue;
+        }
+        if tag.shape == Shape::Closing
+            && let Some(start) = open_starts[level].pop()
+        {
+            ranges.push(start..tag.range.start);
+        }
+    }
+    if masked.language == Language::Mdx {
+        ranges.extend(MARKDOWN_HEADING_LINE.ranges_in(masked.text));
+    }
+    merge_sorted_ranges(ranges)
+}
+
+fn icon_tag_nudge_offsets(masked: &MaskedText, tags: &[Tag<'_>]) -> Vec<usize> {
     if matches!(masked.language, Language::Css | Language::NestedCss) {
         return Vec::new();
     }
     let mut offsets = Vec::new();
-    for tag in tags_in(masked.text) {
+    for tag in tags {
         if tag.shape == Shape::Closing || is_in_comment(masked, &tag.range) {
             continue;
         }
@@ -110,7 +277,7 @@ fn icon_tag_nudge_offsets(masked: &MaskedText) -> Vec<usize> {
         let is_out_of_flow = class_tokens.contains(&"absolute") || class_tokens.contains(&"fixed") || OUT_OF_FLOW_POSITION.matches(style_value);
         let has_tailwind_nudge = class_tokens.iter().any(|token| {
             let base = strip_variant_prefix(token);
-            TAILWIND_ICON_NUDGE.matches(base) && !(is_out_of_flow && is_top_nudge(base))
+            !has_interactive_variant(token) && TAILWIND_ICON_NUDGE.matches(base) && !(is_out_of_flow && is_top_nudge(base))
         });
         let has_style_nudge =
             [&CSS_ICON_NUDGE, &STYLE_OBJECT_ICON_NUDGE].iter().any(|pattern| pattern.ranges_in(style_value).into_iter().any(|found| !(is_out_of_flow && is_top_nudge(&style_value[found]))));
@@ -122,13 +289,24 @@ fn icon_tag_nudge_offsets(masked: &MaskedText) -> Vec<usize> {
 }
 
 pub fn markup_slop_in(masked: &MaskedText) -> Vec<usize> {
+    let tags = if matches!(masked.language, Language::Css | Language::NestedCss) { Vec::new() } else { tags_in(masked.text) };
     let mut offsets = emoji_offsets(masked);
-    for range in DECORATIVE_SYMBOL.ranges_in(masked.text) {
+    for range in PILCROW_SYMBOL.ranges_in(masked.text) {
         if !is_in_comment(masked, &range) {
             offsets.push(range.start);
         }
     }
-    offsets.extend(icon_tag_nudge_offsets(masked));
+    let section_ranges = SECTION_SYMBOL.ranges_in(masked.text);
+    if !section_ranges.is_empty() {
+        let is_stylesheet = matches!(masked.language, Language::Css | Language::NestedCss);
+        let headings = if is_stylesheet { Vec::new() } else { heading_ranges_in(masked, &tags) };
+        for range in section_ranges {
+            if !is_in_comment(masked, &range) && (is_stylesheet || is_within_merged(&headings, &range)) {
+                offsets.push(range.start);
+            }
+        }
+    }
+    offsets.extend(icon_tag_nudge_offsets(masked, &tags));
     offsets.sort_unstable();
     offsets.dedup();
     offsets

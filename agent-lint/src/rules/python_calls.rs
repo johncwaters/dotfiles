@@ -128,6 +128,13 @@ fn supplies_check(call: &ResolvedCall<'_>, dict_keys_by_name: Option<&HashMap<St
         if child.kind() == "keyword_argument" && child.field("name").is_some_and(|name| name.text() == "check") {
             return true;
         }
+        if call.is_callback
+            && child.kind() == "keyword_argument"
+            && child.field("name").is_some_and(|name| matches!(name.text(), "kwargs" | "kwds"))
+            && child.field("value").is_some_and(|expr| mapping_contains_check(expr, dict_keys_by_name))
+        {
+            return true;
+        }
         if child.kind() == "dictionary_splat" && child.children().find(|part| part.is_named()).is_some_and(|expr| mapping_contains_check(expr, dict_keys_by_name)) {
             return true;
         }
@@ -206,8 +213,44 @@ fn is_discarded_call(call: Place<'_>) -> bool {
         })
 }
 
+const WORKER_OFFLOAD_NAMES: [&str; 6] = ["to_thread", "submit", "run_in_executor", "apply_async", "Thread", "Process"];
+const WORKER_OFFLOAD_MODULES: [&str; 5] = ["asyncio", "anyio", "threading", "multiprocessing", "concurrent"];
+
+fn is_anyio_run_sync_target(target: &Target) -> bool {
+    let Target::Imported { module, path } = target else {
+        return false;
+    };
+    path.last().map(String::as_str) == Some("run_sync") && (module == "anyio.to_thread" || (module == "anyio" && path.iter().any(|segment| segment == "to_thread")))
+}
+
+fn is_worker_offload_target(target: &Target) -> bool {
+    if is_anyio_run_sync_target(target) {
+        return true;
+    }
+    match target {
+        Target::Imported { module, .. } => {
+            let root = module.split('.').next().unwrap_or(module);
+            WORKER_OFFLOAD_MODULES.contains(&root) && target.last_name().is_some_and(|name| WORKER_OFFLOAD_NAMES.contains(&name))
+        }
+        Target::Global(segments) => segments.len() >= 2 && segments.last().is_some_and(|name| WORKER_OFFLOAD_NAMES.contains(&name.as_str())),
+        Target::LocalFunction { .. } | Target::OwnMethod { .. } => false,
+    }
+}
+
+fn is_worker_offload_call(call: Place<'_>, direct_targets: &HashMap<usize, &Target>) -> bool {
+    if let Some(target) = direct_targets.get(&call.id()) {
+        return is_worker_offload_target(target);
+    }
+    let Some(callee) = call.field("function").filter(|node| node.kind() == "attribute") else {
+        return false;
+    };
+    let name = callee.field("attribute").map(Place::text).unwrap_or_default();
+    WORKER_OFFLOAD_NAMES.contains(&name) || (name == "run_sync" && callee.field("object").is_some_and(|owner| owner.text().ends_with("to_thread")))
+}
+
 fn indirect_lost_async_work_in(tree: &SyntaxTree) -> Vec<usize> {
     let targets = PythonTargets::of(tree);
+    let direct_targets: HashMap<usize, &Target> = targets.calls.iter().filter(|call| !call.is_callback).map(|call| (call.call.id(), &call.target)).collect();
     let mut offsets = BTreeSet::new();
     for call in &targets.calls {
         if is_direct_ruff_syntax(call, &targets.static_import_calls) {
@@ -215,6 +258,9 @@ fn indirect_lost_async_work_in(tree: &SyntaxTree) -> Vec<usize> {
         }
         if is_task_creator(&call.target) && is_discarded_call(call.call) {
             offsets.insert(call.call_start);
+            continue;
+        }
+        if call.is_callback && is_worker_offload_call(call.call, &direct_targets) {
             continue;
         }
         if is_blocking_target(&call.target) && targets.is_in_async(call.call_start) {

@@ -10,6 +10,7 @@ pub const MAX_EVAL_STRING_BYTES: usize = 256;
 pub const MAX_TOTAL_STRINGS_BYTES: usize = 32_768;
 const CALLBACK_BUILTINS: [&str; 2] = ["map", "filter"];
 const CALLBACK_METHODS: [&str; 4] = ["submit", "map", "to_thread", "apply_async"];
+const FORWARDING_CALLBACK_CALLS: [&str; 4] = ["to_thread", "submit", "apply_async", "run_sync"];
 
 pub struct PythonStructure {
     pub classes_by_name: HashMap<String, usize>,
@@ -334,14 +335,17 @@ impl PythonState {
             return;
         };
         let passed = positional_arguments(arguments);
+        let callee_name = callee.field("attribute").unwrap_or(callee).text();
+        let forwards_kwargs = FORWARDING_CALLBACK_CALLS.contains(&callee_name) || direct_target.and_then(Target::last_name).is_some_and(|name| FORWARDING_CALLBACK_CALLS.contains(&name));
+        let forwarded_args = forwards_kwargs.then_some(arguments);
         for slot in self.callback_slots(callee, direct_target) {
             if let Some((target, preset_keywords)) = passed.get(slot).and_then(|expr| self.resolve_target_and_keywords(*expr)) {
-                calls.push(ResolvedCall { call_start: passed[slot].start(), call, target, arguments: None, is_callback: true, skips_first_argument: false, preset_keywords });
+                calls.push(ResolvedCall { call_start: passed[slot].start(), call, target, arguments: forwarded_args, is_callback: true, skips_first_argument: false, preset_keywords });
             }
         }
         for keyword in arguments.children().filter(|child| child.kind() == "keyword_argument" && child.field("name").is_some_and(|name| name.text() == "target")) {
             if let Some((target, preset_keywords)) = keyword.field("value").and_then(|expr| self.resolve_target_and_keywords(expr)) {
-                calls.push(ResolvedCall { call_start: keyword.start(), call, target, arguments: None, is_callback: true, skips_first_argument: false, preset_keywords });
+                calls.push(ResolvedCall { call_start: keyword.start(), call, target, arguments: Some(arguments), is_callback: true, skips_first_argument: false, preset_keywords });
             }
         }
     }
@@ -353,10 +357,15 @@ impl PythonState {
             return slots.clone();
         }
         let callee_name = callee.field("attribute").unwrap_or(callee).text();
-        if callee_name == "run_in_executor" {
+        if callee_name == "run_in_executor" || direct_target.and_then(Target::last_name) == Some("run_in_executor") {
             return vec![1];
         }
-        if CALLBACK_BUILTINS.contains(&callee_name) || CALLBACK_METHODS.contains(&callee_name) {
+        let is_anyio_run_sync = matches!(direct_target, Some(Target::Imported { module, path }) if path.last().map(String::as_str) == Some("run_sync") && (module == "anyio.to_thread" || (module == "anyio" && path.iter().any(|segment| segment == "to_thread"))))
+            || (callee_name == "run_sync" && callee.field("object").is_some_and(|owner| owner.text().ends_with("to_thread")));
+        if is_anyio_run_sync {
+            return vec![0];
+        }
+        if CALLBACK_BUILTINS.contains(&callee_name) || CALLBACK_METHODS.contains(&callee_name) || direct_target.and_then(Target::last_name).is_some_and(|name| CALLBACK_METHODS.contains(&name)) {
             return vec![0];
         }
         Vec::new()

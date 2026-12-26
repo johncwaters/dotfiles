@@ -50,19 +50,20 @@ pub const TIMERS: Rule = Rule {
 
 const LINE_JOIN: &str = "\\\n";
 
-pub(super) fn starts_of_timers_with(code: &str, syntax: &TimerSyntax, constant_names: &HashSet<&str>) -> Vec<usize> {
+pub(super) fn starts_of_timers_scoped<'a>(code: &'a str, syntax: &TimerSyntax, constants_at: impl Fn(usize) -> HashSet<&'a str>) -> Vec<usize> {
     let imported = syntax.imported_timers.iter().filter(|(import, _)| import.matches(code)).map(|(_, calls)| calls);
     let timers = syntax.timers.iter().chain(imported).flat_map(|pattern| pattern.ranges_in(code));
-    let refused_timers = timers.filter(|call| !syntax.is_script || is_refused_timer(code, call, constant_names)).map(|call| call.start);
+    let refused_timers = timers.filter(|call| !syntax.is_script || is_refused_timer(code, call, &constants_at(call.start))).map(|call| call.start);
     let renamed_sleeps = if syntax.is_script { renamed_sleeps_in(code) } else { Vec::new() };
     let sleeps = syntax.sleeps.iter().flat_map(|pattern| pattern.captures_in(code)).chain(renamed_sleeps);
-    let constant_sleeps = sleeps.filter(|call| !(syntax.is_script && lengths::is_unawaited_delay(code, call)) && lengths::is_constant_sleep(code, call, constant_names)).map(|call| call.range.start);
+    let constant_sleeps =
+        sleeps.filter(|call| !(syntax.is_script && lengths::is_unawaited_delay(code, call)) && lengths::is_constant_sleep(code, call, &constants_at(call.range.start))).map(|call| call.range.start);
     refused_timers.chain(constant_sleeps).collect()
 }
 
 fn starts_of_timers(code: &str, syntax: &TimerSyntax) -> Vec<usize> {
     let constant_names = constant_names_in(code);
-    starts_of_timers_with(code, syntax, &constant_names)
+    starts_of_timers_scoped(code, syntax, |_| constant_names.clone())
 }
 
 fn timers_in(masked: &MaskedText) -> Vec<usize> {

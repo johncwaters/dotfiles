@@ -1,3 +1,4 @@
+use super::own_type::{OwnKind, TypeDialect, own_type_kind};
 use crate::source::syntax::{Place, SyntaxTree};
 use std::collections::{HashMap, HashSet};
 
@@ -20,7 +21,7 @@ pub struct DeclaredNames<'source> {
     members_by_owner: HashMap<(usize, &'source str), usize>,
     class_name_by_body: HashMap<usize, &'source str>,
     body_by_class_id: HashMap<usize, usize>,
-    own_type_fields: HashMap<usize, HashSet<&'source str>>,
+    own_type_fields: HashMap<usize, HashMap<&'source str, OwnKind>>,
     receiver_by_frame: HashMap<usize, Receiver>,
     receiver_by_name: HashMap<&'source str, Receiver>,
     name_by_function: HashMap<usize, &'source str>,
@@ -114,11 +115,15 @@ impl<'source> DeclaredNames<'source> {
         }
     }
 
-    fn record_constructor_fields(member: Place<'source>, class_name: &'source str, fields: &mut HashSet<&'source str>) {
+    fn record_constructor_fields(member: Place<'source>, class_name: &'source str, fields: &mut HashMap<&'source str, OwnKind>) {
         for param in member.field("parameters").into_iter().flat_map(Place::children) {
-            let is_self_typed = param.field("type").is_some_and(|kind| mentions_type_name(kind.text(), class_name));
-            if let Some(field_name) = is_self_typed.then(|| param.field("pattern")).flatten() {
-                fields.insert(field_name.text());
+            let is_property = param.children().any(|child| matches!(child.kind(), "accessibility_modifier" | "readonly" | "override_modifier"));
+            if !is_property {
+                continue;
+            }
+            let own_kind = param.field("type").and_then(|kind| own_type_kind(kind.text(), class_name, TypeDialect::Script));
+            if let (Some(kind), Some(field_name)) = (own_kind, param.field("pattern").filter(|node| node.kind() == "identifier")) {
+                fields.insert(field_name.text(), kind);
             }
         }
     }
@@ -126,9 +131,11 @@ impl<'source> DeclaredNames<'source> {
     fn record_own_type_fields(&mut self, body: Place<'source>, class_name: &'source str) {
         let fields = self.own_type_fields.entry(body.id()).or_default();
         for member in body.children() {
-            if member.kind() == "public_field_definition" {
-                let is_self_typed = member.field("type").is_some_and(|kind| mentions_type_name(kind.text(), class_name));
-                fields.extend(is_self_typed.then(|| member.field("name")).flatten().map(Place::text));
+            if member.kind() == "public_field_definition"
+                && let Some(kind) = member.field("type").and_then(|declared| own_type_kind(declared.text(), class_name, TypeDialect::Script))
+                && let Some(name) = member.field("name")
+            {
+                fields.insert(name.text(), kind);
             }
             if member.kind() == "method_definition" && member.field("name").is_some_and(|name| name.text() == "constructor") {
                 Self::record_constructor_fields(member, class_name, fields);
@@ -202,8 +209,8 @@ impl<'source> DeclaredNames<'source> {
         self.class_name_by_body.get(&receiver.owner).copied()
     }
 
-    pub fn is_own_type_field(&self, receiver: Receiver, field_name: &str) -> bool {
-        self.own_type_fields.get(&receiver.owner).is_some_and(|fields| fields.contains(field_name))
+    pub fn own_type_field_kind(&self, receiver: Receiver, field_name: &str) -> Option<OwnKind> {
+        self.own_type_fields.get(&receiver.owner)?.get(field_name).copied()
     }
 
     pub fn name_of(&self, function: usize) -> Option<&'source str> {
@@ -213,15 +220,4 @@ impl<'source> DeclaredNames<'source> {
     pub fn is_deferred(&self, function: usize) -> bool {
         self.deferred_functions.contains(&function)
     }
-}
-
-pub fn mentions_type_name(type_text: &str, class_name: &str) -> bool {
-    let bytes = type_text.as_bytes();
-    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$';
-    type_text.match_indices(class_name).any(|(start, _)| {
-        let starts_boundary = start == 0 || !is_word(bytes[start - 1]);
-        let after = start + class_name.len();
-        let ends_boundary = after == bytes.len() || !is_word(bytes[after]);
-        starts_boundary && ends_boundary
-    })
 }

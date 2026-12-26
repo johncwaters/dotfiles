@@ -62,6 +62,67 @@ fn is_python_name_constant_at(bindings: &HashMap<String, Vec<PythonScopedConstan
     best.is_some_and(|(_, is_constant)| is_constant)
 }
 
+fn strip_outer_parens(text: &str) -> &str {
+    let mut current = text.trim();
+    while current.starts_with('(') && current.ends_with(')') && current.len() >= 2 {
+        let inner = &current[1..current.len() - 1];
+        let mut depth = 0_i32;
+        let balanced = inner.bytes().all(|byte| {
+            depth += i32::from(byte == b'(') - i32::from(byte == b')');
+            depth >= 0
+        });
+        if !balanced || depth != 0 {
+            break;
+        }
+        current = inner.trim();
+    }
+    current
+}
+
+fn is_zero_literal(text: &str) -> bool {
+    let cleaned = strip_outer_parens(text).trim_end_matches(['u', 'i', 'f', 's', 'm', 'h', 'd', 'n']);
+    !cleaned.is_empty() && cleaned.bytes().all(|byte| matches!(byte, b'0' | b'.' | b'_')) && cleaned.bytes().any(|byte| byte == b'0')
+}
+
+fn is_one_literal(text: &str) -> bool {
+    let cleaned = strip_outer_parens(text).trim_end_matches(['u', 'i', 'f', 'n']);
+    matches!(cleaned, "1" | "1.0" | "1.00")
+}
+
+pub(super) fn is_noop_aug_assign(operator: &str, rhs_text: &str) -> bool {
+    (matches!(operator, "+=" | "-=" | "<<=" | ">>=" | "|=" | "^=") && is_zero_literal(rhs_text)) || (matches!(operator, "*=" | "/=") && is_one_literal(rhs_text))
+}
+
+pub(super) fn is_noop_self_assign(name: &str, rhs_text: &str) -> bool {
+    let trimmed = strip_outer_parens(rhs_text);
+    if trimmed == name {
+        return true;
+    }
+    for (op, check_zero) in [("<<", true), (">>", true), ("+", true), ("-", true), ("|", true), ("^", true), ("*", false), ("/", false)] {
+        if let Some((left, right)) = trimmed.split_once(op) {
+            let (left, right) = (strip_outer_parens(left), strip_outer_parens(right));
+            let is_id = if check_zero { is_zero_literal } else { is_one_literal };
+            let is_commutative = matches!(op, "+" | "|" | "^" | "*");
+            if (left == name && is_id(right)) || (is_commutative && right == name && is_id(left)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub(super) fn invalidate_innermost_scope(entries: &mut [(Range<usize>, bool)], offset: usize) {
+    let target = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, (scope, _))| scope.start <= offset && offset < scope.end)
+        .min_by_key(|(index, (scope, _))| (scope.end - scope.start, std::cmp::Reverse(*index)))
+        .map(|(index, _)| index);
+    if let Some(index) = target {
+        entries[index].1 = false;
+    }
+}
+
 fn python_enclosing_scope(place: Place<'_>) -> Range<usize> {
     let mut current = place.parent();
     while let Some(node) = current {
@@ -73,7 +134,39 @@ fn python_enclosing_scope(place: Place<'_>) -> Range<usize> {
     place.range()
 }
 
-fn record_python_assignment(place: Place<'_>, bindings: &mut HashMap<String, Vec<PythonScopedConstant>>, members: &mut HashSet<String>, reassigned: &mut HashSet<String>) {
+fn python_is_mutation(place: Place<'_>) -> Option<(String, usize)> {
+    if place.kind() == "augmented_assignment"
+        && let (Some(left), Some(right)) = (place.field("left").filter(|node| node.kind() == "identifier"), place.field("right"))
+    {
+        let op = place.operator().unwrap_or_default();
+        return (!is_noop_aug_assign(op, right.text())).then(|| (left.text().to_owned(), place.start()));
+    }
+    if place.kind() == "assignment"
+        && let (Some(left), Some(right)) = (place.field("left").filter(|node| node.kind() == "identifier"), place.field("right"))
+        && right.text().len() <= 160
+        && right.within().any(|node| node.kind() == "identifier" && node.text() == left.text())
+    {
+        return (!is_noop_self_assign(left.text(), right.text())).then(|| (left.text().to_owned(), place.start()));
+    }
+    None
+}
+
+fn invalidate_python_binding(bindings: &mut HashMap<String, Vec<PythonScopedConstant>>, name: &str, offset: usize) {
+    let Some(entries) = bindings.get_mut(name) else {
+        return;
+    };
+    let target = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.scope.start <= offset && offset < entry.scope.end)
+        .min_by_key(|(index, entry)| (entry.scope.end - entry.scope.start, std::cmp::Reverse(*index)))
+        .map(|(index, _)| index);
+    if let Some(index) = target {
+        entries[index].is_constant = false;
+    }
+}
+
+fn record_python_assignment(place: Place<'_>, bindings: &mut HashMap<String, Vec<PythonScopedConstant>>, members: &mut HashSet<String>, invalidations: &mut Vec<(String, usize)>) {
     let (Some(left), Some(right)) = (place.field("left"), place.field("right")) else {
         return;
     };
@@ -84,12 +177,15 @@ fn record_python_assignment(place: Place<'_>, bindings: &mut HashMap<String, Vec
         record_python_dict_constants(left.text(), right, members);
         return;
     }
+    if is_noop_self_assign(left.text(), right.text()) {
+        return;
+    }
     let known: HashSet<&str> = PYTHON_WORD.ranges_in(right.text()).into_iter().map(|found| &right.text()[found]).filter(|word| is_python_name_constant_at(bindings, word, place.start())).collect();
     if is_nonzero_literal(right.text()) || is_fixed_length(right.text(), &known) {
         push_python_constant(bindings, python_enclosing_scope(place), left.text().to_owned(), true);
         return;
     }
-    reassigned.insert(left.text().to_owned());
+    invalidations.push((left.text().to_owned(), place.start()));
 }
 
 struct PythonConstants {
@@ -133,19 +229,21 @@ fn record_python_params(function: Place<'_>, bindings: &mut HashMap<String, Vec<
 fn python_constants(tree: &SyntaxTree) -> PythonConstants {
     let mut bindings: HashMap<String, Vec<PythonScopedConstant>> = HashMap::new();
     let mut members = HashSet::new();
-    let mut reassigned = HashSet::new();
+    let mut invalidations: Vec<(String, usize)> = Vec::new();
     for place in tree.places() {
+        if let Some(mutation) = python_is_mutation(place) {
+            invalidations.push(mutation);
+            continue;
+        }
         if place.kind() == "assignment" {
-            record_python_assignment(place, &mut bindings, &mut members, &mut reassigned);
+            record_python_assignment(place, &mut bindings, &mut members, &mut invalidations);
         }
         if place.kind() == "function_definition" {
             record_python_params(place, &mut bindings);
         }
     }
-    for name in reassigned {
-        if let Some(entries) = bindings.get_mut(&name) {
-            entries.retain(|entry| !entry.is_constant);
-        }
+    for (name, offset) in invalidations {
+        invalidate_python_binding(&mut bindings, &name, offset);
     }
     PythonConstants { bindings, members }
 }

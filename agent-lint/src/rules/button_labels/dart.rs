@@ -11,7 +11,10 @@ static SPINNER: Pattern = Pattern::new(r"\b\w*(?:ProgressIndicator|ActivityIndic
 static PROGRESS_WORD: Pattern = Pattern::new(
     r#"["'](?:Loading|Saving|Submitting|Sending|Deleting|Updating|Creating|Publishing|Processing|Uploading|Analy[sz]ing|Generating|Exporting|Importing|Syncing|Connecting|Committing|Retrying|Fetching|Applying)(?:\s*(?:\.\.\.|…))?["']"#,
 );
-static COUNT: Pattern = Pattern::new(r"\$(?:\w*[cC]ount\b|\w*[tT]otal\w*|\{[^{}]*(?:\w*[cC]ount\b|\.length\b|[tT]otal)[^{}]*\})");
+static COUNT: Pattern = Pattern::new(concat!(
+    r"\$(?:(?:_)?count\b|[a-z0-9_]\w*Count\b|(?:_)?COUNT\b|(?:_)?total(?:\b|_|[A-Z])|[a-z0-9_]\w*Total(?:\b|_|[A-Z])",
+    r"|\{[^{}]*(?:(?:\b|_)count\b|(?:\b|[a-z0-9_])Count\b|(?:\b|_)COUNT\b|\.length\b|(?:\b|_)total(?:\b|_|[A-Z])|(?:\b|[a-z0-9_])Total(?:\b|_|[A-Z]))[^{}]*\})"
+));
 static GENERIC_LABEL_ARGUMENT: Pattern = Pattern::new(r"^\s*(?:child|label|text|title)\s*:");
 static TEXT_WIDGET: Pattern = Pattern::new(r"\bText(?=\()");
 static GENERIC_WORD: Pattern = Pattern::new(r"(?i)^(?:submit|ok|confirm)[.!]*$");

@@ -56,6 +56,7 @@ const DART_DECLARATION_WORDS: [&str; 7] = ["final", "late", "static", "required"
 static LOOSE_JSDOC: Pattern = Pattern::new(r#"@(?:type|param|returns?|typedef|property|prop|template|this|satisfies)\s*\{[^{}\n]*(?<!['"\w])any(?!['"\w])[^\n]*"#);
 static DART_NAME: Pattern = Pattern::new(r"(?<![\w$])dynamic\??[ \t]+(?!Function\b)[a-z_$][\w$]*(?=\s*[=;,)(}])");
 static STRINGIFIED_ANY: Pattern = Pattern::new(r"(?<![\w.])Any(?![\w])|(?<![\w])(?:typing|typing_extensions|t)\.Any(?![\w])");
+static QUALIFIED_STRINGIFIED_ANY: Pattern = Pattern::new(r"(?<![\w])(?:typing|typing_extensions|t)\.Any(?![\w])");
 
 fn unwrap_parens(place: Place<'_>) -> Place<'_> {
     let mut current = place;
@@ -110,8 +111,8 @@ fn loose_script_types_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> Vec<usize> {
     offsets
 }
 
-fn is_in_an_import(place: Place) -> bool {
-    std::iter::successors(place.parent(), |parent| parent.parent()).take(3).any(|parent| parent.kind() == "import_from_statement")
+fn enclosing_import_from(place: Place<'_>) -> Option<Place<'_>> {
+    std::iter::successors(place.parent(), |parent| parent.parent()).take(3).find(|parent| parent.kind() == "import_from_statement")
 }
 
 fn new_name_of(imported: Place<'_>) -> Option<&str> {
@@ -122,22 +123,103 @@ fn is_renamed_typing(place: Place) -> bool {
     place.kind() == "dotted_name" && TYPING_MODULES.contains(&place.text()) && place.parent().is_some_and(|parent| parent.kind() == "aliased_import")
 }
 
-fn is_loose_python_type(name: Place, typing_names: &[&str]) -> bool {
-    if is_in_an_import(name) {
-        return name.parent().and_then(new_name_of).is_some_and(|new_name| new_name != "Any");
+fn generic_target_and_first_arg(node: Place<'_>) -> Option<(&str, Option<Place<'_>>)> {
+    if node.kind() == "subscript" {
+        let base = node.field("value")?.text();
+        let first_arg = node.children().find(|child| child.is_field("subscript"));
+        return Some((base, first_arg));
     }
-    let before = name.text_before();
-    let typed_before = typing_names.iter().find_map(|module| before.strip_suffix('.')?.strip_suffix(module)).unwrap_or(before);
-    let code_before = typed_before.trim_end_matches([' ', '\t']);
-    code_before.ends_with([':', '[', '|', ',', '(']) || code_before.ends_with("->")
+    if node.kind() == "generic_type" {
+        let mut named = node.children().filter(|child| child.is_named());
+        let base = named.next()?.text();
+        let first_arg = named.find(|child| child.kind() == "type_parameter").and_then(|params| params.children().find(|child| child.is_named()));
+        return Some((base, first_arg));
+    }
+    None
 }
 
 fn is_inside_literal_subscript(place: Place) -> bool {
-    std::iter::successors(place.parent(), |parent| parent.parent()).take(5).any(|parent| parent.kind() == "subscript" && parent.field("value").is_some_and(|base| base.text().ends_with("Literal")))
+    std::iter::successors(place.parent(), |parent| parent.parent()).take(12).filter_map(generic_target_and_first_arg).any(|(base, _)| base == "Literal" || base.ends_with(".Literal"))
+}
+
+fn is_inside_annotated_metadata(place: Place) -> bool {
+    for parent in std::iter::successors(place.parent(), |parent| parent.parent()).take(16) {
+        let Some((base, Some(first_arg))) = generic_target_and_first_arg(parent) else {
+            continue;
+        };
+        if base != "Annotated" && !base.ends_with(".Annotated") {
+            continue;
+        }
+        let is_in_type_arg = first_arg.range().start <= place.start() && place.range().end <= first_arg.range().end;
+        if !is_in_type_arg {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_module_level_statement(place: Place<'_>) -> bool {
+    let Some(parent) = place.parent() else {
+        return false;
+    };
+    parent.kind() == "module" || (matches!(parent.kind(), "decorated_definition" | "expression_statement") && parent.parent().is_some_and(|outer| outer.kind() == "module"))
+}
+
+fn is_bare_any_shadowed(tree: &SyntaxTree, typing_names: &[&str]) -> bool {
+    let mut has_other_any = false;
+    let mut has_typing_any = false;
+    for place in tree.places() {
+        if !is_module_level_statement(place) {
+            continue;
+        }
+        if place.kind() == "class_definition" && place.field("name").is_some_and(|name| name.text() == "Any") {
+            has_other_any = true;
+        }
+        if place.kind() == "assignment"
+            && place.field("left").is_some_and(|left| left.text() == "Any")
+            && place.field("right").is_some_and(|right| typing_names.iter().any(|module| right.text() == format!("{module}.Any")))
+        {
+            has_typing_any = true;
+        }
+        if place.kind() != "import_from_statement" {
+            continue;
+        }
+        let module = place.field("module_name").map(Place::text).unwrap_or_default();
+        let is_typing = TYPING_MODULES.contains(&module);
+        for child in place.children().filter(|child| child.is_named() && !child.is_field("module_name")) {
+            let local_name = match child.kind() {
+                "dotted_name" => Some(child.text()),
+                "aliased_import" => child.field("alias").map(Place::text),
+                _ => None,
+            };
+            if local_name == Some("Any") {
+                has_typing_any |= is_typing;
+                has_other_any |= !is_typing;
+            }
+        }
+    }
+    has_other_any && !has_typing_any
+}
+
+fn is_loose_python_type(name: Place, typing_names: &[&str], is_shadowed: bool) -> bool {
+    if let Some(import_stmt) = enclosing_import_from(name) {
+        let is_typing = import_stmt.field("module_name").is_some_and(|module| TYPING_MODULES.contains(&module.text()));
+        return is_typing && name.parent().and_then(new_name_of).is_some_and(|new_name| new_name != "Any");
+    }
+    if is_inside_literal_subscript(name) || is_inside_annotated_metadata(name) {
+        return false;
+    }
+    let before = name.text_before();
+    let qualified_before = typing_names.iter().find_map(|module| before.strip_suffix('.')?.strip_suffix(module));
+    if qualified_before.is_none() && is_shadowed {
+        return false;
+    }
+    let code_before = qualified_before.unwrap_or(before).trim_end_matches([' ', '\t']);
+    code_before.ends_with([':', '[', '|', ',', '(']) || code_before.ends_with("->")
 }
 
 fn is_in_python_type_context(place: Place) -> bool {
-    if is_inside_literal_subscript(place) {
+    if is_inside_literal_subscript(place) || is_inside_annotated_metadata(place) {
         return false;
     }
     let is_in_type = std::iter::successors(place.parent(), |parent| parent.parent()).take(6).any(|parent| parent.kind() == "type");
@@ -153,23 +235,24 @@ fn is_in_python_type_context(place: Place) -> bool {
         .is_some_and(|callee| callee.text() == "cast" || callee.text().ends_with(".cast"))
 }
 
-fn is_stringified_any(place: Place, typing_names: &[&str]) -> bool {
+fn is_stringified_any(place: Place, typing_names: &[&str], is_shadowed: bool) -> bool {
     if place.kind() != "string" || !is_in_python_type_context(place) {
         return false;
     }
     let Some(content) = unquote_python(place.text()) else {
         return false;
     };
-    if STRINGIFIED_ANY.matches(&content) {
-        return true;
-    }
-    typing_names.iter().any(|module| content.contains(&format!("{module}.Any")))
+    let matches_pattern = if is_shadowed { QUALIFIED_STRINGIFIED_ANY.matches(&content) } else { STRINGIFIED_ANY.matches(&content) };
+    matches_pattern || typing_names.iter().any(|module| content.contains(&format!("{module}.Any")))
 }
 
 fn loose_python_types_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> Vec<usize> {
     let new_names = tree.places().filter(|place| is_renamed_typing(*place)).filter_map(new_name_of);
     let typing_names: Vec<&str> = TYPING_MODULES.into_iter().chain(["t"]).chain(new_names.take(MAX_TYPING_NAMES)).collect();
-    let loose_names = tree.places().filter(|place| (place.kind() == "identifier" && place.text() == "Any" && is_loose_python_type(*place, &typing_names)) || is_stringified_any(*place, &typing_names));
+    let is_shadowed = is_bare_any_shadowed(tree, &typing_names);
+    let loose_names = tree
+        .places()
+        .filter(|place| (place.kind() == "identifier" && place.text() == "Any" && is_loose_python_type(*place, &typing_names, is_shadowed)) || is_stringified_any(*place, &typing_names, is_shadowed));
     loose_names.map(Place::start).collect()
 }
 

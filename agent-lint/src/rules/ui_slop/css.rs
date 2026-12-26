@@ -1,3 +1,4 @@
+use super::markup::SkeletonTags;
 use crate::language::{Language, extension_of, file_name_of};
 use crate::pattern::Pattern;
 use crate::rule::{Report, WholeFile};
@@ -9,10 +10,15 @@ use std::ops::Range;
 const MAX_DISTINCT_FONT_SIZES: usize = 4;
 const TOKEN_PATH_WORDS: [&str; 4] = ["token", "theme", "brand", "design"];
 const STYLESHEET_EXTENSIONS: [&str; 3] = ["css", "scss", "less"];
+const CHANNEL_TOLERANCE: f64 = 1e-6;
 
-static TRANSITION_ALL: Pattern = Pattern::new(r#"(?<![\w-])transition-all\b|transition\s*:\s*["'`]?\s*all\b"#);
+static TAILWIND_TRANSITION_ALL: Pattern = Pattern::new(r"(?<![\w-])transition-all\b");
+static CSS_TRANSITION_ALL: Pattern = Pattern::new(r#"transition\s*:\s*["'`]?\s*all\b"#);
+static TIMED_TRANSITION_ALL: Pattern =
+    Pattern::new(r#"(?i)transition\s*:\s*["'`]?\s*all\s+(?:(?:ease(?:-(?:in|out|in-out))?|linear|step-(?:start|end)|steps\([^)]*\)|cubic-bezier\([^)]*\))\s+)?(?:\d|\.\d|var\(|calc\()"#);
 static HOVER_SCALE_CLASS: Pattern = Pattern::new(r"(?<![\w-])(?:group-)?hover:scale-(?:\d|\[[^\]]+\])");
 static LOOPING_PULSE_CLASS: Pattern = Pattern::new(r"(?<![\w-])animate-(?:(?:pulse|ping|bounce)\b|\[(?:pulse|ping|bounce)[_\]])");
+static INTERACTIVE_PSEUDO: Pattern = Pattern::new(r":(?:hover|focus|focus-visible|focus-within|active)\b");
 static GRADIENT_TEXT: Pattern = Pattern::new(r#"(?i)(?<![\w-])bg-clip-text\b|(?:-webkit-)?background-clip\s*:\s*text\b|(?:webkit)?backgroundClip\s*:\s*["'`]text["'`]"#);
 static HEAVY_WEIGHT: Pattern = Pattern::new(r#"(?:font-weight|fontWeight)\s*:\s*["'`]?(?:800|900|extrabold|black)\b|(?<![\w-])font-(?:extrabold|black)\b"#);
 static TAILWIND_COLORED_SHADOW: Pattern = Pattern::new(r"(?<![\w-])shadow-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b");
@@ -51,9 +57,19 @@ fn contains_skeleton(text: &str) -> bool {
     text.as_bytes().windows(8).any(|window| window.eq_ignore_ascii_case(b"skeleton"))
 }
 
+fn parse_rgb_channel(token: &str) -> Option<f64> {
+    if token.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    if let Some(percent) = token.strip_suffix('%') {
+        return percent.parse::<f64>().ok().map(|value| value * 2.55);
+    }
+    token.parse::<f64>().ok()
+}
+
 fn is_neutral_rgb(arguments: &str) -> bool {
-    let numbers: Vec<f64> = arguments.split([' ', '\t', ',', '/']).filter(|part| !part.is_empty()).filter_map(|part| part.parse::<f64>().ok()).collect();
-    numbers.len() >= 3 && (numbers[0] - numbers[1]).abs() < f64::EPSILON && (numbers[1] - numbers[2]).abs() < f64::EPSILON
+    let numbers: Vec<f64> = arguments.split([' ', '\t', ',', '/']).filter(|part| !part.is_empty()).filter_map(parse_rgb_channel).collect();
+    numbers.len() >= 3 && (numbers[0] - numbers[1]).abs() < CHANNEL_TOLERANCE && (numbers[1] - numbers[2]).abs() < CHANNEL_TOLERANCE
 }
 
 fn is_neutral_hex(hex: &str) -> bool {
@@ -70,7 +86,7 @@ fn is_neutral_hex(hex: &str) -> bool {
 fn is_neutral_hsl(arguments: &str) -> bool {
     let mut parts = arguments.split([' ', '\t', ',', '/']).filter(|part| !part.is_empty());
     let _hue = parts.next();
-    parts.next().is_some_and(|saturation| saturation == "0%" || saturation == "0")
+    parts.next().and_then(parse_css_component).is_some_and(|saturation| saturation.abs() < CHANNEL_TOLERANCE)
 }
 
 fn parse_css_component(token: &str) -> Option<f64> {
@@ -232,9 +248,12 @@ fn strip_pattern<'text>(text: Cow<'text, str>, pattern: &Pattern, needle: &str) 
     Cow::Owned(output)
 }
 
-fn selector_subject_names_icon(selector: &str) -> bool {
+fn selector_subject_names_static_icon(selector: &str) -> bool {
     let cleaned = strip_pattern(Cow::Borrowed(selector), &CSS_COMMENT, "/*");
     cleaned.split(',').any(|complex| {
+        if INTERACTIVE_PSEUDO.matches(complex) {
+            return false;
+        }
         let subject = complex.trim().split(|ch: char| ch.is_whitespace() || ">+~".contains(ch)).next_back().unwrap_or("");
         subject.split(['.', '#']).filter(|part| !part.is_empty()).any(|part| {
             let ident = part.split([':', '[']).next().unwrap_or("");
@@ -276,7 +295,7 @@ fn uncommented_offsets(masked: &MaskedText, pattern: &Pattern, body: &str, body_
 }
 
 fn css_icon_nudge_offsets(masked: &MaskedText, selector: &str, body: &str, body_offset: usize) -> Vec<usize> {
-    if !selector_subject_names_icon(selector) {
+    if !selector_subject_names_static_icon(selector) {
         return Vec::new();
     }
     let is_out_of_flow = OUT_OF_FLOW_POSITION.ranges_in(body).into_iter().any(|pos| !is_in_comment(masked, &(body_offset + pos.start..body_offset + pos.end)));
@@ -309,10 +328,18 @@ fn css_block_slop_in(masked: &MaskedText) -> Vec<usize> {
     offsets
 }
 
-fn looping_pulse_class_offsets(masked: &MaskedText) -> Vec<usize> {
+fn looping_pulse_class_offsets(masked: &MaskedText, skeletons: &SkeletonTags<'_>) -> Vec<usize> {
+    let matches = LOOPING_PULSE_CLASS.ranges_in(masked.text);
+    if matches.is_empty() {
+        return Vec::new();
+    }
     let mut offsets = Vec::new();
-    for range in LOOPING_PULSE_CLASS.ranges_in(masked.text) {
+    for range in matches {
         if is_in_comment(masked, &range) {
+            continue;
+        }
+        let is_pulse = masked.text[range.clone()].contains("pulse");
+        if is_pulse && skeletons.is_skeleton_pulse(&range) {
             continue;
         }
         let window_start = masked.text.floor_char_boundary(range.start.saturating_sub(256));
@@ -326,18 +353,22 @@ fn looping_pulse_class_offsets(masked: &MaskedText) -> Vec<usize> {
 
 pub fn style_slop_in(masked: &MaskedText) -> Vec<usize> {
     let mut offsets = Vec::new();
-    for pattern in [&TRANSITION_ALL, &HOVER_SCALE_CLASS, &GRADIENT_TEXT, &HEAVY_WEIGHT, &TAILWIND_COLORED_SHADOW] {
+    let transition_pattern = if masked.language == Language::TypeScript { &TIMED_TRANSITION_ALL } else { &CSS_TRANSITION_ALL };
+    for pattern in [&TAILWIND_TRANSITION_ALL, transition_pattern, &HOVER_SCALE_CLASS, &GRADIENT_TEXT, &HEAVY_WEIGHT, &TAILWIND_COLORED_SHADOW] {
         for range in pattern.ranges_in(masked.text) {
             if !is_in_comment(masked, &range) {
                 offsets.push(range.start);
             }
         }
     }
-    offsets.extend(looping_pulse_class_offsets(masked));
+    let has_pulse_text = masked.text.contains("pulse") || masked.text.contains("PULSE") || masked.text.contains("ping") || masked.text.contains("bounce");
+    let skeletons = if has_pulse_text && !matches!(masked.language, Language::Css | Language::NestedCss | Language::TypeScript) { SkeletonTags::of(masked.text) } else { SkeletonTags::empty() };
+    offsets.extend(looping_pulse_class_offsets(masked, &skeletons));
     if !matches!(masked.language, Language::Css | Language::NestedCss) {
         for range in PULSE_ANIMATION_DECL.ranges_in(masked.text) {
             let matched = &masked.text[range.clone()];
-            if !is_in_comment(masked, &range) && INFINITE_WORD.matches(matched) && !contains_skeleton(matched) {
+            let is_empty_pulse = matched.to_ascii_lowercase().contains("pulse") && skeletons.is_skeleton_pulse(&range);
+            if !is_in_comment(masked, &range) && INFINITE_WORD.matches(matched) && !contains_skeleton(matched) && !is_empty_pulse {
                 offsets.push(range.start);
             }
         }

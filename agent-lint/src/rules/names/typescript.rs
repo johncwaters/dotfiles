@@ -1,6 +1,9 @@
 use super::binding::{Binding, Holds};
 use super::number::is_plain_number;
-use crate::source::syntax::Place;
+use crate::source::syntax::{Place, SyntaxTree};
+use std::collections::HashSet;
+
+const SCRIPT_NAMES: [&str; 3] = ["identifier", "property_identifier", "private_property_identifier"];
 
 const COMPARISONS: [&str; 10] = ["===", "!==", "==", "!=", "<", "<=", ">", ">=", "in", "instanceof"];
 const NAMED_FUNCTIONS: [&str; 5] = ["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "function_signature"];
@@ -80,11 +83,70 @@ fn is_test_context(name: &str, handler: Place) -> bool {
     name == "t" && is_later_argument() && handler.previous_sibling().is_some_and(|sibling| sibling.kind() == ",")
 }
 
-fn taken<'source>(name: Place<'source>, parameter: Place<'source>) -> Option<Binding<'source>> {
+fn collect_imported_names<'tree>(tree: &'tree SyntaxTree<'tree>) -> HashSet<&'tree str> {
+    let mut imported = HashSet::new();
+    for place in tree.places() {
+        if place.kind() == "import_clause" || place.kind() == "namespace_import" {
+            imported.extend(place.children().find(|child| child.kind() == "identifier").map(Place::text));
+        }
+        if place.kind() == "import_specifier" {
+            imported.extend(place.field("alias").or_else(|| place.field("name")).map(Place::text));
+        }
+        if place.kind() == "import_alias" {
+            imported.extend(place.children().find(|child| child.kind() == "identifier").map(Place::text));
+        }
+    }
+    imported
+}
+
+fn implemented_type_root(node: Place<'_>) -> Option<&str> {
+    let mut current = node;
+    for _ in 0..8 {
+        match current.kind() {
+            "generic_type" => current = current.field("name")?,
+            "nested_type_identifier" => current = current.children().find(|child| child.is_named())?,
+            "type_identifier" | "identifier" => return Some(current.text()),
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn class_implements_imported_interface(class_node: Place<'_>, imported_names: &HashSet<&str>) -> bool {
+    let Some(heritage) = class_node.children().find(|part| part.kind() == "class_heritage") else {
+        return false;
+    };
+    let Some(implements) = heritage.children().find(|part| part.kind() == "implements_clause") else {
+        return false;
+    };
+    implements.children().filter(|child| child.is_named()).filter_map(implemented_type_root).any(|root| imported_names.contains(root))
+}
+
+fn collect_imported_interface_classes(tree: &SyntaxTree<'_>, imported_names: &HashSet<&str>) -> HashSet<usize> {
+    tree.places().filter(|place| matches!(place.kind(), "class_declaration" | "class") && class_implements_imported_interface(*place, imported_names)).map(Place::start).collect()
+}
+
+fn is_private_member(name: Place<'_>, holder: Place<'_>) -> bool {
+    name.kind() == "private_property_identifier" || holder.children().any(|part| part.kind() == "accessibility_modifier" && part.text() == "private")
+}
+
+fn is_public_constructor_property(parameter: Place<'_>, owner: Place<'_>, imported_classes: &HashSet<usize>) -> bool {
+    if owner.kind() != "method_definition" || !owner.field("name").is_some_and(|name| name.text() == "constructor") {
+        return false;
+    }
+    let has_property_modifier = parameter.children().any(|part| matches!(part.kind(), "accessibility_modifier" | "readonly" | "override_modifier"));
+    let is_private = parameter.children().any(|part| part.kind() == "accessibility_modifier" && part.text() == "private");
+    if !has_property_modifier || is_private {
+        return false;
+    }
+    owner.parent().and_then(Place::parent).is_some_and(|class_node| imported_classes.contains(&class_node.start()))
+}
+
+fn taken<'source>(name: Place<'source>, parameter: Place<'source>, imported_classes: &HashSet<usize>) -> Option<Binding<'source>> {
     let parameters = parameter.parent()?;
     let owner = parameters.parent()?;
     let is_alone = parameters.children().filter(|child| child.is_named()).nth(1).is_none();
-    if SIGNATURES_WITHOUT_BODY.contains(&owner.kind()) || (is_alone && is_test_context(name.text(), owner)) {
+    if SIGNATURES_WITHOUT_BODY.contains(&owner.kind()) || (is_alone && is_test_context(name.text(), owner)) || is_public_constructor_property(parameter, owner, imported_classes) {
         return None;
     }
     let holds = if TYPES_THAT_DICTATE.contains(&owner.kind()) { Holds::Anything } else { held_by(parameter) };
@@ -98,12 +160,16 @@ fn walked<'source>(name: Place<'source>, for_loop: Place<'source>) -> Option<Bin
 
 fn has_a_base_class(member: Place) -> bool {
     let class = member.parent().and_then(Place::parent);
-    class.is_some_and(|owner| owner.children().any(|part| part.kind() == "class_heritage"))
+    class.is_some_and(|owner| owner.children().find(|part| part.kind() == "class_heritage").is_some_and(|heritage| heritage.children().any(|part| part.kind() == "extends_clause")))
 }
 
-fn member<'source>(name: Place<'source>, holder: Place<'source>) -> Option<Binding<'source>> {
+fn member<'source>(name: Place<'source>, holder: Place<'source>, imported_classes: &HashSet<usize>) -> Option<Binding<'source>> {
     let is_in_an_object = holder.parent().is_some_and(|owner| owner.kind() == "object");
     if is_in_an_object || holder.children().any(|part| part.kind() == "override_modifier") {
+        return None;
+    }
+    let class_node = holder.parent().and_then(Place::parent);
+    if !is_private_member(name, holder) && class_node.is_some_and(|owner| imported_classes.contains(&owner.start())) {
         return None;
     }
     let holds = if holder.kind() == "public_field_definition" && !has_a_base_class(holder) { held_by(holder) } else { Holds::Anything };
@@ -151,15 +217,15 @@ fn assigned_truth<'source>(name: Place<'source>, holder: Place<'source>) -> Opti
     (holds == Holds::Truth).then(|| Binding::of(name.text()).holding(holds))
 }
 
-pub fn binding_at(name: Place) -> Option<Binding> {
+fn binding_at<'source>(name: Place<'source>, imported_classes: &HashSet<usize>) -> Option<Binding<'source>> {
     let holder = name.parent()?;
     let named = Binding::of(name.text());
     match holder.kind() {
         "variable_declarator" if name.is_field("name") => declared(name, holder),
-        "required_parameter" | "optional_parameter" if name.is_field("pattern") => taken(name, holder),
+        "required_parameter" | "optional_parameter" if name.is_field("pattern") => taken(name, holder, imported_classes),
         "rest_pattern" => {
             if let Some(parameter) = holder.parent().filter(|parent| parent.kind() == "required_parameter") {
-                return taken(name, parameter);
+                return taken(name, parameter, imported_classes);
             }
             is_in_binding_pattern(holder).then_some(named)
         }
@@ -173,8 +239,14 @@ pub fn binding_at(name: Place) -> Option<Binding> {
         "arrow_function" if name.is_field("parameter") => (!is_test_context(name.text(), holder)).then_some(named),
         "catch_clause" if name.is_field("parameter") => Some(named),
         "for_in_statement" if name.is_field("left") => walked(name, holder),
-        "method_definition" | "public_field_definition" if name.is_field("name") => member(name, holder),
+        "method_definition" | "public_field_definition" if name.is_field("name") => member(name, holder, imported_classes),
         kind if NAMED_FUNCTIONS.contains(&kind) && name.is_field("name") => Some(named),
         _ => None,
     }
+}
+
+pub fn offsets_in<'tree>(tree: &'tree SyntaxTree<'tree>, is_refused: fn(&Binding<'tree>) -> bool) -> Vec<usize> {
+    let imported_names = collect_imported_names(tree);
+    let imported_classes = collect_imported_interface_classes(tree, &imported_names);
+    tree.places().filter(|place| SCRIPT_NAMES.contains(&place.kind()) && binding_at(*place, &imported_classes).is_some_and(|known| is_refused(&known))).map(Place::start).collect()
 }

@@ -40,6 +40,7 @@ const CODES_OF_THE_DEFAULT_CATEGORY_A_RULE_NAMES: [&str; 22] = [
 pub struct RuffRules {
     pub limit_codes: Vec<String>,
     pub general_codes: Vec<String>,
+    pub ignored_codes: Vec<String>,
     pub settings: Vec<String>,
 }
 
@@ -56,8 +57,15 @@ fn names_in(list: &Value) -> Vec<String> {
 
 impl RuffRules {
     fn of(rules: &Value) -> Self {
-        let settings = ["limits", "settings"].into_iter().filter_map(|group| rules[group].as_object()).flatten();
-        Self { limit_codes: names_in(&rules["limitRules"]), general_codes: names_in(&rules["generalRules"]), settings: settings.map(|(setting, value)| format!("{setting}={value}")).collect() }
+        let ignored_codes = names_in(&rules["settings"]["lint.ignore"]);
+        let settings = ["limits", "settings"]
+            .into_iter()
+            .filter_map(|group| rules[group].as_object())
+            .flatten()
+            .filter(|(setting, _)| setting.as_str() != "lint.ignore")
+            .map(|(setting, value)| format!("{setting}={value}"))
+            .collect();
+        Self { limit_codes: names_in(&rules["limitRules"]), general_codes: names_in(&rules["generalRules"]), ignored_codes, settings }
     }
 
     pub fn every_code(&self) -> Vec<String> {

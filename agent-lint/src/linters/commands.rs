@@ -53,6 +53,9 @@ fn ruff_check() -> Option<Command> {
 pub fn ruff(rules: &RuffRules, codes: &[String]) -> Option<Command> {
     let mut command = ruff_check()?;
     command.args(["--isolated", "--preview", "--select", &codes.join(",")]);
+    if !rules.ignored_codes.is_empty() {
+        command.args(["--ignore", &rules.ignored_codes.join(",")]);
+    }
     command.args(rules.settings.iter().flat_map(|setting| ["--config", setting])).arg("--");
     Some(command)
 }

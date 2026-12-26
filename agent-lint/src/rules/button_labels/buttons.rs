@@ -16,23 +16,29 @@ static PROGRESS_LABEL: Pattern = Pattern::new(concat!(
     r"|(?i)^[A-Za-z]{3,}ing\s*(?:\.\.\.|…)$",
 ));
 static CHOSEN_TEXT: Pattern = Pattern::new(r#"\{(?:[^{}?]|\{[^{}]*\})*\?(?:[^{}:]|\{[^{}]*\})*:(?:[^{}]|\{[^{}]*\})*\}"#);
-static REACTIVE_EXPR: Pattern = Pattern::new(r"\{\{[^{}]+\}\}|\{[^{}]*(?:&&|\|\||\?\?)[^{}]*\}|\{#if\b|\{[^{}]*`[^`]*\$\{[^{}]+\}[^`]*`[^{}]*\}");
+static REACTIVE_EXPR: Pattern = Pattern::new(r#"\{[^{}]*&&[^{}]*\}|\{#if\b|\{[^{}]*`[^`]*\$\{[^{}]+\}[^`]*`[^{}]*\}|\{\{\s*[A-Za-z_$][\w$.]*\s*\(\s*[^'"`)\s][^)]*\)\s*\}\}"#);
+static FALLBACK_EXPR: Pattern = Pattern::new(r"\{\s*([^{}]*?)\s*(\?\?|\|\|)\s*([^{}]*?)\s*\}");
+static PLAIN_PROP_LHS: Pattern = Pattern::new(r"^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*$");
 static STATE_LOOKUP: Pattern = Pattern::new(concat!(
     r#"\{[^{}]*(?:(?:[A-Za-z_$][\w$]*|\]|\))\s*\[([^\[\]'"`]*[A-Za-z_$][^\[\]'"`]*)\]"#,
     r#"|\.(?:get|at)\(([^()'"`]*[A-Za-z_$][^()'"`]*)\))[^{}]*\}"#,
     r#"|\{\s*\(?\s*\{[^{}]*\}\s*\)?\s*\[([^\[\]'"`]*[A-Za-z_$][^\[\]'"`]*)\]\s*\}"#,
 ));
-static COUNT: Pattern = Pattern::new(r"\{[^{}]*(?:\b\w*[cC]ount\b|\.length\b|\b\w*[tT]otal\w*\b|\.size\b)[^{}]*\}");
+static COUNT: Pattern = Pattern::new(concat!(
+    r"\{[^{}]*(?:(?:\b|_)count\b|(?:\b|[a-z0-9_])Count\b|(?:\b|_)COUNT\b|\.length\b|\.size\b",
+    r"|(?:\b|_)total(?:\b|_|[A-Z])|(?:\b|[a-z0-9_])Total(?:\b|_|[A-Z])|(?:\b|_)TOTAL(?:\b|_))[^{}]*\}"
+));
 static SPINNER: Pattern = Pattern::new(concat!(
     r"(?i)<(?:[A-Z][\w.]*)?(?:Spinner|Loader|CircularProgress|ProgressCircular|ProgressIndicator|ActivityIndicator|ProgressBar|LinearProgress|Skeleton)\b",
     r"|<[a-z]+-(?:spinner|loader|progress-circular|progress)\b|<progress\b|\brole\s*=\s*['\x22](?:progressbar|status)['\x22]",
-    r"|\banimate-(?:spin|pulse|bounce)\b|\bspinner\b|\baria-busy\s*=|\bv-text\s*=|<Show\b|<Switch\b",
+    r"|\banimate-(?:spin|pulse|bounce)\b|\bspinner\b|\bv-text\s*=|<Show\b|<Switch\b",
     r"|\b(?:is)?[lL]oading\s*=\s*\{|\b(?::|v-bind:)loading\s*=",
 ));
 static CHILD_BRANCH_DIRECTIVE: Pattern = Pattern::new(r"(?i)\b(?:v-if|v-else)\s*=");
 static SPINNER_VALUE: Pattern = Pattern::new(r"(?i)\{[^{}]*\b(?:spinner|animate-(?:spin|pulse|bounce))\b[^{}]*\}");
-static SINGLE_INTERPOLATION: Pattern = Pattern::new(r"^\{\s*([A-Za-z_$][\w$]*)\s*\}$");
+static SINGLE_INTERPOLATION: Pattern = Pattern::new(r"^\{\{?\s*([A-Za-z_$][\w$]*)\s*\}?\}$");
 static GENERIC_LABEL: Pattern = Pattern::new(r"(?i)^(?:submit|ok|confirm)[.!]*$");
+static BOOL_STATE_NAME: Pattern = Pattern::new(r"^(?:is|has|can|should)[A-Z_]|^(?:loading|saving|busy|pending|submitting|disabled|fetching|running)$");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
@@ -139,6 +145,38 @@ fn uses_stateful_binding(label: &str, stateful_vars: &HashSet<&str>) -> bool {
     false
 }
 
+pub(super) fn is_bool_state_name(name: &str) -> bool {
+    BOOL_STATE_NAME.matches(name)
+}
+
+fn is_safe_fallback(left: &str, operator: &str, right: &str, stateful_vars: &HashSet<&str>) -> bool {
+    let Some(fixed_text) = strip_quotes(right) else {
+        return false;
+    };
+    if fixed_text.contains("${") || PROGRESS_LABEL.matches(fixed_text) {
+        return false;
+    }
+    let trimmed_left = left.trim();
+    if !PLAIN_PROP_LHS.matches(trimmed_left) {
+        return false;
+    }
+    let root = trimmed_left.split(['.', '?']).next().unwrap_or(trimmed_left);
+    let leaf = trimmed_left.rsplit(['.', '?']).next().unwrap_or(trimmed_left);
+    if stateful_vars.contains(root) {
+        return false;
+    }
+    !(operator == "||" && (is_bool_state_name(root) || is_bool_state_name(leaf)))
+}
+
+fn has_reactive_fallback(label: &str, stateful_vars: &HashSet<&str>) -> bool {
+    FALLBACK_EXPR.captures_in(label).into_iter().any(|found| !is_safe_fallback(found.group(1), found.group(2), found.group(3), stateful_vars))
+}
+
+pub(super) fn is_progress_caption(text: &str) -> bool {
+    let cleaned = unwrap_progress_text(text);
+    !cleaned.is_empty() && PROGRESS_LABEL.matches(&cleaned)
+}
+
 fn has_state_lookup(label: &str, render_params: &HashSet<&str>) -> bool {
     STATE_LOOKUP.captures_in(label).into_iter().any(|found| {
         let key = [found.group(1), found.group(2), found.group(3)].into_iter().find(|part| !part.is_empty()).unwrap_or_default().trim();
@@ -188,6 +226,7 @@ impl Button {
         has_progress_label(&self.label)
             || uses_stateful_binding(&self.label, stateful_vars)
             || has_state_lookup(&self.label, render_params)
+            || has_reactive_fallback(&self.label, stateful_vars)
             || [&CHOSEN_TEXT, &REACTIVE_EXPR, &COUNT, &SPINNER_VALUE].iter().any(|state| state.matches(&self.label))
             || SPINNER.matches(&self.tags)
             || CHILD_BRANCH_DIRECTIVE.matches(&self.child_tags)

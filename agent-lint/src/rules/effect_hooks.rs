@@ -4,8 +4,8 @@ use crate::file_kind::FileKind;
 use crate::language::Language::{Tsx, TypeScript};
 use crate::pattern::Pattern;
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
-use crate::source::syntax::{Place, SyntaxTree};
-use std::collections::{BTreeSet, HashSet};
+use crate::source::syntax::SyntaxTree;
+use std::collections::BTreeSet;
 
 pub const EFFECT_HOOKS: Rule = Rule {
     id: "no-effect-hooks",
@@ -33,52 +33,38 @@ pub const EFFECT_HOOKS: Rule = Rule {
 };
 
 static EFFECT_HOOK: Pattern = Pattern::new(r"^use(?:Isomorphic)?(?:Layout|Insertion)?Effect$");
+const REACT_GLOBAL_OWNERS: [&str; 3] = ["React", "Preact", "ReactDOM"];
+const REACT_EFFECT_PACKAGES: [&str; 6] = ["hono/jsx", "fre", "inferno", "inferno-compat", "usehooks-ts", "use-isomorphic-layout-effect"];
+
+fn is_react_effect_module(module: &str) -> bool {
+    if module.starts_with('.') || module.starts_with('/') {
+        return false;
+    }
+    let lowered = module.trim_start_matches("npm:").trim_start_matches("jsr:").to_ascii_lowercase();
+    if lowered.contains("react") || lowered.contains("preact") {
+        return true;
+    }
+    REACT_EFFECT_PACKAGES.iter().any(|pkg| lowered == *pkg || lowered.starts_with(&format!("{pkg}/")))
+}
 
 fn is_effect_hook_target(target: &Target) -> bool {
-    if matches!(target, Target::OwnMethod { .. } | Target::LocalFunction { .. }) {
-        return false;
-    }
-    target.last_name().is_some_and(|name| EFFECT_HOOK.matches(name))
-}
-
-fn unwrap_callee(place: Place<'_>) -> Place<'_> {
-    let mut current = place;
-    for _ in 0..8 {
-        let is_wrap = matches!(current.kind(), "parenthesized_expression" | "as_expression" | "satisfies_expression" | "non_null_expression" | "type_assertion");
-        let Some(inner) = is_wrap.then(|| current.children().find(|child| child.is_named())).flatten() else {
-            break;
-        };
-        current = inner;
-    }
-    current
-}
-
-fn direct_effect_callee_matches(call: Place<'_>) -> bool {
-    let Some(callee) = call.field("function").map(unwrap_callee) else {
-        return false;
-    };
-    match callee.kind() {
-        "identifier" => EFFECT_HOOK.matches(callee.text()),
-        "member_expression" => callee.field("property").is_some_and(|prop| EFFECT_HOOK.matches(prop.text())),
-        _ => false,
+    match target {
+        Target::OwnMethod { .. } | Target::LocalFunction { .. } => false,
+        Target::Imported { module, path } => is_react_effect_module(module) && path.last().is_some_and(|name| EFFECT_HOOK.matches(name)),
+        Target::Global(path) => match path.as_slice() {
+            [name] => EFFECT_HOOK.matches(name),
+            [owner, name] if REACT_GLOBAL_OWNERS.contains(&owner.as_str()) => EFFECT_HOOK.matches(name),
+            _ => false,
+        },
     }
 }
 
 fn effect_hooks_in(tree: &SyntaxTree) -> Vec<usize> {
     let targets = ScriptTargets::of(tree);
     let mut offsets = BTreeSet::new();
-    let mut allowed_calls = HashSet::new();
     for call in &targets.calls {
-        if !call.is_callback && matches!(call.target, Target::OwnMethod { .. } | Target::LocalFunction { .. }) {
-            allowed_calls.insert(call.call.id());
-        }
         if is_effect_hook_target(&call.target) {
             offsets.insert(call.call_start);
-        }
-    }
-    for place in tree.places().filter(|place| place.kind() == "call_expression") {
-        if !allowed_calls.contains(&place.id()) && direct_effect_callee_matches(place) {
-            offsets.insert(place.start());
         }
     }
     for alias in &targets.aliases {

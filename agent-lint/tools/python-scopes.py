@@ -10,7 +10,11 @@ NAMED_TYPES = (*FUNCTION_TYPES, ast.ClassDef, ast.ExceptHandler)
 COMPREHENSION_TYPES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 CAPTURE_TYPES = (ast.MatchAs, ast.MatchStar)
 CONVENTIONAL_NAMES = {"_", *RECEIVER_NAMES}
-TREE_LINK_NAMES = {"left", "right", "next", "prev", "previous", "parent", "child", "children", "neighbor", "neighbors", "neighbour", "neighbours", "sibling", "siblings"}
+STD_TYPING_MODULES = {"typing", "typing_extensions", "collections", "collections.abc", "builtins"}
+WRAPPER_TYPES = {"Optional", "Annotated", "ClassVar", "Final"}
+COLLECTION_TYPES = {"list", "List", "set", "Set", "frozenset", "FrozenSet", "Sequence", "MutableSequence", "Iterable", "Iterator", "Collection", "AbstractSet", "MutableSet", "deque", "Deque"}
+MAP_VALUE_TYPES = {"dict", "Dict", "Mapping", "MutableMapping", "defaultdict", "DefaultDict", "ChainMap"}
+COPY_WRAPPERS = {"list", "tuple", "set", "frozenset", "deque"}
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 Scope = ast.Module | Function | ast.Lambda | ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
@@ -26,8 +30,8 @@ class Declarations(NamedTuple):
     parameters: ScopedNames
     aliases: dict[tuple[int, str], Function]
     callable_params: dict[int, tuple[list[int], set[str], bool]]
-    own_fields: dict[int, set[str]]
-    own_vars: dict[int, set[str]]
+    own_fields: dict[int, dict[str, str]]
+    own_vars: dict[int, dict[str, str]]
     class_names: set[str]
 
 
@@ -89,18 +93,67 @@ def bound_name_of(node: ast.AST) -> str | None:
     return node.id if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) else None
 
 
-def annotation_mentions(annotation: ast.expr | None, class_name: str) -> bool:
+def std_type_name(node: ast.expr) -> tuple[str | None, bool]:
+    if isinstance(node, ast.Name):
+        return node.id, True
+    parts, owner = ([node.attr], node.value) if isinstance(node, ast.Attribute) else ([], node)
+    for _ in range(4):
+        if isinstance(owner, ast.Attribute):
+            parts.append(owner.attr)
+            owner = owner.value
+            continue
+        return (parts[0], False) if parts and isinstance(owner, ast.Name) and ".".join(reversed([*parts[1:], owner.id])) in STD_TYPING_MODULES else (None, False)
+    return None, False
+
+
+def subscript_step(node: ast.Subscript, class_name: str, carried: str) -> tuple[str, list[tuple[ast.expr, str]]] | None:
+    base, is_bare = std_type_name(node.value)
+    if base is None:
+        return None
+    if is_bare and base in {class_name, "Self"}:
+        return carried, []
+    elts = list(node.slice.elts) if isinstance(node.slice, ast.Tuple) else [node.slice]
+    if base in WRAPPER_TYPES and elts:
+        return "", [(elts[0], carried)]
+    if base == "Union":
+        non_none = [elt for elt in elts if not (isinstance(elt, ast.Constant) and elt.value is None)]
+        return ("", [(elt, carried) for elt in non_none]) if non_none else None
+    if base in COLLECTION_TYPES:
+        return "", [(node.slice, "collection")]
+    if base in MAP_VALUE_TYPES and len(elts) >= 2:
+        return "", [(elts[1], "collection")]
+    if base in {"tuple", "Tuple"} and elts:
+        items = [elts[0]] if len(elts) == 2 and isinstance(elts[1], ast.Constant) and elts[1].value is Ellipsis else elts
+        return "", [(elt, "collection") for elt in items]
+    return None
+
+
+def own_type_kind(annotation: ast.expr | None, class_name: str) -> str | None:
     if annotation is None:
-        return False
-    pending: list[ast.AST] = [annotation]
-    while pending:
-        current = pending.pop()
-        if isinstance(current, ast.Name) and current.id in {class_name, "Self"}:
-            return True
-        if isinstance(current, ast.Constant) and isinstance(current.value, str) and class_name in current.value:
-            return True
-        pending.extend(ast.iter_child_nodes(current))
-    return False
+        return None
+    pending, resolved = [(annotation, "direct")], None
+    for _ in range(48):
+        if not pending:
+            return resolved
+        current, carried = pending.pop()
+        if isinstance(current, ast.Constant) and isinstance(current.value, str) and len(current.value) <= 256 and (class_name in current.value or "Self" in current.value):
+            try:
+                pending.append((ast.parse(current.value, mode="eval").body, carried))
+            except (SyntaxError, ValueError, RecursionError, MemoryError):
+                continue
+            continue
+        if (isinstance(current, ast.Name) and current.id in {class_name, "Self"}) or std_type_name(current) == ("Self", False):
+            resolved = "collection" if "collection" in (resolved, carried) else carried
+            continue
+        if isinstance(current, ast.BinOp) and isinstance(current.op, ast.BitOr):
+            pending.extend((part, carried) for part in (current.left, current.right) if not (isinstance(part, ast.Constant) and part.value is None))
+            continue
+        step = subscript_step(current, class_name, carried) if isinstance(current, ast.Subscript) else None
+        if step is not None:
+            if step[0]:
+                resolved = "collection" if "collection" in (resolved, step[0]) else step[0]
+            pending.extend(step[1])
+    return resolved
 
 
 def callable_param_spec(node: Function, is_method: bool) -> tuple[list[str], set[str], bool]:
@@ -135,59 +188,73 @@ def collect_callable_params(placements: list[Placement]) -> dict[int, tuple[list
     return callable_params
 
 
-def record_method_own_params(node: Function, owner: ast.ClassDef, own_fields: dict[int, set[str]], own_vars: dict[int, set[str]]) -> None:
-    for argument in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]:
-        if not annotation_mentions(argument.annotation, owner.name):
-            continue
-        own_vars.setdefault(id(node), set()).add(argument.arg)
-        if node.name == "__init__":
-            own_fields.setdefault(id(owner), set()).add(argument.arg)
-
-
-def collect_own_types(placements: list[Placement]) -> tuple[dict[int, set[str]], dict[int, set[str]]]:
-    own_fields: dict[int, set[str]] = {}
-    own_vars: dict[int, set[str]] = {}
+def collect_own_types(placements: list[Placement]) -> tuple[dict[int, dict[str, str]], dict[int, dict[str, str]]]:
+    own_fields: dict[int, dict[str, str]] = {}
+    own_vars: dict[int, dict[str, str]] = {}
     for entry in placements:
         node = entry.node
-        if isinstance(node, ast.AnnAssign) and entry.class_body is not None and isinstance(node.target, ast.Name):
-            if annotation_mentions(node.annotation, entry.class_body.name):
-                own_fields.setdefault(id(entry.class_body), set()).add(node.target.id)
-        if isinstance(node, FUNCTION_TYPES) and entry.receiver_class is not None:
-            record_method_own_params(node, entry.receiver_class, own_fields, own_vars)
+        if isinstance(node, ast.AnnAssign) and entry.class_body is not None and isinstance(node.target, ast.Name) and (kind := own_type_kind(node.annotation, entry.class_body.name)):
+            own_fields.setdefault(id(entry.class_body), {})[node.target.id] = kind
+        if isinstance(node, ast.AnnAssign) and entry.receiver_class is not None and entry.function is not None and (kind := own_type_kind(node.annotation, entry.receiver_class.name)):
+            if isinstance(node.target, ast.Attribute) and isinstance(node.target.value, ast.Name) and node.target.value.id == "self":
+                own_fields.setdefault(id(entry.receiver_class), {})[node.target.attr] = kind
+            if isinstance(node.target, ast.Name):
+                own_vars.setdefault(id(entry.function), {})[node.target.id] = kind
+        if isinstance(node, FUNCTION_TYPES) and (owner := entry.class_body or entry.receiver_class) is not None:
+            for argument in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]:
+                if kind := own_type_kind(argument.annotation, owner.name):
+                    own_vars.setdefault(id(node), {})[argument.arg] = kind
     return own_fields, own_vars
 
 
-def is_own_receiver(expr: ast.expr, placement: Placement, declarations: Declarations) -> bool:
-    owner = placement.receiver_class
-    if owner is None or placement.function is None:
-        return False
-    own_vars = declarations.own_vars.get(id(placement.function), set())
-    own_fields = declarations.own_fields.get(id(owner), set()) | TREE_LINK_NAMES
-    current: ast.expr = expr
+def base_own_kind(current: ast.expr, owner_name: str, own_vars: dict[str, str]) -> str | None:
+    if isinstance(current, ast.Name):
+        return "direct" if current.id in {*RECEIVER_NAMES, owner_name} else own_vars.get(current.id)
+    return "direct" if isinstance(current, ast.Call) and isinstance(current.func, ast.Name) and current.func.id == owner_name else None
+
+
+def expr_own_kind(expr: ast.expr, placement: Placement, declarations: Declarations) -> str | None:
+    if placement.receiver_class is None or placement.function is None:
+        return None
+    own_fields, steps, current = declarations.own_fields.get(id(placement.receiver_class), {}), [], expr
     for _ in range(8):
-        if isinstance(current, ast.Subscript):
+        if isinstance(current, ast.Call) and len(current.args) == 1 and isinstance(current.func, ast.Name) and current.func.id in COPY_WRAPPERS:
+            current = current.args[0]
+            continue
+        if isinstance(current, ast.Call) and not current.args and isinstance(current.func, ast.Attribute) and current.func.attr in {"copy", "values"}:
+            current = current.func.value
+            continue
+        if isinstance(current, (ast.Subscript, ast.Attribute)):
+            steps.append(("index", "") if isinstance(current, ast.Subscript) else ("field", current.attr))
             current = current.value
             continue
-        if isinstance(current, ast.Name):
-            return current.id in {*RECEIVER_NAMES, owner.name, *own_vars}
-        if isinstance(current, ast.Attribute) and current.attr in own_fields:
-            current = current.value
+        break
+    kind = base_own_kind(current, placement.receiver_class.name, declarations.own_vars.get(id(placement.function), {}))
+    for step_kind, name in reversed(steps):
+        if step_kind == "field" and kind == "direct":
+            kind = own_fields.get(name)
             continue
-        return False
-    return False
+        kind = "direct" if step_kind == "index" and kind == "collection" else None
+    return kind
 
 
 def record_dynamic_own_vars(placements: list[Placement], declarations: Declarations) -> None:
-    for entry in placements:
+    ordered = list(reversed(placements))
+    for entry in [*ordered, *ordered]:
         node = entry.node
         if entry.function is None or entry.receiver_class is None:
             continue
-        if isinstance(node, ast.For) and isinstance(node.target, ast.Name) and is_own_receiver(node.iter, entry, declarations):
-            declarations.own_vars.setdefault(id(entry.function), set()).add(node.target.id)
-        if isinstance(node, ast.Assign) and is_own_receiver(node.value, entry, declarations):
+        if isinstance(node, (ast.For, ast.comprehension)):
+            if isinstance(node.target, ast.Name) and expr_own_kind(node.iter, entry, declarations) == "collection":
+                declarations.own_vars.setdefault(id(entry.function), {})[node.target.id] = "direct"
+            if isinstance(node.target, (ast.Tuple, ast.List)) and len(node.target.elts) == 2 and isinstance(node.target.elts[1], ast.Name) and isinstance(node.iter, ast.Call) and isinstance(node.iter.func, ast.Attribute) and node.iter.func.attr == "items" and expr_own_kind(node.iter.func.value, entry, declarations) == "collection":
+                declarations.own_vars.setdefault(id(entry.function), {})[node.target.elts[1].id] = "direct"
+        if isinstance(node, ast.Assign) and (kind := expr_own_kind(node.value, entry, declarations)) is not None:
             for target in node.targets:
+                if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
+                    declarations.own_fields.setdefault(id(entry.receiver_class), {})[target.attr] = kind
                 if isinstance(target, ast.Name):
-                    declarations.own_vars.setdefault(id(entry.function), set()).add(target.id)
+                    declarations.own_vars.setdefault(id(entry.function), {})[target.id] = kind
 
 
 def declared_names(placements: list[Placement]) -> Declarations:
@@ -245,9 +312,9 @@ def target_of(callee: ast.expr, placement: Placement, declarations: Declarations
     if isinstance(node, ast.Name):
         return lexical_target(node.id, placement.scopes, declarations)
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" and len(node.args) >= 2:
-        if isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str) and is_own_receiver(node.args[0], placement, declarations):
+        if isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str) and expr_own_kind(node.args[0], placement, declarations) == "direct":
             return declarations.members.get((id(placement.receiver_class), node.args[1].value))
-    if isinstance(node, ast.Attribute) and placement.receiver_class is not None and is_own_receiver(node.value, placement, declarations):
+    if isinstance(node, ast.Attribute) and placement.receiver_class is not None and expr_own_kind(node.value, placement, declarations) == "direct":
         return declarations.members.get((id(placement.receiver_class), node.attr))
     return None
 

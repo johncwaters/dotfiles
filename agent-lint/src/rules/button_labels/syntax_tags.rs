@@ -1,4 +1,4 @@
-use super::buttons::{Shape, Tag, generic_buttons, stateful_buttons_with_vars};
+use super::buttons::{Shape, Tag, generic_buttons, is_progress_caption, stateful_buttons_with_vars};
 use super::markup_tags;
 use crate::source::syntax::{Place, SyntaxTree};
 use std::collections::HashSet;
@@ -42,11 +42,59 @@ fn tags_outside_quotes<'tree>(tree: &'tree SyntaxTree<'tree>) -> Vec<Tag<'tree>>
     markup_tags::tags_in(tree.text).into_iter().filter(|tag| !is_unshown(tag.range.start)).collect()
 }
 
-fn is_stateful_label_initializer(value: Place<'_>) -> bool {
+fn is_plain_fixed_string(place: Place<'_>) -> bool {
+    if place.kind() == "string" {
+        return !is_progress_caption(place.text());
+    }
+    place.kind() == "template_string" && !place.children().any(|child| child.kind() == "template_substitution") && !is_progress_caption(place.text())
+}
+
+fn plain_prop_root_and_leaf<'source>(place: Place<'source>) -> Option<(&'source str, &'source str)> {
+    let mut current = place;
+    let mut leaf: Option<&str> = None;
+    for _ in 0..8 {
+        if current.kind() == "parenthesized_expression"
+            && let Some(inner) = current.children().find(|child| child.is_named())
+        {
+            current = inner;
+            continue;
+        }
+        if current.kind() == "member_expression"
+            && let Some(object) = current.field("object")
+        {
+            if leaf.is_none() {
+                leaf = current.field("property").map(Place::text);
+            }
+            current = object;
+            continue;
+        }
+        break;
+    }
+    (current.kind() == "identifier").then(|| (current.text(), leaf.unwrap_or(current.text())))
+}
+
+fn is_safe_fallback_initializer(value: Place<'_>, operator: &str, stateful: &HashSet<&str>) -> bool {
+    if !value.field("right").is_some_and(is_plain_fixed_string) {
+        return false;
+    }
+    let Some((root, leaf)) = value.field("left").and_then(plain_prop_root_and_leaf) else {
+        return false;
+    };
+    if stateful.contains(root) {
+        return false;
+    }
+    !(operator == "||" && (super::buttons::is_bool_state_name(root) || super::buttons::is_bool_state_name(leaf)))
+}
+
+fn is_stateful_label_initializer(value: Place<'_>, stateful: &HashSet<&str>) -> bool {
     match value.kind() {
         "ternary_expression" => true,
         "subscript_expression" => value.field("index").is_none_or(|index| !matches!(index.kind(), "number" | "string")),
-        "binary_expression" => matches!(value.operator(), Some("&&" | "||" | "??")),
+        "binary_expression" => match value.operator() {
+            Some("&&") => true,
+            Some(op @ ("??" | "||")) => !is_safe_fallback_initializer(value, op, stateful),
+            _ => false,
+        },
         "template_string" => value.children().any(|child| child.kind() == "template_substitution"),
         "call_expression" => value.field("function").is_some_and(|callee| {
             let text = callee.text();
@@ -93,10 +141,21 @@ pub struct LabelBindings<'tree> {
     pub stateful: HashSet<&'tree str>,
 }
 
+fn record_stateful_declarators<'tree>(declarators: &[(&'tree str, Place<'tree>)], stateful: &mut HashSet<&'tree str>) {
+    for _ in 0..2 {
+        for &(name, value) in declarators {
+            if is_stateful_label_initializer(value, stateful) {
+                stateful.insert(name);
+            }
+        }
+    }
+}
+
 pub fn label_bindings_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> LabelBindings<'tree> {
     let mut stateful = HashSet::new();
     let mut declared = HashSet::new();
     let mut state_setters = std::collections::HashMap::new();
+    let mut declarators = Vec::new();
     for place in tree.places() {
         if place.kind() == "variable_declarator" {
             record_state_hook_pair(place, &mut state_setters);
@@ -104,8 +163,8 @@ pub fn label_bindings_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> LabelBindings
                 continue;
             };
             declared.insert(name.text());
-            if place.field("value").is_some_and(is_stateful_label_initializer) {
-                stateful.insert(name.text());
+            if let Some(value) = place.field("value") {
+                declarators.push((name.text(), value));
             }
             continue;
         }
@@ -117,6 +176,7 @@ pub fn label_bindings_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> LabelBindings
         }
     }
     record_called_setters(tree, &state_setters, &mut stateful);
+    record_stateful_declarators(&declarators, &mut stateful);
     LabelBindings { declared, stateful }
 }
 

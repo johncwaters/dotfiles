@@ -1,8 +1,10 @@
 use super::calls::{text_after, words_before};
+use super::other_trees::is_noop_self_assign;
 use crate::pattern::Pattern;
 use crate::source::masked::MaskedText;
 use crate::text::words_in;
 use std::collections::{BTreeSet, HashSet};
+use std::ops::Range;
 
 const MAX_LENGTH_BYTES: usize = 80;
 const MAX_SUBCOMMAND_BYTES: usize = 400;
@@ -55,30 +57,88 @@ fn is_constant_arithmetic(expression: &str, numeric_variables: &HashSet<String>)
     has_nonzero_digit || has_variable
 }
 
+static SHELL_FUNCTION_START: Pattern = Pattern::new(r"(?m)^[ \t]*(?:function[ \t]+[A-Za-z_][A-Za-z0-9_]*(?:[ \t]*\(\s*\))?|[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\s*\))[ \t]*\{");
+
+fn mutates_self(expression: &str, name: &str) -> bool {
+    let mentions = TOKEN.ranges_in(expression).into_iter().any(|found| &expression[found] == name);
+    mentions && !is_noop_self_assign(name, expression)
+}
+
+fn closing_brace_after(bytes: &[u8], open: usize) -> usize {
+    let mut depth = 0_usize;
+    for (index, &byte) in bytes.iter().enumerate().skip(open) {
+        depth += usize::from(byte == b'{');
+        if byte == b'}' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return index + 1;
+            }
+        }
+    }
+    bytes.len()
+}
+
+fn shell_function_ranges(code: &str) -> Vec<Range<usize>> {
+    let bytes = code.as_bytes();
+    SHELL_FUNCTION_START.ranges_in(code).into_iter().map(|header| (header.end - 1)..closing_brace_after(bytes, header.end - 1)).collect()
+}
+
+struct ScopedShellVars {
+    global: HashSet<String>,
+    functions: Vec<(Range<usize>, HashSet<String>)>,
+}
+
+impl ScopedShellVars {
+    fn of(unmasked_strings: &str, code: &str) -> Self {
+        let function_ranges = shell_function_ranges(code);
+        let assignments = ASSIGNMENT.captures_in(unmasked_strings);
+        let mut global_names = HashSet::new();
+        let mut global_tainted = HashSet::new();
+        let mut function_entries: Vec<(HashSet<String>, HashSet<String>)> = vec![(HashSet::new(), HashSet::new()); function_ranges.len()];
+        for assignment in &assignments {
+            let offset = assignment.range.start;
+            let function_index = function_ranges.iter().position(|range| range.contains(&offset));
+            let (names, tainted) = match function_index {
+                Some(index) => {
+                    let (local_names, local_tainted) = &mut function_entries[index];
+                    (local_names, local_tainted)
+                }
+                None => (&mut global_names, &mut global_tainted),
+            };
+            let (name, assigned) = (assignment.group(1), assignment.group(2));
+            if is_nonzero_number(assigned) {
+                names.insert(name.to_owned());
+                continue;
+            }
+            let is_const_arith = ARITHMETIC_EXPRESSION.captures_in(assigned).first().is_some_and(|found| !mutates_self(found.group(1), name) && is_constant_arithmetic(found.group(1), names));
+            if is_const_arith || VARIABLE_REFERENCE.captures_in(assigned).first().is_some_and(|found| names.contains(found.group(1))) {
+                names.insert(name.to_owned());
+                continue;
+            }
+            tainted.insert(name.to_owned());
+        }
+        global_names.retain(|name| !global_tainted.contains(name));
+        let functions = function_ranges
+            .into_iter()
+            .zip(function_entries)
+            .map(|(range, (mut local_names, local_tainted))| {
+                for name in &global_names {
+                    local_names.insert(name.clone());
+                }
+                local_names.retain(|name| !local_tainted.contains(name));
+                (range, local_names)
+            })
+            .collect();
+        Self { global: global_names, functions }
+    }
+
+    fn at(&self, offset: usize) -> &HashSet<String> {
+        self.functions.iter().find(|(range, _)| range.contains(&offset)).map_or(&self.global, |(_, vars)| vars)
+    }
+}
+
 fn numeric_variables_in(text: &str) -> HashSet<String> {
-    let assignments = ASSIGNMENT.captures_in(text);
-    let mut names = HashSet::new();
-    let mut tainted = HashSet::new();
-    for assignment in &assignments {
-        let (name, assigned) = (assignment.group(1), assignment.group(2));
-        if is_nonzero_number(assigned) {
-            names.insert(name.to_owned());
-            continue;
-        }
-        if ARITHMETIC_EXPRESSION.captures_in(assigned).first().is_some_and(|found| is_constant_arithmetic(found.group(1), &names)) {
-            names.insert(name.to_owned());
-            continue;
-        }
-        if VARIABLE_REFERENCE.captures_in(assigned).first().is_some_and(|found| names.contains(found.group(1))) {
-            names.insert(name.to_owned());
-            continue;
-        }
-        tainted.insert(name.to_owned());
-    }
-    for name in tainted {
-        names.remove(&name);
-    }
-    names
+    ScopedShellVars::of(text, text).global
 }
 
 fn is_env_assignment(word: &str) -> bool {
@@ -282,7 +342,7 @@ fn scan_shell_word_end(text: &str, start: usize) -> usize {
     index
 }
 
-fn obfuscated_sleep_commands_in(text: &str, code: &str, numeric_variables: &HashSet<String>, skipped: &[&std::ops::Range<usize>]) -> Vec<usize> {
+fn obfuscated_sleep_commands_in(text: &str, code: &str, vars: &ScopedShellVars, skipped: &[&std::ops::Range<usize>]) -> Vec<usize> {
     let mut offsets = Vec::new();
     let bytes = text.as_bytes();
     let mut index = 0;
@@ -299,14 +359,14 @@ fn obfuscated_sleep_commands_in(text: &str, code: &str, numeric_variables: &Hash
         }
         let unquoted = unquote_shell_word(token);
         let is_sleep = (unquoted == "sleep" || unquoted.ends_with("/sleep")) && !unquoted.bytes().any(|byte| byte.is_ascii_whitespace());
-        if is_sleep && starts_a_command(code, start) && has_constant_sleep_operand(text_after(text, index, MAX_LENGTH_BYTES), numeric_variables) {
+        if is_sleep && starts_a_command(code, start) && has_constant_sleep_operand(text_after(text, index, MAX_LENGTH_BYTES), vars.at(start)) {
             offsets.push(start);
         }
     }
     offsets
 }
 
-fn sleep_commands_in(text: &str, code: &str, numeric_variables: &HashSet<String>, skipped: &[&std::ops::Range<usize>]) -> Vec<usize> {
+fn sleep_commands_in(text: &str, code: &str, vars: &ScopedShellVars, skipped: &[&std::ops::Range<usize>]) -> Vec<usize> {
     let mut offsets = Vec::new();
     let bare = words_in(code, "sleep").map(|start| (start, start + "sleep".len()));
     let pathed = PATH_SLEEP.ranges_in(code).into_iter().map(|range| (range.start, range.end));
@@ -315,22 +375,22 @@ fn sleep_commands_in(text: &str, code: &str, numeric_variables: &HashSet<String>
             continue;
         }
         let after = text_after(text, end, MAX_LENGTH_BYTES);
-        if has_constant_sleep_operand(after, numeric_variables) {
+        if has_constant_sleep_operand(after, vars.at(start)) {
             offsets.push(start);
         }
     }
-    offsets.extend(obfuscated_sleep_commands_in(text, code, numeric_variables, skipped));
+    offsets.extend(obfuscated_sleep_commands_in(text, code, vars, skipped));
     offsets
 }
 
-fn unsignallable_shell_waits(text: &str, code: &str, numeric_variables: &HashSet<String>) -> Vec<usize> {
+fn unsignallable_shell_waits(text: &str, code: &str, vars: &ScopedShellVars) -> Vec<usize> {
     let mut offsets = Vec::new();
     for start in words_in(code, "timeout") {
         if !starts_a_command(code, start) {
             continue;
         }
         let slice = text_after(text, start, MAX_SUBCOMMAND_BYTES);
-        if TIMEOUT_IDLE.captures_in(slice).first().is_some_and(|found| is_constant(found.group(1), numeric_variables)) {
+        if TIMEOUT_IDLE.captures_in(slice).first().is_some_and(|found| is_constant(found.group(1), vars.at(start))) {
             offsets.push(start);
         }
     }
@@ -344,7 +404,7 @@ fn unsignallable_shell_waits(text: &str, code: &str, numeric_variables: &HashSet
         };
         let tail = found.group(1);
         let has_null_input = tail.contains("/dev/null") || tail.contains("<>") || tail.contains("<(:)");
-        if has_null_input && READ_TIMEOUT_FLAG.captures_in(tail).first().is_some_and(|flag| is_constant(flag.group(1), numeric_variables)) {
+        if has_null_input && READ_TIMEOUT_FLAG.captures_in(tail).first().is_some_and(|flag| is_constant(flag.group(1), vars.at(start))) {
             offsets.push(start);
         }
     }
@@ -353,10 +413,10 @@ fn unsignallable_shell_waits(text: &str, code: &str, numeric_variables: &HashSet
 
 pub fn shell_sleeps_in(masked: &MaskedText) -> Vec<usize> {
     let unmasked_strings = masked.code_with_strings();
-    let numeric_variables = numeric_variables_in(&unmasked_strings);
+    let vars = ScopedShellVars::of(&unmasked_strings, &masked.code);
     let multiline_spans: Vec<&std::ops::Range<usize>> = masked.strings().filter(|range| masked.text[(*range).clone()].contains('\n')).collect();
-    let mut offsets: BTreeSet<usize> = sleep_commands_in(masked.text, &masked.code, &numeric_variables, &multiline_spans).into_iter().collect();
-    offsets.extend(unsignallable_shell_waits(masked.text, &masked.code, &numeric_variables));
+    let mut offsets: BTreeSet<usize> = sleep_commands_in(masked.text, &masked.code, &vars, &multiline_spans).into_iter().collect();
+    offsets.extend(unsignallable_shell_waits(masked.text, &masked.code, &vars));
     for found_head in SUBSHELL_HEAD.ranges_in(&masked.code) {
         let start = found_head.start;
         if !starts_a_command(&masked.code, start) {
@@ -368,9 +428,10 @@ pub fn shell_sleeps_in(masked: &MaskedText) -> Vec<usize> {
         };
         let inner = if !found.group(1).is_empty() { found.group(1) } else { found.group(2) };
         let clipped = text_after(inner, 0, MAX_SUBCOMMAND_BYTES);
-        let mut combined_vars = numeric_variables.clone();
+        let mut combined_vars = vars.at(start).clone();
         combined_vars.extend(numeric_variables_in(clipped));
-        if !sleep_commands_in(clipped, clipped, &combined_vars, &[]).is_empty() || !unsignallable_shell_waits(clipped, clipped, &combined_vars).is_empty() {
+        let subshell_vars = ScopedShellVars { global: combined_vars, functions: Vec::new() };
+        if !sleep_commands_in(clipped, clipped, &subshell_vars, &[]).is_empty() || !unsignallable_shell_waits(clipped, clipped, &subshell_vars).is_empty() {
             offsets.insert(start);
         }
     }

@@ -1,8 +1,8 @@
+use super::own_type::{OwnKind, TypeDialect, own_type_kind};
 use super::reaches::Reaches;
-use super::script_names::mentions_type_name;
 use crate::source::syntax::{Place, SyntaxTree};
 use crate::text::first_word_of;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 
 const DECLARATIONS: [&str; 8] =
@@ -21,7 +21,7 @@ pub struct DeclaredNames<'source> {
     name_by_function: HashMap<usize, &'source str>,
     functions: HashMap<(&'source str, &'source str), usize>,
     declared_at: HashMap<&'source str, Vec<usize>>,
-    own_type_fields: HashMap<&'source str, HashSet<&'source str>>,
+    own_type_fields: HashMap<&'source str, HashMap<&'source str, OwnKind>>,
     replacements: Reaches<'source>,
 }
 
@@ -120,15 +120,17 @@ impl<'source> DeclaredNames<'source> {
         let type_name = name.text();
         let fields = self.own_type_fields.entry(type_name).or_default();
         for field in kind.within().filter(|node| node.kind() == "field_declaration") {
-            let is_own = field.field("type").is_some_and(|declared_type| mentions_type_name(declared_type.text(), type_name));
-            if is_own {
-                fields.extend(field.children().filter(|child| child.kind() == "field_identifier").map(Place::text));
+            let Some(own_kind) = field.field("type").and_then(|declared_type| own_type_kind(declared_type.text(), type_name, TypeDialect::Go)) else {
+                continue;
+            };
+            for field_name in field.children().filter(|child| child.kind() == "field_identifier").map(Place::text) {
+                fields.insert(field_name, own_kind);
             }
         }
     }
 
-    pub fn is_own_type_field(&self, type_name: &str, field_name: &str) -> bool {
-        self.own_type_fields.get(type_name).is_some_and(|fields| fields.contains(field_name))
+    pub fn own_type_field_kind(&self, type_name: &str, field_name: &str) -> Option<OwnKind> {
+        self.own_type_fields.get(type_name)?.get(field_name).copied()
     }
 
     pub fn is_replaced_at(&self, name: &str, offset: usize) -> bool {

@@ -1,7 +1,8 @@
 use super::binding::{Binding, Holds};
 use super::number::is_plain_number;
 use crate::file_kind::FileKind;
-use crate::source::syntax::Place;
+use crate::source::syntax::{Place, SyntaxTree};
+use std::collections::HashSet;
 
 const PARAMETER_LISTS: [&str; 2] = ["parameters", "lambda_parameters"];
 const MAX_TARGET_PARTS: usize = 32;
@@ -147,6 +148,40 @@ fn is_in_a_derived_class(member: Place) -> bool {
     class.is_some_and(|owner| owner.field("superclasses").is_some())
 }
 
+fn base_type_name(base: Place<'_>) -> &str {
+    let target = if base.kind() == "subscript" { base.field("value").unwrap_or(base) } else { base };
+    target.text().trim()
+}
+
+fn class_inherits_typed_dict(class_node: Place<'_>, typed_dicts: &HashSet<&str>) -> bool {
+    let Some(supers) = class_node.field("superclasses") else {
+        return false;
+    };
+    supers.children().filter(|child| child.is_named() && child.kind() != "keyword_argument").any(|base| {
+        let name = base_type_name(base);
+        name == "TypedDict" || name.ends_with(".TypedDict") || typed_dicts.contains(name)
+    })
+}
+
+fn collect_typed_dict_starts(tree: &SyntaxTree<'_>) -> HashSet<usize> {
+    let mut typed_dict_names = HashSet::new();
+    let mut typed_dict_starts = HashSet::new();
+    for place in tree.places().filter(|node| node.kind() == "class_definition") {
+        if class_inherits_typed_dict(place, &typed_dict_names) {
+            typed_dict_starts.insert(place.start());
+            if let Some(name) = place.field("name") {
+                typed_dict_names.insert(name.text());
+            }
+        }
+    }
+    typed_dict_starts
+}
+
+fn is_in_a_typed_dict(assignment: Place<'_>, typed_dict_starts: &HashSet<usize>) -> bool {
+    let class = assignment.parent().filter(|parent| parent.kind() == "expression_statement").and_then(Place::parent).and_then(Place::parent).filter(|owner| owner.kind() == "class_definition");
+    class.is_some_and(|owner| typed_dict_starts.contains(&owner.start()))
+}
+
 fn is_in_meta_class(assignment: Place) -> bool {
     let class = assignment.parent().filter(|parent| parent.kind() == "expression_statement").and_then(Place::parent).and_then(Place::parent).filter(|owner| owner.kind() == "class_definition");
     class.and_then(|owner| owner.field("name")).is_some_and(|name| name.text() == "Meta")
@@ -201,8 +236,11 @@ fn is_enumerate_counter(name: Place, target: Place, holder: Place) -> bool {
     is_enumerate && target.children().find(|child| child.is_named()) == Some(name)
 }
 
-fn assigned<'source>(name: Place<'source>, target: Place<'source>, holder: Place<'source>) -> Option<Binding<'source>> {
+fn assigned<'source>(name: Place<'source>, target: Place<'source>, holder: Place<'source>, typed_dict_starts: &HashSet<usize>) -> Option<Binding<'source>> {
     if !target.is_field("left") || (holder.kind() == "assignment" && is_type_var_assignment(name, holder)) {
+        return None;
+    }
+    if holder.kind() == "assignment" && is_in_a_typed_dict(holder, typed_dict_starts) {
         return None;
     }
     let is_loop = LOOPS.contains(&holder.kind());
@@ -219,7 +257,7 @@ fn is_parameter(place: Place) -> bool {
     place.parent().is_some_and(|parent| PARAMETER_LISTS.contains(&parent.kind()) || (parent.kind() == "typed_parameter" && !place.is_field("type")))
 }
 
-fn climb_destructure<'source>(name: Place<'source>) -> Option<Binding<'source>> {
+fn climb_destructure<'source>(name: Place<'source>, typed_dict_starts: &HashSet<usize>) -> Option<Binding<'source>> {
     let mut current = name;
     for _ in 0..8 {
         let parent = current.parent()?;
@@ -228,7 +266,7 @@ fn climb_destructure<'source>(name: Place<'source>) -> Option<Binding<'source>> 
             continue;
         }
         if matches!(parent.kind(), "assignment" | "for_statement" | "for_in_clause") {
-            return assigned(name, current, parent);
+            return assigned(name, current, parent, typed_dict_starts);
         }
         return None;
     }
@@ -274,13 +312,13 @@ fn self_field_assignment<'source>(name: Place<'source>, attribute: Place<'source
     Some(Binding::of(name.text()).holding(held_by(assignment, name.text())))
 }
 
-pub fn binding_at(name: Place) -> Option<Binding> {
+fn binding_at<'source>(name: Place<'source>, typed_dict_starts: &HashSet<usize>) -> Option<Binding<'source>> {
     let holder = name.parent()?;
     let named = Binding::of(name.text());
     match holder.kind() {
-        "assignment" | "for_statement" | "for_in_clause" => assigned(name, name, holder),
+        "assignment" | "for_statement" | "for_in_clause" => assigned(name, name, holder, typed_dict_starts),
         "attribute" => self_field_assignment(name, holder),
-        kind if DESTRUCTURE_PATTERNS.contains(&kind) => climb_destructure(name).or_else(|| match_capture(name, holder)),
+        kind if DESTRUCTURE_PATTERNS.contains(&kind) => climb_destructure(name, typed_dict_starts).or_else(|| match_capture(name, holder)),
         "typed_parameter" if !name.is_field("type") => Some(named.holding(held_by(holder, name.text()))),
         "typed_default_parameter" | "default_parameter" if name.is_field("name") => Some(named.holding(held_by(holder, name.text()))),
         "list_splat_pattern" | "dictionary_splat_pattern" => is_parameter(holder).then_some(named),
@@ -291,4 +329,9 @@ pub fn binding_at(name: Place) -> Option<Binding> {
         "dotted_name" | "case_pattern" | "union_pattern" | "splat_pattern" | "as_pattern" | "keyword_pattern" | "class_pattern" => match_capture(name, holder),
         _ => None,
     }
+}
+
+pub fn offsets_in<'tree>(tree: &'tree SyntaxTree<'tree>, is_refused: fn(&Binding<'tree>) -> bool) -> Vec<usize> {
+    let typed_dict_starts = collect_typed_dict_starts(tree);
+    tree.places().filter(|place| place.kind() == "identifier" && binding_at(*place, &typed_dict_starts).is_some_and(|known| is_refused(&known))).map(Place::start).collect()
 }

@@ -12,7 +12,6 @@ use crate::language::Language::{Dart, Python, Rust, Tsx, TypeScript};
 use crate::rule::{Check, Counted, Counting, Rule, Stage};
 use binding::Binding;
 
-const SCRIPT_NAMES: &[&str] = &["identifier", "property_identifier", "private_property_identifier"];
 const RUST_NAMES: &[&str] = &["identifier", "field_identifier"];
 
 pub const VAGUE_NAMES: Rule = Rule {
@@ -25,8 +24,8 @@ pub const VAGUE_NAMES: Rule = Rule {
     instead: "name what the value is in domain words, written out in full (parsedInvoice, error, previousEntry); \
               i and j pass only as for-loop counters, _ as a discard, and destructured names keep their source's words",
     checks: &[
-        Check::Nodes { languages: &[TypeScript, Tsx], node_kinds: SCRIPT_NAMES, counts: |name| holds(typescript::binding_at(name), Binding::is_vague) },
-        Check::Nodes { languages: &[Python], node_kinds: &["identifier"], counts: |name| holds(python::binding_at(name), Binding::is_vague) },
+        Check::Tree { languages: &[TypeScript, Tsx], offsets: |tree| typescript::offsets_in(tree, Binding::is_vague) },
+        Check::Tree { languages: &[Python], offsets: |tree| python::offsets_in(tree, Binding::is_vague) },
         Check::Nodes { languages: &[Rust], node_kinds: RUST_NAMES, counts: |name| holds(rust::binding_at(name), Binding::is_vague) },
         Check::Text { languages: &[Dart], offsets: |masked| dart::offsets_of(masked, |binding| binding.is_vague()) },
     ],
@@ -43,8 +42,8 @@ pub const BOOLEAN_NAMES: Rule = Rule {
     why: "a condition reads as a sentence only when the name says what is true",
     instead: "start the name with is, has, can or should (isSettled, has_owner), or with a verb that states the fact (crossesPage)",
     checks: &[
-        Check::Nodes { languages: &[TypeScript, Tsx], node_kinds: SCRIPT_NAMES, counts: |name| holds(typescript::binding_at(name), Binding::hides_its_truth) },
-        Check::Nodes { languages: &[Python], node_kinds: &["identifier"], counts: |name| holds(python::binding_at(name), Binding::hides_its_truth) },
+        Check::Tree { languages: &[TypeScript, Tsx], offsets: |tree| typescript::offsets_in(tree, Binding::hides_its_truth) },
+        Check::Tree { languages: &[Python], offsets: |tree| python::offsets_in(tree, Binding::hides_its_truth) },
         Check::Nodes { languages: &[Rust], node_kinds: RUST_NAMES, counts: |name| holds(rust::binding_at(name), Binding::hides_its_truth) },
         Check::Text { languages: &[Dart], offsets: |masked| dart::offsets_of(masked, |binding| binding.hides_its_truth()) },
     ],
@@ -61,8 +60,8 @@ pub const DURATION_NAMES: Rule = Rule {
     why: "a caller who guesses seconds for milliseconds is wrong by a thousand, and nothing fails",
     instead: "end the name in its unit (timeoutMs, delay_seconds)",
     checks: &[
-        Check::Nodes { languages: &[TypeScript, Tsx], node_kinds: SCRIPT_NAMES, counts: |name| holds(typescript::binding_at(name), Binding::hides_its_unit) },
-        Check::Nodes { languages: &[Python], node_kinds: &["identifier"], counts: |name| holds(python::binding_at(name), Binding::hides_its_unit) },
+        Check::Tree { languages: &[TypeScript, Tsx], offsets: |tree| typescript::offsets_in(tree, Binding::hides_its_unit) },
+        Check::Tree { languages: &[Python], offsets: |tree| python::offsets_in(tree, Binding::hides_its_unit) },
         Check::Nodes { languages: &[Rust], node_kinds: RUST_NAMES, counts: |name| holds(rust::binding_at(name), Binding::hides_its_unit) },
         Check::Text { languages: &[Dart], offsets: |masked| dart::offsets_of(masked, |binding| binding.hides_its_unit()) },
     ],

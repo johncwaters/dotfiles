@@ -1,5 +1,6 @@
 use super::cycles::{Call, reports_of_cycles};
-use super::script_names::{DeclaredNames, Receiver, is_class_member, is_function, mentions_type_name, names_bound_by};
+use super::own_type::{OwnKind, TypeDialect, own_type_kind};
+use super::script_names::{DeclaredNames, Receiver, is_class_member, is_function, names_bound_by};
 use crate::call_target::Target;
 use crate::call_target::script::ScriptTargets;
 use crate::rule::Report;
@@ -7,7 +8,6 @@ use crate::source::syntax::{Place, SyntaxTree};
 use std::collections::{HashMap, HashSet};
 
 const ITERATING_CALLS: [&str; 10] = ["forEach", "map", "flatMap", "filter", "some", "every", "find", "findIndex", "reduce", "reduceRight"];
-const TREE_LINK_NAMES: [&str; 15] = ["left", "right", "next", "prev", "previous", "parent", "child", "children", "neighbor", "neighbors", "neighbour", "neighbours", "sibling", "siblings", "subnodes"];
 
 struct OpenFrame<'source> {
     end: usize,
@@ -23,20 +23,21 @@ struct OpenFrames<'source> {
     frames: Vec<OpenFrame<'source>>,
     functions_by_name: HashMap<&'source str, Vec<Option<usize>>>,
     parameter_counts: HashMap<&'source str, usize>,
-    same_type_counts: HashMap<&'source str, usize>,
+    same_type_vars: HashMap<&'source str, Vec<OwnKind>>,
     receivers: Vec<Option<Receiver>>,
     callers: Vec<Option<usize>>,
+}
+
+enum ScriptStep<'source> {
+    Field(&'source str),
+    Index,
 }
 
 fn unwrap_receiver(place: Place<'_>) -> Place<'_> {
     let mut current = place;
     for _ in 0..8 {
-        let next = match current.kind() {
-            "parenthesized_expression" | "non_null_expression" | "as_expression" | "satisfies_expression" => current.children().find(|child| child.is_named()),
-            "subscript_expression" => current.field("object"),
-            _ => None,
-        };
-        let Some(inner) = next else {
+        let is_wrap = matches!(current.kind(), "parenthesized_expression" | "non_null_expression" | "as_expression" | "satisfies_expression");
+        let Some(inner) = is_wrap.then(|| current.children().find(|child| child.is_named())).flatten() else {
             break;
         };
         current = inner;
@@ -44,15 +45,18 @@ fn unwrap_receiver(place: Place<'_>) -> Place<'_> {
     current
 }
 
-fn typed_own_parameters<'source>(frame: Place<'source>, class_name: &'source str) -> Vec<&'source str> {
+fn typed_own_parameters<'source>(frame: Place<'source>, class_name: &'source str) -> Vec<(&'source str, OwnKind)> {
     let Some(params) = frame.field("parameters") else {
         return Vec::new();
     };
     params
         .children()
         .filter(|child| child.is_named())
-        .filter(|child| child.field("type").is_some_and(|kind| mentions_type_name(kind.text(), class_name)))
-        .filter_map(|child| child.field("pattern").filter(|pattern| pattern.kind() == "identifier").map(Place::text))
+        .filter_map(|child| {
+            let kind = child.field("type").and_then(|annotation| own_type_kind(annotation.text(), class_name, TypeDialect::Script))?;
+            let pattern = child.field("pattern").filter(|pattern| pattern.kind() == "identifier")?;
+            Some((pattern.text(), kind))
+        })
         .collect()
 }
 
@@ -66,7 +70,7 @@ impl<'source> OpenFrames<'source> {
                 self.parameter_counts.entry(name).and_modify(|open_count| *open_count -= 1);
             }
             for name in ended.same_type_vars {
-                self.same_type_counts.entry(name).and_modify(|open_count| *open_count -= 1);
+                self.same_type_vars.get_mut(name).and_then(Vec::pop);
             }
             self.receivers.truncate(self.receivers.len() - usize::from(ended.binds_this));
             self.callers.truncate(self.callers.len() - usize::from(ended.is_caller));
@@ -77,11 +81,15 @@ impl<'source> OpenFrames<'source> {
         self.functions_by_name.entry(name).or_default().push(function);
     }
 
-    fn mark_same_type(&mut self, name: &'source str) {
-        *self.same_type_counts.entry(name).or_default() += 1;
+    fn mark_same_type(&mut self, name: &'source str, kind: OwnKind) {
+        self.same_type_vars.entry(name).or_default().push(kind);
         if let Some(frame) = self.frames.last_mut() {
             frame.same_type_vars.push(name);
         }
+    }
+
+    fn own_var_kind(&self, name: &str) -> Option<OwnKind> {
+        self.same_type_vars.get(name)?.last().copied()
     }
 
     fn current_receiver(&self) -> Option<Receiver> {
@@ -108,9 +116,11 @@ impl<'source> OpenFrames<'source> {
         if binds_this {
             self.receivers.push(declared.receiver_of_frame(frame.id()));
         }
-        let same_type_vars = self.current_receiver().and_then(|receiver| declared.class_name_of(receiver)).map(|class_name| typed_own_parameters(frame, class_name)).unwrap_or_default();
-        for name in &same_type_vars {
-            *self.same_type_counts.entry(name).or_default() += 1;
+        let own_params = self.current_receiver().and_then(|receiver| declared.class_name_of(receiver)).map(|class_name| typed_own_parameters(frame, class_name)).unwrap_or_default();
+        let mut same_type_vars = Vec::with_capacity(own_params.len());
+        for (name, kind) in own_params {
+            self.same_type_vars.entry(name).or_default().push(kind);
+            same_type_vars.push(name);
         }
         let caller = declared.name_of(frame.id()).map(|_| frame.id());
         let is_caller = caller.is_some() || declared.is_deferred(frame.id());
@@ -120,29 +130,52 @@ impl<'source> OpenFrames<'source> {
         self.frames.push(OpenFrame { end: frame.range().end, names, parameters, same_type_vars, binds_this, is_caller });
     }
 
-    fn own_field_base<'a>(&self, member: Place<'a>, receiver: Receiver, declared: &DeclaredNames<'source>) -> Option<Place<'a>> {
-        let property = member.field("property")?.text();
-        (declared.is_own_type_field(receiver, property) || TREE_LINK_NAMES.contains(&property)).then(|| member.field("object")).flatten()
+    fn script_expr_step(current: Place<'source>) -> Option<(Option<ScriptStep<'source>>, Place<'source>)> {
+        match current.kind() {
+            "subscript_expression" => Some((Some(ScriptStep::Index), unwrap_receiver(current.field("object")?))),
+            "member_expression" => Some((Some(ScriptStep::Field(current.field("property")?.text())), unwrap_receiver(current.field("object")?))),
+            "call_expression" => {
+                let callee = current.field("function").filter(|node| node.kind() == "member_expression")?;
+                let property = callee.field("property")?.text();
+                let object = callee.field("object")?;
+                if object.text() == "Object" && property == "values" {
+                    let first_arg = current.field("arguments").and_then(|args| args.children().find(|child| child.is_named()))?;
+                    return Some((None, unwrap_receiver(first_arg)));
+                }
+                if property == "values" {
+                    return Some((None, unwrap_receiver(object)));
+                }
+                (property == "get").then(|| (Some(ScriptStep::Index), unwrap_receiver(object)))
+            }
+            _ => None,
+        }
     }
 
-    fn is_own_type_expression(&self, expression: Place<'source>, declared: &DeclaredNames<'source>) -> bool {
-        let Some(receiver) = self.current_receiver() else {
-            return false;
-        };
+    fn own_expr_kind(&self, expression: Place<'source>, declared: &DeclaredNames<'source>) -> Option<OwnKind> {
+        let receiver = self.current_receiver()?;
         let mut current = unwrap_receiver(expression);
+        let mut steps = Vec::new();
         for _ in 0..8 {
-            if current.kind() == "this" {
-                return true;
-            }
-            if current.kind() == "identifier" {
-                return self.same_type_counts.get(current.text()).is_some_and(|count| *count > 0);
-            }
-            let Some(base) = (current.kind() == "member_expression").then(|| self.own_field_base(current, receiver, declared)).flatten() else {
-                return false;
+            let Some((step, next)) = Self::script_expr_step(current) else {
+                break;
             };
-            current = unwrap_receiver(base);
+            steps.extend(step);
+            current = next;
         }
-        false
+        let mut kind = match current.kind() {
+            "this" => OwnKind::Direct,
+            "identifier" => self.own_var_kind(current.text())?,
+            "new_expression" if current.field("constructor").map(Place::text) == declared.class_name_of(receiver) => OwnKind::Direct,
+            _ => return None,
+        };
+        for step in steps.into_iter().rev() {
+            kind = match (kind, step) {
+                (OwnKind::Direct, ScriptStep::Field(property)) => declared.own_type_field_kind(receiver, property)?,
+                (OwnKind::Collection, ScriptStep::Index) => OwnKind::Direct,
+                _ => return None,
+            };
+        }
+        Some(kind)
     }
 
     fn record_local_own_type(&mut self, place: Place<'source>, declared: &DeclaredNames<'source>) {
@@ -154,16 +187,15 @@ impl<'source> OpenFrames<'source> {
             let Some(name) = place.field("name").filter(|node| node.kind() == "identifier") else {
                 return;
             };
-            let has_own_type = class_name.is_some_and(|known| place.field("type").is_some_and(|kind| mentions_type_name(kind.text(), known)));
-            let holds_own_value = place.field("value").is_some_and(|value| self.is_own_type_expression(value, declared));
-            if has_own_type || holds_own_value {
-                self.mark_same_type(name.text());
+            let annotated = class_name.and_then(|known| place.field("type").and_then(|kind| own_type_kind(kind.text(), known, TypeDialect::Script)));
+            if let Some(kind) = annotated.or_else(|| place.field("value").and_then(|value| self.own_expr_kind(value, declared))) {
+                self.mark_same_type(name.text(), kind);
             }
             return;
         }
-        if place.kind() == "for_in_statement" && place.field("right").is_some_and(|iterable| self.is_own_type_expression(iterable, declared)) {
+        if place.kind() == "for_in_statement" && place.field("right").and_then(|iterable| self.own_expr_kind(iterable, declared)) == Some(OwnKind::Collection) {
             for name in names_bound_by(place.field("left")) {
-                self.mark_same_type(name);
+                self.mark_same_type(name, OwnKind::Direct);
             }
         }
     }
@@ -173,7 +205,7 @@ impl<'source> OpenFrames<'source> {
             return;
         };
         let property = callee.field("property").map(Place::text).unwrap_or_default();
-        if !ITERATING_CALLS.contains(&property) || !callee.field("object").is_some_and(|base| self.is_own_type_expression(base, declared)) {
+        if !ITERATING_CALLS.contains(&property) || callee.field("object").and_then(|base| self.own_expr_kind(base, declared)) != Some(OwnKind::Collection) {
             return;
         }
         let Some(callback) = call.field("arguments").and_then(|args| args.children().find(|child| child.is_named())).filter(|node| is_function(*node)) else {
@@ -181,7 +213,7 @@ impl<'source> OpenFrames<'source> {
         };
         let index = usize::from(matches!(property, "reduce" | "reduceRight"));
         if let Some(name) = names_bound_by(callback.field("parameters").or_else(|| callback.field("parameter"))).get(index).copied() {
-            self.mark_same_type(name);
+            self.mark_same_type(name, OwnKind::Direct);
         }
     }
 
@@ -190,14 +222,12 @@ impl<'source> OpenFrames<'source> {
     }
 
     fn receiver_named(&self, object: Place<'source>, declared: &DeclaredNames<'source>) -> Option<Receiver> {
-        let node = unwrap_receiver(object);
-        match node.kind() {
-            "this" => self.current_receiver(),
-            "identifier" if self.same_type_counts.get(node.text()).is_some_and(|count| *count > 0) => self.current_receiver(),
-            "identifier" if self.parameter_counts.get(node.text()).is_none_or(|open_count| *open_count == 0) => declared.receiver_named(node.text()),
-            "member_expression" if self.is_own_type_expression(node, declared) => self.current_receiver(),
-            _ => None,
+        if self.own_expr_kind(object, declared) == Some(OwnKind::Direct) {
+            return self.current_receiver();
         }
+        let node = unwrap_receiver(object);
+        let is_named = node.kind() == "identifier" && self.parameter_counts.get(node.text()).is_none_or(|open_count| *open_count == 0);
+        is_named.then(|| declared.receiver_named(node.text())).flatten()
     }
 
     fn target_of(&self, callee: Place<'source>, declared: &DeclaredNames<'source>) -> Option<usize> {

@@ -156,6 +156,38 @@ fn collect_function_params(function: Place<'_>, bindings: &mut HashMap<String, V
     }
 }
 
+fn script_mutation_at(place: Place<'_>) -> Option<(String, usize)> {
+    match place.kind() {
+        "augmented_assignment_expression" => {
+            let (left, right) = (place.field("left").filter(|node| node.kind() == "identifier")?, place.field("right")?);
+            let op = place.operator().unwrap_or_default();
+            (!super::other_trees::is_noop_aug_assign(op, right.text())).then(|| (left.text().to_owned(), place.start()))
+        }
+        "update_expression" => place.field("argument").filter(|node| node.kind() == "identifier").map(|arg| (arg.text().to_owned(), place.start())),
+        "assignment_expression" => {
+            let (left, right) = (place.field("left").filter(|node| node.kind() == "identifier")?, place.field("right")?);
+            let mentions_self = right.text().len() <= 160 && right.within().any(|node| node.kind() == "identifier" && node.text() == left.text());
+            (mentions_self && !super::other_trees::is_noop_self_assign(left.text(), right.text())).then(|| (left.text().to_owned(), place.start()))
+        }
+        _ => None,
+    }
+}
+
+fn invalidate_script_binding(bindings: &mut HashMap<String, Vec<ScopedConstant>>, name: &str, offset: usize) {
+    let Some(entries) = bindings.get_mut(name) else {
+        return;
+    };
+    let target = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.scope.start <= offset && offset < entry.scope.end)
+        .min_by_key(|(index, entry)| (entry.scope.end - entry.scope.start, std::cmp::Reverse(*index)))
+        .map(|(index, _)| index);
+    if let Some(index) = target {
+        entries[index].is_constant = false;
+    }
+}
+
 fn record_declarator_constant(place: Place<'_>, bindings: &mut HashMap<String, Vec<ScopedConstant>>, members: &mut HashSet<String>) {
     let (Some(pattern), Some(value)) = (place.field("name"), place.field("value")) else {
         return;
@@ -167,33 +199,35 @@ fn record_declarator_constant(place: Place<'_>, bindings: &mut HashMap<String, V
     if inner.kind() == "object" {
         collect_object_constants(pattern.text(), inner, bindings, place.start(), members);
     }
-    if is_constant_duration_expression(inner, bindings, place.start()) {
-        push_scoped_constant(bindings, enclosing_binding_scope(place), pattern.text().to_owned(), true);
-    }
+    let is_constant = is_constant_duration_expression(inner, bindings, place.start());
+    push_scoped_constant(bindings, enclosing_binding_scope(place), pattern.text().to_owned(), is_constant);
 }
 
 fn collect_constants(tree: &SyntaxTree) -> ScriptConstants {
     let mut bindings: HashMap<String, Vec<ScopedConstant>> = HashMap::new();
     let mut member_constants = HashSet::new();
-    let mut reassigned = HashSet::new();
+    let mut invalidations: Vec<(String, usize)> = Vec::new();
     for place in tree.places() {
+        if let Some(mutation) = script_mutation_at(place) {
+            invalidations.push(mutation);
+            continue;
+        }
         if place.kind() == "variable_declarator" {
             record_declarator_constant(place, &mut bindings, &mut member_constants);
         }
-        if place.kind() == "assignment_expression" {
-            let left = place.field("left").filter(|node| node.kind() == "identifier");
-            if let Some(target) = left.filter(|_| !place.field("right").is_some_and(|right| is_constant_duration_expression(right, &bindings, place.start()))) {
-                reassigned.insert(target.text().to_owned());
-            }
+        if place.kind() == "assignment_expression"
+            && let (Some(left), Some(right)) = (place.field("left").filter(|node| node.kind() == "identifier"), place.field("right"))
+            && !super::other_trees::is_noop_self_assign(left.text(), right.text())
+            && !is_constant_duration_expression(right, &bindings, place.start())
+        {
+            invalidations.push((left.text().to_owned(), place.start()));
         }
         if matches!(place.kind(), "function_declaration" | "generator_function_declaration" | "function_expression" | "generator_function" | "arrow_function" | "method_definition") {
             collect_function_params(place, &mut bindings);
         }
     }
-    for name in reassigned {
-        if let Some(entries) = bindings.get_mut(&name) {
-            entries.retain(|entry| !entry.is_constant);
-        }
+    for (name, offset) in invalidations {
+        invalidate_script_binding(&mut bindings, &name, offset);
     }
     ScriptConstants { bindings, member_constants }
 }

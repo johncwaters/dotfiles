@@ -10,6 +10,7 @@
   },
   "settings": {
     "lint.flake8-bandit.check-typed-exception": true,
-    "lint.flake8-builtins.ignorelist": ["id"]
+    "lint.flake8-builtins.ignorelist": ["id"],
+    "lint.ignore": ["B009", "B010", "B013", "B024", "B027", "B028", "B043", "B903", "E401", "E402", "E701", "E702", "E703", "E713", "E714", "E731", "E741", "E742", "E743"]
   }
 }

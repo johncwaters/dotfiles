@@ -25,6 +25,7 @@ pub struct RustTargets<'tree> {
 enum RustBinding {
     Resolved(Target),
     Fields(HashMap<String, Target>),
+    LocalOwner,
     Dynamic,
 }
 
@@ -260,6 +261,23 @@ impl RustState {
 
     fn resolve_path_segments(&self, segments: &[String]) -> Option<Target> {
         let first = segments.first()?;
+        if first == "Self" && segments.len() == 2 {
+            let owner_id = self.impls.last().map_or(0, |(id, _)| *id);
+            return Some(Target::OwnMethod { owner_id, name: segments[1].clone() });
+        }
+        if first == "self" && segments.len() >= 2 {
+            if let Some(RustBinding::Resolved(bound)) = self.lookup(&segments[1]) {
+                let mut combined: Vec<String> = bound.full_segments().into_iter().map(str::to_owned).collect();
+                combined.extend(segments.iter().skip(2).cloned());
+                return Some(target_from_path(combined));
+            }
+            if segments.len() == 2 {
+                return Some(Target::OwnMethod { owner_id: 0, name: segments[1].clone() });
+            }
+        }
+        if segments.len() == 2 && matches!(self.lookup(first), Some(RustBinding::LocalOwner)) {
+            return Some(Target::OwnMethod { owner_id: 0, name: segments[1].clone() });
+        }
         if let Some(RustBinding::Resolved(base)) = self.lookup(first) {
             let mut combined: Vec<String> = base.full_segments().into_iter().map(str::to_owned).collect();
             combined.extend(segments.iter().skip(1).cloned());
@@ -364,13 +382,21 @@ impl RustState {
         }
     }
 
-    fn hoist_functions_in(&mut self, container: Place<'_>) {
+    fn hoist_items_in(&mut self, container: Place<'_>) {
         if container.parent().is_some_and(|parent| matches!(parent.kind(), "impl_item" | "trait_item")) {
             return;
         }
-        for child in container.children().filter(|node| node.kind() == "function_item") {
-            if let Some(name) = child.field("name") {
+        for child in container.children() {
+            if child.kind() == "function_item"
+                && let Some(name) = child.field("name")
+            {
                 self.bind(name.text().to_owned(), RustBinding::Resolved(Target::LocalFunction { id: child.id(), name: name.text().to_owned() }));
+                continue;
+            }
+            if matches!(child.kind(), "struct_item" | "enum_item" | "union_item" | "trait_item" | "type_item" | "mod_item")
+                && let Some(name) = child.field("name")
+            {
+                self.bind(name.text().to_owned(), RustBinding::LocalOwner);
             }
         }
     }
@@ -383,11 +409,11 @@ impl RustState {
         if matches!(place.kind(), "source_file" | "mod_item" | "block" | "function_item" | "for_expression" | "closure_expression") {
             self.scopes.push(OpenScope { end: place.range().end, names: Vec::new() });
             if matches!(place.kind(), "source_file" | "block") {
-                self.hoist_functions_in(place);
+                self.hoist_items_in(place);
             }
         }
         if place.kind() == "declaration_list" {
-            self.hoist_functions_in(place);
+            self.hoist_items_in(place);
         }
         if place.kind() == "impl_item" {
             self.impls.push((place.id(), place.range().end));

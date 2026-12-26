@@ -73,15 +73,28 @@ pub fn named_arguments(arguments: Place<'_>) -> Vec<Place<'_>> {
 }
 
 pub fn parameter_names_of(function: Place<'_>) -> Vec<String> {
-    parameter_specs_of(function).into_iter().map(|(name, _)| name).collect()
+    parameter_specs_of(function).into_iter().map(|(name, _, _)| name).collect()
 }
 
-pub fn parameter_specs_of(function: Place<'_>) -> Vec<(String, Option<String>)> {
+fn find_type_query<'tree>(node: Place<'tree>) -> Option<Place<'tree>> {
+    let mut pending = vec![node];
+    for _ in 0..MAX_STEPS {
+        let current = pending.pop()?;
+        match current.kind() {
+            "type_query" => return current.children().find(|part| part.is_named()),
+            "parenthesized_type" | "union_type" => pending.extend(current.children().filter(|part| part.is_named())),
+            _ => {}
+        }
+    }
+    None
+}
+
+pub fn parameter_specs_of(function: Place<'_>) -> Vec<(String, Option<String>, bool)> {
     let Some(params) = function.field("parameters").or_else(|| function.field("parameter")) else {
         return Vec::new();
     };
     if params.kind() == "identifier" {
-        return vec![(params.text().to_owned(), None)];
+        return vec![(params.text().to_owned(), None, false)];
     }
     params
         .children()
@@ -91,8 +104,11 @@ pub fn parameter_specs_of(function: Place<'_>) -> Vec<(String, Option<String>)> 
             if pattern.kind() != "identifier" {
                 return None;
             }
-            let type_name = child.field("type").and_then(|annotation| annotation.children().find(|part| part.is_named())).map(|known| known.text().to_owned());
-            Some((pattern.text().to_owned(), type_name))
+            let type_node = child.field("type").and_then(|annotation| annotation.children().find(|part| part.is_named()));
+            let typeof_target = type_node.and_then(find_type_query);
+            let is_typeof = typeof_target.is_some();
+            let type_name = typeof_target.or(type_node).map(|known| known.text().to_owned());
+            Some((pattern.text().to_owned(), type_name, is_typeof))
         })
         .collect()
 }
@@ -236,6 +252,22 @@ impl ScriptState {
         Some((*args.first()?, self.eval_string(*args.get(1)?)?))
     }
 
+    fn object_assign_source<'tree>(&self, call: Place<'tree>) -> Option<Place<'tree>> {
+        let callee = unwrap_transparent(call.field("function")?);
+        let is_assign = callee.kind() == "member_expression"
+            && callee.field("object").map(unwrap_transparent).is_some_and(|node| node.text() == "Object")
+            && callee.field("property").is_some_and(|prop| prop.text() == "assign");
+        let args = is_assign.then(|| call.field("arguments").map(named_arguments)).flatten()?;
+        if args.len() < 2 {
+            return None;
+        }
+        let is_plain_object = |node: Place<'_>| {
+            let inner = unwrap_transparent(node);
+            inner.kind() == "object" && !inner.children().any(|child| child.kind() == "spread_element")
+        };
+        args[1..].iter().copied().rev().find(|arg| !is_plain_object(*arg)).or_else(|| args.last().copied())
+    }
+
     fn step_back_call<'tree>(&self, call: Place<'tree>, steps: &mut Vec<ResolveStep>) -> Option<Place<'tree>> {
         if let Some(inner) = self.promisify_argument(call) {
             steps.push(ResolveStep::Promisify);
@@ -244,6 +276,9 @@ impl ScriptState {
         if let Some((receiver, key)) = self.reflect_get(call) {
             steps.push(ResolveStep::Member(key));
             return Some(receiver);
+        }
+        if let Some(source) = self.object_assign_source(call) {
+            return Some(source);
         }
         let callee = unwrap_transparent(call.field("function")?);
         (callee.kind() == "member_expression" && callee.field("property").is_some_and(|prop| prop.text() == "bind")).then(|| callee.field("object")).flatten()
@@ -262,6 +297,10 @@ impl ScriptState {
             "call_expression" => self.step_back_call(current, steps),
             _ => None,
         }
+    }
+
+    pub fn resolve_typeof_binding(&self, name: &str) -> ScriptBinding {
+        self.resolve_identifier(name).unwrap_or(ScriptBinding::Dynamic)
     }
 
     fn resolve_identifier(&self, name: &str) -> Option<ScriptBinding> {
@@ -292,11 +331,21 @@ impl ScriptState {
         })
     }
 
+    pub fn object_spread_binding(&self, object: Place<'_>) -> Option<ScriptBinding> {
+        let spreads: Vec<Place<'_>> = object.children().filter(|child| child.kind() == "spread_element").filter_map(|spread| spread.children().find(|part| part.is_named())).collect();
+        spreads.into_iter().rev().find_map(|expr| self.resolve_binding(expr).filter(|binding| matches!(binding, ScriptBinding::Resolved(_) | ScriptBinding::GlobalRoot | ScriptBinding::Properties(_))))
+    }
+
     fn step_into_object<'tree>(&self, object: Place<'tree>, steps: &mut Vec<ResolveStep>) -> ObjectLookup<'tree> {
         let Some(ResolveStep::Member(member)) = steps.pop() else {
             return ObjectLookup::Missing;
         };
         let Some(value) = self.object_member_place(object, &member) else {
+            let spread_expr = object.children().filter(|child| child.kind() == "spread_element").filter_map(|spread| spread.children().find(|part| part.is_named())).last();
+            if let Some(spread_expr) = spread_expr {
+                steps.push(ResolveStep::Member(member));
+                return ObjectLookup::Expression(spread_expr);
+            }
             return ObjectLookup::Own(Target::OwnMethod { owner_id: object.id(), name: member });
         };
         if FUNCTION_KINDS.contains(&unwrap_transparent(value).kind()) {
