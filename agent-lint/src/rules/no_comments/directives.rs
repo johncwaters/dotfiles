@@ -45,12 +45,13 @@ const fn command(languages: &'static [Language], source: &'static str) -> Direct
     Directive { languages, pattern: Pattern::new(source), may_hold_prose: true }
 }
 
-static DIRECTIVES: [Directive; 41] = [
+static DIRECTIVES: [Directive; 42] = [
     directive(EVERY_LANGUAGE, r#"^///[ \t]*<(?:reference|amd-module)(?:[ \t]+(?:path|types|lib|name|resolution-mode|no-default-lib|preserve)="[^"\s]*")+[ \t]*/>$"#),
     directive(EVERY_LANGUAGE, r"^// ?@ts-check$"),
     directive(EVERY_LANGUAGE, r"^/\*[ \t]*(?:[@#]__(?:PURE|NO_SIDE_EFFECTS)__|@vite-ignore)[ \t]*\*/$"),
     directive(EVERY_LANGUAGE, r"^#[ \t]*-\*- coding: [\w-]+ -\*-$"),
-    directive(EVERY_LANGUAGE, r"^#[ \t]*(?:shellcheck (?:source|shell|source-path)=\S+|yaml-language-server: \$schema=\S+)$"),
+    directive(EVERY_LANGUAGE, r"^#[ \t]*(?:shellcheck(?:[ \t]+(?:shell|source|source-path|external-sources|enable|extended-analysis)=\S+)+|yaml-language-server: \$schema=\S+)$"),
+    directive(&[Language::Python], r"^#[ \t]*isort:[ \t]*(?:skip(?:_file)?|off|on|split|dont-add-imports?)$"),
     directive(EVERY_LANGUAGE, r"^#cloud-config$"),
     directive(EVERY_LANGUAGE, r#"^#[ \t]*(?:renovate:(?:[ \t]+\w+=(?:"[^"]*"|\S+))+|:schema \S+)$"#),
     directive(EVERY_LANGUAGE, r"^(?://|#|<!--)[ \t]*x-release-please-(?:(?:start-)?(?:version|major|minor|patch|date|version-date)|end)(?:[ \t]*-->)?$"),

@@ -1,6 +1,6 @@
 use super::Linter;
 use super::programs::{biome_program, oxlint_script, program, program_without_a_shim, python, type_checker_script};
-use super::rule_data::{OXLINT_CONFIG_NAME, RuffRules, RuleData};
+use super::rule_data::{OXLINT_DEFAULTS_CONFIG_NAME, RuffRules, RuleData};
 use super::workspace::Workspace;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,13 +16,10 @@ pub enum Depth {
     WithTypes,
 }
 
-pub fn oxlint(config: &Path, has_default_rules: bool, depth: Depth) -> Option<Command> {
+pub fn oxlint(config: &Path, depth: Depth) -> Option<Command> {
     let node = program("node")?;
     let mut command = Command::new(&node);
     command.arg(oxlint_script(&node)?);
-    if has_default_rules {
-        command.args(["-D", "correctness"]);
-    }
     if depth == Depth::WithTypes {
         command.env("OXLINT_TSGOLINT_PATH", type_checker_script(&node)?).env("GOMEMLIMIT", TYPE_CHECKER_MEMORY).args(["--type-aware", "--type-check"]);
     }
@@ -66,12 +63,15 @@ pub fn repository_ruff(isolated_config_home: &Path) -> Option<Command> {
     Some(command)
 }
 
-pub fn ty(isolated_config_home: &Path, has_own_config: bool) -> Option<Command> {
+pub fn ty(isolated_config_home: &Path, has_own_config: bool, fallback_python: Option<&Path>) -> Option<Command> {
     let (ty, opening) = python_tool("ty")?;
     let mut command = Command::new(ty);
     command.env_remove("TY_CONFIG_FILE").env_remove("VIRTUAL_ENV").env_remove("CONDA_PREFIX").env("XDG_CONFIG_HOME", isolated_config_home).args(opening).arg("check");
     if !has_own_config {
         command.args(["--config-file", "/dev/null"]);
+    }
+    if let Some(python_path) = fallback_python {
+        command.arg("--python").arg(python_path);
     }
     command.args(["--ignore", "import-not-found", "--output-format=gitlab", "--"]);
     Some(command)
@@ -95,7 +95,7 @@ pub fn command_at_a_write(linter: Linter, workspace: &Workspace) -> Option<Comma
     let mut command = match linter {
         Linter::Oxlint => {
             rule_data.write_configs_to(workspace.folder()).ok()?;
-            oxlint(Path::new(OXLINT_CONFIG_NAME), true, Depth::OneFile)
+            oxlint(Path::new(OXLINT_DEFAULTS_CONFIG_NAME), Depth::OneFile)
         }
         Linter::Ruff => ruff(&rule_data.ruff, &rule_data.ruff.every_code()),
         Linter::PythonScopes => python_scopes(),
@@ -108,7 +108,7 @@ pub fn command_at_a_write(linter: Linter, workspace: &Workspace) -> Option<Comma
 
 pub fn missing_linters() -> Vec<&'static str> {
     let is_installed = |linter: &Linter| match linter {
-        Linter::Oxlint => oxlint(Path::new(""), true, Depth::WithTypes).is_some(),
+        Linter::Oxlint => oxlint(Path::new(""), Depth::WithTypes).is_some(),
         Linter::Biome => biome_program().is_some(),
         Linter::Ruff | Linter::RepositoryRuff => python_tool("ruff").is_some(),
         Linter::Ty => python_tool("ty").is_some(),

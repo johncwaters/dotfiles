@@ -2,43 +2,217 @@ use super::calls::{text_after, words_before};
 use crate::pattern::Pattern;
 use crate::source::masked::MaskedText;
 use crate::text::words_in;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 const MAX_LENGTH_BYTES: usize = 80;
-const WORDS_BEFORE_A_COMMAND: [&str; 9] = ["do", "then", "else", "if", "while", "until", "exec", "command", "time"];
+const MAX_SUBCOMMAND_BYTES: usize = 400;
+const SHELL_KEYWORDS: [&str; 10] = ["do", "then", "else", "if", "while", "until", "exec", "command", "time", "builtin"];
+const SIMPLE_WRAPPERS: [&str; 5] = ["nohup", "setsid", "env", "sudo", "stdbuf"];
+const FLAG_VALUE_WRAPPERS: [&str; 4] = ["nice", "ionice", "chrt", "taskset"];
 
-static ASSIGNMENT: Pattern = Pattern::new(r#"(?m)^[ \t]*(?:(?:readonly|local|declare -\w+)[ \t]+)?([A-Z_][A-Z0-9_]*)=(["']?\.?\d)?"#);
-static LENGTH: Pattern = Pattern::new(r#"^["']?(?:(\d*\.?\d+)[smhd]?|\$\{?([A-Z_][A-Z0-9_]*)\}?)["']?(?=[\s;&|)]|$)"#);
+static ASSIGNMENT: Pattern = Pattern::new(r#"(?m)^[ \t]*(?:(?:export|readonly|local|declare(?:[ \t]+-\w+)*)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|)\n#]{0,80})"#);
+static PURE_NUMBER: Pattern = Pattern::new(r#"^["']?\+?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[smhd]?["']?$"#);
+static VARIABLE_REFERENCE: Pattern = Pattern::new(r#"^["']?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?["']?$"#);
+static DEFAULT_NUMBER: Pattern = Pattern::new(r#"^["']?\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=](["']?\+?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[smhd]?["']?)\}["']?$"#);
+static ARITHMETIC_EXPRESSION: Pattern = Pattern::new(r#"^["']?\$\(\(([^()]{1,80})\)\)["']?$"#);
+static TOKEN: Pattern = Pattern::new(r"[A-Za-z_][A-Za-z0-9_]*|\d+");
+static LENGTH: Pattern = Pattern::new(r#"^([^\s;&|)]+)"#);
+static PATH_SLEEP: Pattern = Pattern::new(r"(?:/[A-Za-z0-9._-]+)+/sleep\b");
+static SUBSHELL_HEAD: Pattern = Pattern::new(r"\b(?:ba|da|z)?sh\b");
+static SUBSHELL_CALL: Pattern = Pattern::new(r#"^(?:ba|da|z)?sh[ \t]+(?:-[A-Za-z]+[ \t]+)*-[A-Za-z]*c[ \t]+(?:'([^'\n]{1,400})'|"([^"\n]{1,400})")"#);
+static READ_TIMEOUT: Pattern = Pattern::new(r"^read\b([^\n;&|]{0,160})");
+static READ_TIMEOUT_FLAG: Pattern = Pattern::new(r"(?:^|[ \t])-[A-Za-z]*t[ \t]*([^\s;&|)]+)");
+static TIMEOUT_IDLE: Pattern = Pattern::new(
+    r"^timeout\b[ \t]+(?:-[A-Za-z]+[ \t]+(?:\S+[ \t]+)?|--\S+[ \t]+)*([^\s;&|)]+)[ \t]+(?:tail[ \t]+-[A-Za-z]*f[ \t]+/dev/null|sleep[ \t]+inf(?:inity)?|cat[ \t]+/dev/zero|yes\b|pause\b)",
+);
 
-fn numeric_variables_in(text: &str) -> HashSet<&str> {
+fn is_nonzero_number(text: &str) -> bool {
+    if !PURE_NUMBER.matches(text) {
+        return false;
+    }
+    let mantissa = text.split(['e', 'E']).next().unwrap_or(text);
+    mantissa.bytes().any(|digit| (b'1'..=b'9').contains(&digit))
+}
+
+fn is_constant_arithmetic(expression: &str, numeric_variables: &HashSet<String>) -> bool {
+    let mut has_nonzero_digit = false;
+    let mut has_variable = false;
+    for found in TOKEN.ranges_in(expression) {
+        let token = &expression[found];
+        if token.bytes().all(|byte| byte.is_ascii_digit()) {
+            has_nonzero_digit |= token.bytes().any(|digit| (b'1'..=b'9').contains(&digit));
+            continue;
+        }
+        if !numeric_variables.contains(token) {
+            return false;
+        }
+        has_variable = true;
+    }
+    has_nonzero_digit || has_variable
+}
+
+fn numeric_variables_in(text: &str) -> HashSet<String> {
     let assignments = ASSIGNMENT.captures_in(text);
-    let mut names: HashSet<&str> = assignments.iter().map(|assignment| assignment.group(1)).collect();
-    for assignment in assignments.iter().filter(|assignment| assignment.group(2).is_empty()) {
-        names.remove(assignment.group(1));
+    let mut names = HashSet::new();
+    let mut tainted = HashSet::new();
+    for assignment in &assignments {
+        let (name, assigned) = (assignment.group(1), assignment.group(2));
+        if is_nonzero_number(assigned) {
+            names.insert(name.to_owned());
+            continue;
+        }
+        if ARITHMETIC_EXPRESSION.captures_in(assigned).first().is_some_and(|found| is_constant_arithmetic(found.group(1), &names)) {
+            names.insert(name.to_owned());
+            continue;
+        }
+        if VARIABLE_REFERENCE.captures_in(assigned).first().is_some_and(|found| names.contains(found.group(1))) {
+            names.insert(name.to_owned());
+            continue;
+        }
+        tainted.insert(name.to_owned());
+    }
+    for name in tainted {
+        names.remove(&name);
     }
     names
 }
 
-fn starts_a_command(code: &str, start: usize) -> bool {
-    let before = words_before(code, start).trim_end_matches([' ', '\t']);
-    let earlier_word = before.rsplit(|letter: char| !(letter.is_ascii_alphanumeric() || letter == '_')).next().unwrap_or_default();
-    start == 0 || before.is_empty() || before.ends_with(['\n', ';', '&', '|', '(', '{', '!', ')']) || WORDS_BEFORE_A_COMMAND.contains(&earlier_word)
+fn is_env_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(left, _)| !left.is_empty() && left.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
 }
 
-fn is_constant(length: &str, numeric_variables: &HashSet<&str>) -> bool {
-    LENGTH.captures_in(length).first().is_some_and(|found| {
-        let (number, variable) = (found.group(1), found.group(2));
-        number.bytes().any(|digit| (b'1'..=b'9').contains(&digit)) || numeric_variables.contains(variable)
-    })
+fn skip_wrapper_flags(words: &[&str], mut index: usize, takes_flag_values: bool) -> usize {
+    while index < words.len() && (words[index].starts_with('-') || (!takes_flag_values && is_env_assignment(words[index]))) {
+        let is_flag = words[index].starts_with('-');
+        index += 1;
+        if takes_flag_values && is_flag && index < words.len() && !words[index].starts_with('-') {
+            index += 1;
+        }
+    }
+    index
+}
+
+fn starts_a_command(code: &str, start: usize) -> bool {
+    let before = words_before(code, start).trim_end_matches([' ', '\t']);
+    if start == 0 || before.is_empty() || before.ends_with(['\n', ';', '&', '|', '(', '{', '!', ')']) {
+        return true;
+    }
+    let segment = before.rsplit(['\n', ';', '&', '|', '(', '{']).next().unwrap_or(before).trim();
+    let words: Vec<&str> = segment.split_whitespace().collect();
+    let mut index = 0;
+    while index < words.len() {
+        let word = words[index];
+        if SHELL_KEYWORDS.contains(&word) || word == "!" || is_env_assignment(word) {
+            index += 1;
+            continue;
+        }
+        if SIMPLE_WRAPPERS.contains(&word) {
+            index = skip_wrapper_flags(&words, index + 1, false);
+            continue;
+        }
+        if word == "timeout" || FLAG_VALUE_WRAPPERS.contains(&word) {
+            index = skip_wrapper_flags(&words, index + 1, true);
+            index += usize::from(word == "timeout" && index < words.len());
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
+fn is_constant(length: &str, numeric_variables: &HashSet<String>) -> bool {
+    let Some(token) = LENGTH.captures_in(length).first().map(|found| found.group(1)) else {
+        return false;
+    };
+    if is_nonzero_number(token) {
+        return true;
+    }
+    if let Some(found) = VARIABLE_REFERENCE.captures_in(token).first() {
+        return numeric_variables.contains(found.group(1));
+    }
+    if let Some(found) = DEFAULT_NUMBER.captures_in(token).first() {
+        return is_nonzero_number(found.group(1));
+    }
+    ARITHMETIC_EXPRESSION.captures_in(token).first().is_some_and(|found| is_constant_arithmetic(found.group(1), numeric_variables))
+}
+
+fn has_constant_sleep_operand(after: &str, numeric_variables: &HashSet<String>) -> bool {
+    let trimmed = after.trim_start_matches([' ', '\t']);
+    if trimmed.len() == after.len() {
+        return false;
+    }
+    let command_tail = trimmed.split(['\n', ';', '&', '|', ')', '#', '<', '>']).next().unwrap_or_default();
+    let mut operands = command_tail.split_whitespace().peekable();
+    if operands.peek() == Some(&"--") {
+        operands.next();
+    }
+    operands.any(|operand| is_constant(operand, numeric_variables))
+}
+
+fn sleep_commands_in(text: &str, code: &str, numeric_variables: &HashSet<String>) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    let bare = words_in(code, "sleep").map(|start| (start, start + "sleep".len()));
+    let pathed = PATH_SLEEP.ranges_in(code).into_iter().map(|range| (range.start, range.end));
+    for (start, end) in bare.chain(pathed) {
+        if !starts_a_command(code, start) {
+            continue;
+        }
+        let after = text_after(text, end, MAX_LENGTH_BYTES);
+        if has_constant_sleep_operand(after, numeric_variables) {
+            offsets.push(start);
+        }
+    }
+    offsets
+}
+
+fn unsignallable_shell_waits(text: &str, code: &str, numeric_variables: &HashSet<String>) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    for start in words_in(code, "timeout") {
+        if !starts_a_command(code, start) {
+            continue;
+        }
+        let slice = text_after(text, start, MAX_SUBCOMMAND_BYTES);
+        if TIMEOUT_IDLE.captures_in(slice).first().is_some_and(|found| is_constant(found.group(1), numeric_variables)) {
+            offsets.push(start);
+        }
+    }
+    for start in words_in(code, "read") {
+        if !starts_a_command(code, start) {
+            continue;
+        }
+        let slice = text_after(text, start, MAX_SUBCOMMAND_BYTES);
+        let Some(found) = READ_TIMEOUT.captures_in(slice).into_iter().next() else {
+            continue;
+        };
+        let tail = found.group(1);
+        let has_null_input = tail.contains("/dev/null") || tail.contains("<>") || tail.contains("<(:)");
+        if has_null_input && READ_TIMEOUT_FLAG.captures_in(tail).first().is_some_and(|flag| is_constant(flag.group(1), numeric_variables)) {
+            offsets.push(start);
+        }
+    }
+    offsets
 }
 
 pub fn shell_sleeps_in(masked: &MaskedText) -> Vec<usize> {
-    let numeric_variables = numeric_variables_in(masked.text);
-    let sleeps = words_in(&masked.code, "sleep").filter(|start| starts_a_command(&masked.code, *start));
-    let is_constant_sleep = |start: &usize| {
-        let after = text_after(masked.text, start + "sleep".len(), MAX_LENGTH_BYTES);
-        let length = after.trim_start_matches([' ', '\t']);
-        length.len() < after.len() && is_constant(length, &numeric_variables)
-    };
-    sleeps.filter(is_constant_sleep).collect()
+    let numeric_variables = numeric_variables_in(&masked.code);
+    let mut offsets: BTreeSet<usize> = sleep_commands_in(masked.text, &masked.code, &numeric_variables).into_iter().collect();
+    offsets.extend(unsignallable_shell_waits(masked.text, &masked.code, &numeric_variables));
+    for found_head in SUBSHELL_HEAD.ranges_in(&masked.code) {
+        let start = found_head.start;
+        if !starts_a_command(&masked.code, start) {
+            continue;
+        }
+        let slice = text_after(masked.text, start, MAX_SUBCOMMAND_BYTES);
+        let Some(found) = SUBSHELL_CALL.captures_in(slice).into_iter().next() else {
+            continue;
+        };
+        let inner = if !found.group(1).is_empty() { found.group(1) } else { found.group(2) };
+        let clipped = text_after(inner, 0, MAX_SUBCOMMAND_BYTES);
+        let mut combined_vars = numeric_variables.clone();
+        combined_vars.extend(numeric_variables_in(clipped));
+        if !sleep_commands_in(clipped, clipped, &combined_vars).is_empty() || !unsignallable_shell_waits(clipped, clipped, &combined_vars).is_empty() {
+            offsets.insert(start);
+        }
+    }
+    offsets.into_iter().collect()
 }

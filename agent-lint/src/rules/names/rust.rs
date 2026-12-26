@@ -57,20 +57,57 @@ fn is_whole_pattern(pattern: Place, holder: Place) -> bool {
     }
 }
 
+fn unwrap_mut_ref(pattern: Place) -> Place {
+    let mut current = pattern;
+    for _ in 0..4 {
+        if !matches!(current.kind(), "mut_pattern" | "ref_pattern") {
+            break;
+        }
+        let Some(inner) = current.children().find(|child| child.is_named()) else {
+            break;
+        };
+        current = inner;
+    }
+    current
+}
+
+fn tuple_element_holds(name: Place, pattern: Place, holder: Place) -> Holds {
+    if pattern.kind() != "tuple_pattern" {
+        return Holds::Anything;
+    }
+    let Some(tuple_value) = holder.field("value").filter(|value| value.kind() == "tuple_expression") else {
+        return Holds::Anything;
+    };
+    let Some(position) = pattern.children().filter(|child| child.is_named()).position(|child| unwrap_mut_ref(child) == name) else {
+        return Holds::Anything;
+    };
+    tuple_value.children().filter(|child| child.is_named()).nth(position).map_or(Holds::Anything, held_as_written)
+}
+
 fn bound<'source>(name: Place<'source>) -> Option<Binding<'source>> {
     if name.is_field("type") || name.text().starts_with(|letter: char| letter.is_ascii_uppercase()) {
         return None;
     }
     let pattern = std::iter::successors(Some(name), |part| part.parent().filter(|parent| is_pattern_part(*parent))).take(MAX_WRAPPINGS).last()?;
     let holder = pattern.parent().filter(|holder| is_whole_pattern(pattern, *holder))?;
-    let holds = if pattern == name { held_by(holder) } else { Holds::Anything };
+    let holds = if unwrap_mut_ref(pattern) == name { held_by(holder) } else { tuple_element_holds(name, pattern, holder) };
     Some(Binding::of(name.text()).holding(holds).counting(holder.kind() == "for_expression"))
+}
+
+fn assigned_truth<'source>(name: Place<'source>, holder: Place<'source>) -> Option<Binding<'source>> {
+    if !name.is_field("left") {
+        return None;
+    }
+    let holds = holder.field("right").map_or(Holds::Anything, held_as_written);
+    (holds == Holds::Truth).then(|| Binding::of(name.text()).holding(holds))
 }
 
 pub fn binding_at(name: Place) -> Option<Binding> {
     let holder = name.parent()?;
     match holder.kind() {
         "function_item" | "function_signature_item" | "const_item" | "static_item" => item(name, holder),
+        "field_declaration" if name.is_field("name") => Some(Binding::of(name.text()).holding(held_by(holder))),
+        "assignment_expression" => assigned_truth(name, holder),
         _ => bound(name),
     }
 }

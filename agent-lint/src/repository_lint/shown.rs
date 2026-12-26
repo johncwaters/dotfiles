@@ -2,7 +2,7 @@ use super::Finding;
 use crate::file_kind::FileKinds;
 use crate::judge::NewLine;
 use crate::language::Language;
-use crate::linters::growths::{growth_language, line_text, weight_of};
+use crate::linters::growths::{adjusted_message, growth_language, line_text, weight_of};
 use crate::linters::owners::Owners;
 use crate::rule::{Rule, Stage};
 use crate::rules;
@@ -19,7 +19,7 @@ pub struct Owned {
     pub weight: usize,
     pub is_second_reading: bool,
     pub language: Language,
-    line_text: String,
+    pub line_text: String,
 }
 
 impl Owned {
@@ -36,8 +36,10 @@ fn owned_in_file(stage: Stage, root: &Path, file_path: &str, findings: Vec<Findi
     let kinds = FileKinds::of_path(file_path).with_header_of(&text);
     let language = growth_language(Language::of_file(file_path, &text).unwrap_or(Language::OtherScript));
     let lines = Lines::of(&text);
-    let owned = findings.into_iter().filter_map(|finding| {
+    let owned = findings.into_iter().filter_map(|mut finding| {
         let line = line_text(&lines, finding.line);
+        let adjusted = adjusted_message(finding.linter, &finding.code, &lines, finding.line, &finding.message)?;
+        finding.message = adjusted.into_owned();
         let owner = Owners::at(stage, rules::ALL, finding.linter).owner_of(&finding.code, line, &kinds)?;
         let weight = weight_of(&finding.message, owner.weight);
         Some(Owned { rule: owner.rule, weight, is_second_reading: owner.is_second_reading, language, line_text: line.to_owned(), finding })

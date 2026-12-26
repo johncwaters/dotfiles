@@ -12,6 +12,7 @@ static PROMISE_OPENING: Pattern = Pattern::new(r"\bnew\s+Promise(?:<[^()]{0,80}>
 static EXECUTOR_RESOLVER: Pattern = Pattern::new(r"^\s*(?:async\s+)?(?:function\b\s*)?\(?\s*([\w$]+)");
 static RESOLVE: Pattern = Pattern::new(r"^(?:[\w$]+\.)*resolve$");
 static FUNCTION_KEYWORD: Pattern = Pattern::new(r"\bfunction\s+$");
+static ZERO_DELAY: Pattern = Pattern::new(r"^[+-]?0+(?:\.0*)?(?:\s*\*\s*\d+(?:\.\d*)?)*$");
 static TYPED_PARAMETER: Pattern = Pattern::new(r"^[\w$]+\??\s*:");
 
 pub struct Arguments<'code> {
@@ -76,7 +77,7 @@ fn is_computed_wait(code: &str, call: &Range<usize>, arguments: &Arguments, cons
     let Some(length) = arguments.parts.get(1).copied().filter(|written| !["", "undefined"].contains(written)) else {
         return !callback.is_empty() && !callback.contains("=>") && !is_fixed_length(callback, constant_names);
     };
-    if is_fixed_length(length, constant_names) {
+    if !ZERO_DELAY.matches(length) && is_fixed_length(length, constant_names) {
         return false;
     }
     RESOLVE.matches(callback) || enclosing_resolver(code, call.start).is_some_and(|resolver| callback == resolver || callback.contains(&format!("{resolver}(")))

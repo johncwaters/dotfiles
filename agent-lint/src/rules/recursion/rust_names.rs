@@ -75,6 +75,10 @@ fn crate_modules_of(file_path: &str) -> Vec<String> {
 }
 
 impl<'source> Owner<'source> {
+    pub fn name(&self) -> &'source str {
+        self.named.name
+    }
+
     pub fn of(place: Place<'source>, module: usize) -> Option<Self> {
         match place.kind() {
             "trait_item" => {

@@ -1,15 +1,14 @@
 use crate::git::{git_answer, listed_paths};
 use crate::language::{extension_of, file_name_of};
 use crate::linters::linters_for;
-use crate::linters::reports::UNPARSED_CODE;
 use crate::linters::rule_data::RuleData;
 use crate::repository_lint::checkout::{Checkouts, is_a_type_config};
 use crate::repository_lint::engine::Bench;
-use crate::repository_lint::growths::{CodeGrowth, growths_by_code};
+use crate::repository_lint::growths::{CodeGrowth, Compared, compared, described, growths_by_code};
 use crate::repository_lint::shown::owned_at;
-use crate::repository_lint::{Answer, Finding, Note, NoteScope, Pace, Request, circles, is_leaked_any, is_under, judge};
+use crate::repository_lint::{Answer, Pace, Request, circles, is_under, judge};
 use crate::rule::Stage;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -20,13 +19,6 @@ const MISSES_FILES: &str = "no linter ran: this partial clone has not fetched ev
 pub struct Linted {
     pub growths: Vec<CodeGrowth>,
     pub unjudged: Vec<String>,
-}
-
-#[derive(Default)]
-struct Compared {
-    before: Vec<Finding>,
-    after: Vec<Finding>,
-    unjudged: Vec<String>,
 }
 
 struct Pass {
@@ -76,37 +68,6 @@ fn passes_over(changed_paths: &[String], whole_folders: &[String], tracked_but_i
     let linted_whole = whole_folders.iter().cloned().chain(tracked_but_ignored.into_iter().filter(is_in_a_whole_folder)).collect();
     let passes = [Pass { files: in_whole_folders, whole_folders: Some(linted_whole) }, Pass { files: others, whole_folders: None }];
     passes.into_iter().filter(|pass| !pass.files.is_empty()).collect()
-}
-
-fn described(note: &Note) -> String {
-    format!("{}: {}", note.linter.name(), note.words)
-}
-
-fn unparsed_in(answer: &Answer) -> BTreeSet<String> {
-    answer.findings.iter().filter(|finding| finding.code == UNPARSED_CODE).map(|finding| finding.path.clone()).collect()
-}
-
-fn notes_of_one_tree_alone(before: &Answer, after: &Answer) -> Vec<Note> {
-    let missing_from = |others: &[Note], notes: &[Note]| notes.iter().filter(|note| !others.contains(note)).cloned().collect::<Vec<_>>();
-    [missing_from(&after.notes, &before.notes), missing_from(&before.notes, &after.notes)].concat()
-}
-
-fn compared(before: Answer, after: Answer) -> Compared {
-    let one_sided_notes = notes_of_one_tree_alone(&before, &after);
-    let [unparsed_before, unparsed_after] = [&before, &after].map(unparsed_in);
-    let is_judged_in_both = |finding: &Finding| {
-        let is_unproven_leak = is_leaked_any(&finding.code) && [&before, &after].iter().any(|answer| answer.unresolved_paths.contains(&finding.path));
-        let is_unread = finding.code != UNPARSED_CODE && [&unparsed_before, &unparsed_after].iter().any(|unparsed| unparsed.contains(&finding.path));
-        !one_sided_notes.iter().any(|note| note.covers(finding)) && !is_unproven_leak && !is_unread
-    };
-    let is_already_noted = |file_path: &&String| after.notes.iter().any(|note| note.scope == NoteScope::LeakedAnyIn((*file_path).clone()));
-    let is_a_lost_leak = |finding: &&Finding| is_leaked_any(&finding.code) && after.unresolved_paths.contains(&finding.path);
-    let paths_of_lost_leaks: BTreeSet<&String> = before.findings.iter().filter(is_a_lost_leak).map(|finding| &finding.path).filter(|file_path| !is_already_noted(file_path)).collect();
-    let lost_leak_notes = paths_of_lost_leaks.into_iter().map(|file_path| format!("{file_path} now uses types that do not resolve, so its leaked any was not compared"));
-    let unparsed_notes = unparsed_before.iter().map(|file_path| format!("{file_path} did not parse before this change"));
-    let unjudged = after.notes.iter().chain(&before.notes).map(described).chain(unparsed_notes).chain(lost_leak_notes).collect();
-    let [earlier, later] = [&before, &after].map(|answer| answer.findings.iter().filter(|finding| is_judged_in_both(finding)).cloned().collect());
-    Compared { before: earlier, after: later, unjudged }
 }
 
 fn sound(answer: Answer) -> Result<Answer, String> {

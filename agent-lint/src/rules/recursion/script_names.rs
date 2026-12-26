@@ -17,6 +17,10 @@ pub struct Receiver {
 pub struct DeclaredNames<'source> {
     functions_by_scope: HashMap<usize, HashMap<&'source str, Option<usize>>>,
     members: HashMap<(Receiver, &'source str), usize>,
+    members_by_owner: HashMap<(usize, &'source str), usize>,
+    class_name_by_body: HashMap<usize, &'source str>,
+    body_by_class_id: HashMap<usize, usize>,
+    own_type_fields: HashMap<usize, HashSet<&'source str>>,
     receiver_by_frame: HashMap<usize, Receiver>,
     receiver_by_name: HashMap<&'source str, Receiver>,
     name_by_function: HashMap<usize, &'source str>,
@@ -98,8 +102,38 @@ impl<'source> DeclaredNames<'source> {
     }
 
     fn record_class(&mut self, name: Option<Place<'source>>, class: Place<'source>) {
-        let body = class.field("body");
-        self.receiver_by_name.extend(name.zip(body).map(|(named, members)| (named.text(), Receiver { owner: members.id(), is_static: true })));
+        let Some(body) = class.field("body") else {
+            return;
+        };
+        self.body_by_class_id.insert(class.id(), body.id());
+        if let Some(named) = name {
+            let class_name = named.text();
+            self.class_name_by_body.insert(body.id(), class_name);
+            self.receiver_by_name.insert(class_name, Receiver { owner: body.id(), is_static: true });
+            self.record_own_type_fields(body, class_name);
+        }
+    }
+
+    fn record_constructor_fields(member: Place<'source>, class_name: &'source str, fields: &mut HashSet<&'source str>) {
+        for param in member.field("parameters").into_iter().flat_map(Place::children) {
+            let is_self_typed = param.field("type").is_some_and(|kind| mentions_type_name(kind.text(), class_name));
+            if let Some(field_name) = is_self_typed.then(|| param.field("pattern")).flatten() {
+                fields.insert(field_name.text());
+            }
+        }
+    }
+
+    fn record_own_type_fields(&mut self, body: Place<'source>, class_name: &'source str) {
+        let fields = self.own_type_fields.entry(body.id()).or_default();
+        for member in body.children() {
+            if member.kind() == "public_field_definition" {
+                let is_self_typed = member.field("type").is_some_and(|kind| mentions_type_name(kind.text(), class_name));
+                fields.extend(is_self_typed.then(|| member.field("name")).flatten().map(Place::text));
+            }
+            if member.kind() == "method_definition" && member.field("name").is_some_and(|name| name.text() == "constructor") {
+                Self::record_constructor_fields(member, class_name, fields);
+            }
+        }
     }
 
     fn record_declarator(&mut self, declarator: Place<'source>, scope: usize) {
@@ -129,6 +163,7 @@ impl<'source> DeclaredNames<'source> {
             self.receiver_by_frame.insert(function.id(), receiver);
             if let Some(name) = holder.field("name").or_else(|| holder.field("key")).filter(|name| MEMBER_NAMES.contains(&name.kind())) {
                 self.members.insert((receiver, name.text()), function.id());
+                self.members_by_owner.insert((owner.id(), name.text()), function.id());
                 self.name_by_function.insert(function.id(), name.text());
                 return;
             }
@@ -158,6 +193,19 @@ impl<'source> DeclaredNames<'source> {
         self.members.get(&(receiver, name)).copied()
     }
 
+    pub fn member_by_owner(&self, owner_id: usize, name: &str) -> Option<usize> {
+        let body = self.body_by_class_id.get(&owner_id).copied().unwrap_or(owner_id);
+        self.members_by_owner.get(&(body, name)).copied()
+    }
+
+    pub fn class_name_of(&self, receiver: Receiver) -> Option<&'source str> {
+        self.class_name_by_body.get(&receiver.owner).copied()
+    }
+
+    pub fn is_own_type_field(&self, receiver: Receiver, field_name: &str) -> bool {
+        self.own_type_fields.get(&receiver.owner).is_some_and(|fields| fields.contains(field_name))
+    }
+
     pub fn name_of(&self, function: usize) -> Option<&'source str> {
         self.name_by_function.get(&function).copied()
     }
@@ -165,4 +213,15 @@ impl<'source> DeclaredNames<'source> {
     pub fn is_deferred(&self, function: usize) -> bool {
         self.deferred_functions.contains(&function)
     }
+}
+
+pub fn mentions_type_name(type_text: &str, class_name: &str) -> bool {
+    let bytes = type_text.as_bytes();
+    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$';
+    type_text.match_indices(class_name).any(|(start, _)| {
+        let starts_boundary = start == 0 || !is_word(bytes[start - 1]);
+        let after = start + class_name.len();
+        let ends_boundary = after == bytes.len() || !is_word(bytes[after]);
+        starts_boundary && ends_boundary
+    })
 }

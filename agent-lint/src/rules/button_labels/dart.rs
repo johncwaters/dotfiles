@@ -7,9 +7,9 @@ static BUTTON: Pattern = Pattern::new(r"\b[A-Z]\w*Button(?:\.\w+)?(?=\()|\b(?:Bu
 static LABEL_ARGUMENT: Pattern = Pattern::new(r"^\s*(?:child|label|text|title|icon)\s*:");
 static LABEL_TERNARY: Pattern = Pattern::new(r"^\s*\w+\s*:[^,(){}\[\]]*\s\?\s");
 static TEXT_TERNARY: Pattern = Pattern::new(r"\bText\([^(){}\[\]]*\s\?\s");
-static SPINNER: Pattern = Pattern::new(r"\b\w*(?:ProgressIndicator|Spinner|Loader)\(");
+static SPINNER: Pattern = Pattern::new(r"\b\w*(?:ProgressIndicator|ActivityIndicator|Spinner|Loader)\(");
 static PROGRESS_WORD: Pattern = Pattern::new(
-    r#"["'](?:Loading|Saving|Submitting|Sending|Deleting|Updating|Creating|Publishing|Processing|Uploading|Analy[sz]ing|Generating|Exporting|Importing|Syncing|Connecting|Committing|Retrying|Fetching|Applying)\b"#,
+    r#"["'](?:Loading|Saving|Submitting|Sending|Deleting|Updating|Creating|Publishing|Processing|Uploading|Analy[sz]ing|Generating|Exporting|Importing|Syncing|Connecting|Committing|Retrying|Fetching|Applying)(?:\s*(?:\.\.\.|…))?["']"#,
 );
 static COUNT: Pattern = Pattern::new(r"\$(?:\w*[cC]ount\b|\w*[tT]otal\w*|\{[^{}]*(?:\w*[cC]ount\b|\.length\b|[tT]otal)[^{}]*\})");
 static GENERIC_LABEL_ARGUMENT: Pattern = Pattern::new(r"^\s*(?:child|label|text|title)\s*:");
@@ -104,11 +104,7 @@ pub fn generic_buttons_in(masked: &MaskedText) -> Vec<usize> {
     let strings: Vec<Range<usize>> = masked.strings().cloned().collect();
     let is_generic = |button: &Range<usize>| {
         let arguments = dart.brackets.partner_of(button.end).map(|close_index| dart.brackets.parts_between(dart.code, button.end + 1..close_index));
-        arguments
-            .into_iter()
-            .flatten()
-            .filter(|argument| GENERIC_LABEL_ARGUMENT.matches(&masked.code[argument.clone()]))
-            .any(|label| label_has_generic_text(masked, &dart, &strings, &label))
+        arguments.into_iter().flatten().filter(|argument| GENERIC_LABEL_ARGUMENT.matches(&masked.code[argument.clone()])).any(|label| label_has_generic_text(masked, &dart, &strings, &label))
     };
     buttons.into_iter().filter(is_generic).map(|button| button.start).collect()
 }

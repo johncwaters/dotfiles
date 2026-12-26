@@ -1,7 +1,9 @@
 use super::extended_configs::configs_and_what_they_extend;
 use crate::git::{git_answer, git_answer_with_index, listed_paths};
+use crate::judge::MAX_JUDGED_BYTES;
 use crate::language::{extension_of, file_name_of};
 use crate::linters::owners::is_a_linter_config;
+use crate::text::{plain_text, read_regular_file};
 use nix::errno::Errno;
 use nix::sys::signal::kill;
 use nix::unistd::{Pid, mkdtemp};
@@ -160,7 +162,7 @@ fn workspace_package(repository: &Path, folder: &Path, package_link: &Path) -> O
     (!is_installed && in_repository != Path::new("")).then(|| in_repository.to_owned())
 }
 
-fn link_packages(repository: &Path, checkout: &Path, live_folder: PathBuf, linked_folder: PathBuf) -> Result<(), String> {
+pub(super) fn link_packages(repository: &Path, checkout: &Path, live_folder: PathBuf, linked_folder: PathBuf) -> Result<(), String> {
     let mut folders = vec![(live_folder, linked_folder)];
     while let Some((live, linked)) = folders.pop() {
         create_dir(&linked).map_err(on(&linked))?;
@@ -178,9 +180,24 @@ fn link_packages(repository: &Path, checkout: &Path, live_folder: PathBuf, linke
     Ok(())
 }
 
+pub fn is_stale_venv(folder: &Path) -> bool {
+    let config = folder.join("pyvenv.cfg");
+    let Some(text) = read_regular_file(&config, MAX_JUDGED_BYTES) else {
+        return false;
+    };
+    let home_line = plain_text(&text).lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim().eq_ignore_ascii_case("home")).then(|| value.trim().to_owned())
+    });
+    home_line.is_none_or(|home_path| !Path::new(&home_path).is_dir())
+}
+
 fn link_ignored(repository: &Path, checkout: &Path, ignored: &str) -> Result<(), String> {
     let (live, linked) = (repository.join(ignored), checkout.join(ignored));
     if linked.symlink_metadata().is_ok() || !has_only_real_folders(checkout, ignored) || !linked.parent().is_some_and(Path::exists) {
+        return Ok(());
+    }
+    if live.is_dir() && is_stale_venv(&live) {
         return Ok(());
     }
     match file_name_of(ignored) {

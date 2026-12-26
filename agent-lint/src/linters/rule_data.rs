@@ -1,6 +1,6 @@
 use super::Linter;
 use super::reports::UNPARSED_CODE;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::Path;
 
 const OXLINT_CONFIG: &str = include_str!("../../tools/oxlint.json");
@@ -8,11 +8,14 @@ const RUFF_RULES: &str = include_str!("../../tools/ruff-rules.json");
 const RUST_RULES: &str = include_str!("../../tools/rust-rules.json");
 const CLIPPY_CONFIG: &str = include_str!("../../tools/clippy.toml");
 pub const OXLINT_CONFIG_NAME: &str = "oxlint.json";
+pub const OXLINT_DEFAULTS_CONFIG_NAME: &str = "oxlint-defaults.json";
 const RUFF_RULES_NAME: &str = "ruff-rules.json";
 const RUST_RULES_NAME: &str = "rust-rules.json";
 const CLIPPY_CONFIG_NAME: &str = "clippy.toml";
-const CODES_OF_THE_DEFAULT_CATEGORY_A_RULE_NAMES: [&str; 21] = [
+const CODES_OF_THE_DEFAULT_CATEGORY_A_RULE_NAMES: [&str; 22] = [
     UNPARSED_CODE,
+    "typescript(TS",
+    "eslint(no-control-regex)",
     "eslint(no-self-assign)",
     "eslint(no-unassigned-vars)",
     "eslint(no-unused-expressions)",
@@ -30,7 +33,6 @@ const CODES_OF_THE_DEFAULT_CATEGORY_A_RULE_NAMES: [&str; 21] = [
     "typescript(no-unsafe-unary-minus)",
     "typescript(no-useless-default-assignment)",
     "typescript(require-array-sort-compare)",
-    "typescript(restrict-template-expressions)",
     "typescript(unbound-method)",
     "typescript(no-base-to-string)",
 ];
@@ -63,6 +65,29 @@ impl RuffRules {
     }
 }
 
+fn oxlint_defaults_config(base_config: &str) -> String {
+    let mut parsed: Value = serde_json::from_str(base_config).unwrap_or_default();
+    if let Some(root) = parsed.as_object_mut() {
+        root.insert("categories".to_owned(), json!({ "correctness": "error" }));
+        let rules = root.entry("rules").or_insert_with(|| json!({}));
+        if let Some(map) = rules.as_object_mut() {
+            map.insert("typescript/restrict-template-expressions".to_owned(), json!("off"));
+            map.insert("typescript/unbound-method".to_owned(), json!(["error", { "ignoreStatic": true }]));
+            map.insert(
+                "no-unused-vars".to_owned(),
+                json!(["error", {
+                    "ignoreRestSiblings": true,
+                    "varsIgnorePattern": "^_",
+                    "argsIgnorePattern": "^_",
+                    "caughtErrorsIgnorePattern": "^_",
+                    "destructuredArrayIgnorePattern": "^_"
+                }]),
+            );
+        }
+    }
+    parsed.to_string()
+}
+
 impl RuleData {
     pub fn built_in() -> Self {
         Self {
@@ -87,6 +112,7 @@ impl RuleData {
 
     pub fn write_configs_to(&self, folder: &Path) -> std::io::Result<()> {
         std::fs::write(folder.join(OXLINT_CONFIG_NAME), &self.oxlint_config)?;
+        std::fs::write(folder.join(OXLINT_DEFAULTS_CONFIG_NAME), oxlint_defaults_config(&self.oxlint_config))?;
         std::fs::write(folder.join(CLIPPY_CONFIG_NAME), &self.clippy_config)
     }
 

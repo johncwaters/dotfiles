@@ -19,7 +19,8 @@ pub const NO_ELSE: Rule = Rule {
         Check::Nodes { languages: &[TypeScript, Tsx, Go], node_kinds: &["else"], counts: every_branch },
         Check::Nodes { languages: &[Python], node_kinds: &["else", "elif"], counts: belongs_to_an_if },
         Check::Nodes { languages: &[Rust], node_kinds: &["else", "identifier"], counts: rust_values::runs_statements },
-        Check::Text { languages: &[Java, C, CSharp, Php, Groovy, Shell, Perl, Lua], offsets: text_branches::every_branch },
+        Check::Text { languages: &[Java, C, CSharp, Php, Groovy, Perl, Lua], offsets: text_branches::every_branch },
+        Check::Text { languages: &[Shell], offsets: text_branches::shell_branches },
         Check::Text { languages: &[Swift], offsets: text_branches::outside_a_guard },
         Check::Text { languages: &[Kotlin, Scala], offsets: text_branches::outside_a_value },
         Check::Text { languages: &[Dart], offsets: text_branches::outside_a_collection },
@@ -76,7 +77,7 @@ pub const NO_ELSE: Rule = Rule {
         Passing { languages: &[C], code: "#ifdef READY\n#else\n#endif" },
         Passing { languages: &[GdScript], code: "for item in items:\n    consume(item)\nelse:\n    finish()" },
         Passing { languages: &[Ruby], code: "begin\n  start\nrescue Failure\n  stop\nelse\n  finish\nend" },
-        Passing { languages: &[Shell], code: "cat <<'EOF'\nelse\nEOF\n# else\nmessage=\"or\nelse\"" },
+        Passing { languages: &[Shell], code: "cat <<'EOF'\nelse\nEOF\n# else\nmessage=\"or\nelse\"\necho something else\ncase \"$word\" in else) ok ;; esac" },
     ],
 };
 

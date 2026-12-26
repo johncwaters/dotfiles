@@ -13,6 +13,7 @@ const SUBMISSION_TEMPLATES: [&str; 3] = ["issue_template", "pull_request_templat
 pub struct Region<'text> {
     pub language: Language,
     pub text: Cow<'text, str>,
+    pub scripts: Vec<String>,
 }
 
 pub struct Host {
@@ -30,13 +31,13 @@ fn quoted_markup_in(script: &str, language: Language) -> Option<Region<'static>>
     let may_build_buttons = script.contains('<') && BUTTON_SPELLINGS.iter().any(|spelling| script.contains(spelling));
     let grammar = language.grammar().filter(|_| may_build_buttons)?;
     let quoted_ranges = SyntaxTree::read(script, &grammar, &FileKinds::unnamed(), |tree| tree.outermost_ranges_of(&QUOTED_KINDS))?;
-    Some(Region { language: Language::QuotedMarkup, text: Cow::Owned(markup::only(script, &quoted_ranges)) })
+    Some(Region { language: Language::QuotedMarkup, text: Cow::Owned(markup::only(script, &quoted_ranges)), scripts: Vec::new() })
 }
 
 fn regions_inside(text: &str, file_language: Language) -> Vec<Region<'static>> {
     match file_language {
         Language::Php => page_markup_regions(text),
-        Language::Yaml => workflow_steps::commands_in(text).into_iter().map(|command| Region { language: Language::WorkflowStep, text: Cow::Owned(command) }).collect(),
+        Language::Yaml => workflow_steps::commands_in(text).into_iter().map(|command| Region { language: Language::WorkflowStep, text: Cow::Owned(command), scripts: Vec::new() }).collect(),
         _ => Vec::new(),
     }
 }
@@ -66,14 +67,14 @@ impl Host {
 
     fn markup_regions(&self, text: &str) -> Vec<Region<'static>> {
         let scripts = markup::scripts_in(text, self.file_language, self.is_templated);
-        let outside = Region { language: self.file_language, text: Cow::Owned(markup::outside_code(text, self.file_language)) };
+        let outside = Region { language: self.file_language, text: Cow::Owned(markup::outside_code(text, self.file_language)), scripts: scripts.clone() };
         let quoted_markup = scripts.iter().filter_map(|script| quoted_markup_in(script, self.code_language));
         let shown: Vec<Region> = std::iter::once(outside).chain(quoted_markup).collect();
         if has_generated_header(text) {
             return shown;
         }
-        let code = scripts.into_iter().map(|script| Region { language: self.code_language, text: Cow::Owned(script) });
-        let styles = markup::styles_in(text).into_iter().map(|(language, style)| Region { language, text: Cow::Owned(style) });
+        let code = scripts.into_iter().map(|script| Region { language: self.code_language, text: Cow::Owned(script), scripts: Vec::new() });
+        let styles = markup::styles_in(text).into_iter().map(|(language, style)| Region { language, text: Cow::Owned(style), scripts: Vec::new() });
         code.chain(shown).chain(styles).collect()
     }
 
@@ -82,9 +83,9 @@ impl Host {
             return Some(self.markup_regions(text));
         }
         if self.file_language == Language::Notebook {
-            return notebook::code_in(text).map(|code| vec![Region { language: Language::Notebook, text: Cow::Owned(code) }]);
+            return notebook::code_in(text).map(|code| vec![Region { language: Language::Notebook, text: Cow::Owned(code), scripts: Vec::new() }]);
         }
-        let code = Region { language: self.file_language, text: embedded::without_embedded_text(text, self.file_language) };
+        let code = Region { language: self.file_language, text: embedded::without_embedded_text(text, self.file_language), scripts: Vec::new() };
         Some(std::iter::once(code).chain(regions_inside(text, self.file_language)).collect())
     }
 }

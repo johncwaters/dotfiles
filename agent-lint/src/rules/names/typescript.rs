@@ -37,6 +37,16 @@ fn is_truth(value: Place) -> bool {
     true
 }
 
+fn holds_value(value: Place) -> Holds {
+    if is_truth(value) {
+        return Holds::Truth;
+    }
+    if is_plain_number(value.text()) {
+        return Holds::Number;
+    }
+    Holds::Anything
+}
+
 fn held_by(holder: Place) -> Holds {
     if let Some(annotation) = holder.field("type") {
         return match annotation.text().trim_start_matches(':').trim() {
@@ -45,11 +55,7 @@ fn held_by(holder: Place) -> Holds {
             _ => Holds::Anything,
         };
     }
-    match holder.field("value") {
-        Some(value) if is_truth(value) => Holds::Truth,
-        Some(value) if is_plain_number(value.text()) => Holds::Number,
-        _ => Holds::Anything,
-    }
+    holder.field("value").map_or(Holds::Anything, holds_value)
 }
 
 fn is_counting(declaration: Place) -> bool {
@@ -100,9 +106,49 @@ fn member<'source>(name: Place<'source>, holder: Place<'source>) -> Option<Bindi
     if is_in_an_object || holder.children().any(|part| part.kind() == "override_modifier") {
         return None;
     }
-    let is_a_plain_number = holder.field("value").is_some_and(|value| is_plain_number(value.text()));
-    let holds = if is_a_plain_number && !has_a_base_class(holder) { Holds::Number } else { Holds::Anything };
+    let holds = if holder.kind() == "public_field_definition" && !has_a_base_class(holder) { held_by(holder) } else { Holds::Anything };
     Some(Binding::of(name.text()).holding(holds))
+}
+
+fn is_in_binding_pattern(place: Place) -> bool {
+    std::iter::successors(Some(place), |node| node.parent())
+        .take(12)
+        .any(|node| matches!(node.kind(), "variable_declarator" | "required_parameter" | "optional_parameter" | "for_in_statement" | "catch_clause"))
+}
+
+fn is_entries_counter(name: Place, array_pattern: Place) -> bool {
+    let Some(for_loop) = array_pattern.parent().filter(|parent| parent.kind() == "for_in_statement" && array_pattern.is_field("left")) else {
+        return false;
+    };
+    let Some(call) = for_loop.field("right").filter(|right| right.kind() == "call_expression") else {
+        return false;
+    };
+    let Some(callee) = call.field("function").filter(|node| node.kind() == "member_expression") else {
+        return false;
+    };
+    let is_entries = callee.field("property").is_some_and(|prop| prop.text() == "entries") && callee.field("object").is_some_and(|owner| owner.text() != "Object");
+    is_entries && array_pattern.children().find(|child| child.is_named()) == Some(name)
+}
+
+fn array_element_holds(name: Place, array_pattern: Place) -> Holds {
+    let Some(declarator) = array_pattern.parent().filter(|parent| parent.kind() == "variable_declarator") else {
+        return Holds::Anything;
+    };
+    let Some(array) = declarator.field("value").filter(|value| value.kind() == "array") else {
+        return Holds::Anything;
+    };
+    let Some(position) = array_pattern.children().filter(|child| child.is_named()).position(|child| child == name) else {
+        return Holds::Anything;
+    };
+    array.children().filter(|child| child.is_named()).nth(position).map_or(Holds::Anything, holds_value)
+}
+
+fn assigned_truth<'source>(name: Place<'source>, holder: Place<'source>) -> Option<Binding<'source>> {
+    if !name.is_field("left") || holder.operator() != Some("=") {
+        return None;
+    }
+    let holds = holder.field("right").map_or(Holds::Anything, holds_value);
+    (holds == Holds::Truth).then(|| Binding::of(name.text()).holding(holds))
 }
 
 pub fn binding_at(name: Place) -> Option<Binding> {
@@ -111,7 +157,19 @@ pub fn binding_at(name: Place) -> Option<Binding> {
     match holder.kind() {
         "variable_declarator" if name.is_field("name") => declared(name, holder),
         "required_parameter" | "optional_parameter" if name.is_field("pattern") => taken(name, holder),
-        "rest_pattern" => holder.parent().filter(|parameter| parameter.kind() == "required_parameter").and_then(|parameter| taken(name, parameter)),
+        "rest_pattern" => {
+            if let Some(parameter) = holder.parent().filter(|parent| parent.kind() == "required_parameter") {
+                return taken(name, parameter);
+            }
+            is_in_binding_pattern(holder).then_some(named)
+        }
+        "array_pattern" => is_in_binding_pattern(holder).then(|| named.holding(array_element_holds(name, holder)).counting(is_entries_counter(name, holder))),
+        "pair_pattern" if name.is_field("value") => is_in_binding_pattern(holder).then_some(named),
+        "assignment_pattern" if name.is_field("left") => {
+            let holds = holder.field("right").map_or(Holds::Anything, holds_value);
+            is_in_binding_pattern(holder).then(|| named.holding(holds))
+        }
+        "assignment_expression" => assigned_truth(name, holder),
         "arrow_function" if name.is_field("parameter") => (!is_test_context(name.text(), holder)).then_some(named),
         "catch_clause" if name.is_field("parameter") => Some(named),
         "for_in_statement" if name.is_field("left") => walked(name, holder),

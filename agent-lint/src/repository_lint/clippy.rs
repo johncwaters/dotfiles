@@ -95,6 +95,23 @@ fn build_failure_as_note(silence: Silence) -> Silence {
     }
 }
 
+fn expand_dependent_crates(packages: &[Value], seeds: Vec<String>) -> Vec<String> {
+    let mut selected: BTreeSet<String> = seeds.iter().cloned().collect();
+    let mut pending = seeds;
+    while let Some(changed_name) = pending.pop() {
+        for package in packages {
+            let Some(member_name) = package["name"].as_str() else {
+                continue;
+            };
+            let depends_on_changed = package["dependencies"].as_array().is_some_and(|dependencies| dependencies.iter().any(|dependency| dependency["name"].as_str() == Some(changed_name.as_str())));
+            if depends_on_changed && selected.insert(member_name.to_owned()) {
+                pending.push(member_name.to_owned());
+            }
+        }
+    }
+    selected.into_iter().collect()
+}
+
 fn described_crate(bench: &Bench, crate_folder: &Path, is_manifest_changed: bool) -> Result<(PathBuf, Vec<String>), Silence> {
     let mut command = cargo(crate_folder)?;
     command.args(["metadata", "--offline", "--no-deps", "--format-version=1"]);
@@ -110,7 +127,7 @@ fn described_crate(bench: &Bench, crate_folder: &Path, is_manifest_changed: bool
     if names.is_empty() {
         names = packages.iter().filter_map(|package| package["name"].as_str()).map(str::to_owned).collect();
     }
-    Ok((workspace_root, names))
+    Ok((workspace_root, expand_dependent_crates(packages, names)))
 }
 
 fn path_in(request: &Request, folder: &Path) -> String {

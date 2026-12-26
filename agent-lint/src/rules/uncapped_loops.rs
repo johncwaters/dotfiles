@@ -53,7 +53,12 @@ fn uncapped_loops_in<'tree>(tree: &'tree SyntaxTree<'tree>, syntax: &'static Loo
         let Some(facts) = LoopFacts::of(syntax, place, &helpers) else {
             continue;
         };
-        let is_uncapped = retries::ends_only_when_its_try_succeeds(&facts) || paging::ends_only_by_a_reply(&facts) || busy::asks_again_in_its_condition(&facts);
+        let loop_bounds = bounds::Bounds::of(&facts, replies::Replies::default());
+        let is_uncapped = retries::ends_only_when_its_try_succeeds(&facts)
+            || paging::ends_only_by_a_reply(&facts)
+            || busy::asks_again_in_its_condition(&facts)
+            || loop_bounds.has_broken_header_cap()
+            || loop_bounds.has_broken_guard_cap();
         let is_ended_elsewhere = || changes_elsewhere.may_end(&place.range(), syntax.names_read_in(facts.condition));
         offsets.extend((is_uncapped && !is_ended_elsewhere()).then_some(place.start()));
     }

@@ -21,6 +21,7 @@ pub struct MaskedText<'text> {
     pub file_kinds: &'text FileKinds,
     pub text: &'text str,
     pub code: String,
+    pub scripts: &'text [String],
     spans: Vec<Span>,
 }
 
@@ -36,7 +37,12 @@ fn masked<'span>(text: &str, spans: impl IntoIterator<Item = &'span Span>, strin
 
 impl<'text> MaskedText<'text> {
     pub fn of(text: &'text str, spans: Vec<Span>, language: Language, file_kinds: &'text FileKinds) -> Self {
-        Self { language, file_kinds, text, code: masked(text, &spans, '_'), spans }
+        Self { language, file_kinds, text, code: masked(text, &spans, '_'), scripts: &[], spans }
+    }
+
+    pub fn with_scripts(mut self, scripts: &'text [String]) -> Self {
+        self.scripts = scripts;
+        self
     }
 
     pub fn read(text: &'text str, language: Language, file_kinds: &'text FileKinds) -> Self {

@@ -1,7 +1,11 @@
+use crate::call_target::python::{PythonTargets, unquote_python};
+use crate::call_target::{ResolvedCall, Target};
 use crate::file_kind::FileKind;
 use crate::language::Language::Python;
 use crate::linters::{Linted, Linter};
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
+use crate::source::syntax::{Place, SyntaxTree};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub const BLIND_EXCEPTS: Rule = Rule {
     id: "no-blind-except",
@@ -28,9 +32,12 @@ pub const UNCHECKED_SUBPROCESSES: Rule = Rule {
     counted: Counted { one: "subprocess.run with no check=", many: "subprocess.run calls with no check=" },
     why: "a command that fails looks like one that worked, and the next line reads output that is not there",
     instead: "pass check=True, or check=False where the code reads returncode itself",
-    checks: &[Check::Linter(Linted::by(Linter::Ruff, &["PLW1510"]))],
+    checks: &[Check::Tree { languages: &[Python], offsets: unchecked_subprocesses_in }],
     rewrites: &[Rewrite { languages: &[Python], refused: "import subprocess\n\nsubprocess.run([\"git\", \"fetch\"])", write: "import subprocess\n\nsubprocess.run([\"git\", \"fetch\"], check=True)" }],
-    passing: &[Passing { languages: &[Python], code: "import subprocess\n\nis_clean = subprocess.run([\"git\", \"diff\", \"--quiet\"], check=False).returncode == 0" }],
+    passing: &[
+        Passing { languages: &[Python], code: "import subprocess\n\nis_clean = subprocess.run([\"git\", \"diff\", \"--quiet\"], check=False).returncode == 0" },
+        Passing { languages: &[Python], code: "import subprocess\n\nsubprocess.run([\"git\", \"fetch\"], **{\"check\": True})" },
+    ],
 };
 
 pub const LOST_ASYNC_WORK: Rule = Rule {
@@ -41,7 +48,7 @@ pub const LOST_ASYNC_WORK: Rule = Rule {
     counted: Counted { one: "lost task or blocked event loop", many: "lost tasks or blocked event loops" },
     why: "a task nobody holds can be collected before it ends and its error is never seen, and one blocking call stops every other task",
     instead: "keep the task and await it, or start it in a TaskGroup; call the async form of whatever blocks",
-    checks: &[Check::Linter(Linted::by(Linter::Ruff, &["RUF006", "ASYNC"]))],
+    checks: &[Check::Tree { languages: &[Python], offsets: indirect_lost_async_work_in }, Check::Linter(Linted::by(Linter::Ruff, &["RUF006", "ASYNC"]))],
     rewrites: &[Rewrite {
         languages: &[Python],
         refused: "import asyncio\n\nasync def send_all(cards: list[Card]) -> None:\n    for card in cards:\n        asyncio.create_task(send(card))",
@@ -66,3 +73,153 @@ pub const MISSING_ANNOTATIONS: Rule = Rule {
     }],
     passing: &[Passing { languages: &[Python], code: "class Deck:\n    def close(self) -> None:\n        self.port.close()" }],
 };
+
+const BLOCKING_SUBPROCESS: [&str; 5] = ["run", "call", "check_call", "check_output", "Popen"];
+const BLOCKING_HTTP: [&str; 7] = ["get", "post", "put", "delete", "patch", "head", "request"];
+
+fn is_subprocess_run(target: &Target) -> bool {
+    match target {
+        Target::Imported { module, path } => module == "subprocess" && path.as_slice() == ["run"],
+        Target::Global(path) => path.as_slice() == ["subprocess", "run"],
+        _ => false,
+    }
+}
+
+fn mapping_contains_check(expression: Place<'_>, dict_keys_by_name: Option<&HashMap<String, HashSet<String>>>) -> bool {
+    let mut pending = vec![expression];
+    for _ in 0..16 {
+        let Some(current) = pending.pop() else {
+            return false;
+        };
+        match current.kind() {
+            "parenthesized_expression" => pending.extend(current.children().find(|child| child.is_named())),
+            "binary_operator" if current.operator() == Some("|") => {
+                pending.extend(current.field("left"));
+                pending.extend(current.field("right"));
+            }
+            "dictionary" => {
+                let has_check = current.children().filter(|child| child.kind() == "pair").any(|pair| pair.field("key").and_then(|found| unquote_python(found.text())).as_deref() == Some("check"));
+                if has_check {
+                    return true;
+                }
+            }
+            "call" if current.field("function").is_some_and(|callee| callee.text() == "dict") => {
+                let has_check =
+                    current.field("arguments").into_iter().flat_map(Place::children).any(|child| child.kind() == "keyword_argument" && child.field("name").is_some_and(|name| name.text() == "check"));
+                if has_check {
+                    return true;
+                }
+            }
+            "identifier" if dict_keys_by_name.and_then(|map| map.get(current.text())).is_some_and(|keys| keys.contains("check")) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn supplies_check(call: &ResolvedCall<'_>, dict_keys_by_name: Option<&HashMap<String, HashSet<String>>>) -> bool {
+    if call.preset_keywords.iter().any(|keyword| keyword == "check") {
+        return true;
+    }
+    let Some(arguments) = call.arguments else {
+        return false;
+    };
+    for child in arguments.children().filter(|child| child.is_named()) {
+        if child.kind() == "keyword_argument" && child.field("name").is_some_and(|name| name.text() == "check") {
+            return true;
+        }
+        if child.kind() == "dictionary_splat" && child.children().find(|part| part.is_named()).is_some_and(|expr| mapping_contains_check(expr, dict_keys_by_name)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn unchecked_subprocesses_in(tree: &SyntaxTree) -> Vec<usize> {
+    let targets = PythonTargets::of(tree);
+    let mut offsets = BTreeSet::new();
+    for call in &targets.calls {
+        if is_subprocess_run(&call.target) && !supplies_check(call, targets.dict_keys_for(call.call.id())) {
+            offsets.insert(call.call_start);
+        }
+    }
+    offsets.into_iter().collect()
+}
+
+fn is_task_creator(target: &Target) -> bool {
+    match target {
+        Target::Imported { module, path } => module == "asyncio" && matches!(path.as_slice(), [name] if name == "create_task" || name == "ensure_future"),
+        _ => false,
+    }
+}
+
+fn is_blocking_target(target: &Target) -> bool {
+    let Target::Imported { module, path } = target else {
+        return false;
+    };
+    let name = path.last().map(String::as_str).unwrap_or_default();
+    match module.as_str() {
+        "time" => name == "sleep",
+        "subprocess" => BLOCKING_SUBPROCESS.contains(&name),
+        "requests" | "httpx" => BLOCKING_HTTP.contains(&name),
+        "os" => name == "system",
+        "urllib" | "urllib.request" => name == "urlopen",
+        "socket" => name == "create_connection",
+        _ => false,
+    }
+}
+
+fn is_covered_by_ruff_async(target: &Target) -> bool {
+    !matches!(target, Target::Imported { module, path } if module == "socket" && path.last().map(String::as_str) == Some("create_connection"))
+}
+
+fn is_direct_ruff_syntax(call: &ResolvedCall<'_>, static_import_calls: &HashSet<usize>) -> bool {
+    if call.is_callback || !call.preset_keywords.is_empty() || !is_covered_by_ruff_async(&call.target) {
+        return false;
+    }
+    if !static_import_calls.contains(&call.call.id()) {
+        return false;
+    }
+    let Some(callee) = call.call.field("function") else {
+        return false;
+    };
+    let expected = call.target.last_name().unwrap_or_default();
+    match callee.kind() {
+        "identifier" => callee.text() == expected,
+        "attribute" => callee.field("attribute").is_some_and(|attr| attr.text() == expected) && callee.field("object").is_some_and(|receiver| receiver.kind() == "identifier"),
+        _ => false,
+    }
+}
+
+fn is_discarded_call(call: Place<'_>) -> bool {
+    let Some(parent) = call.parent() else {
+        return false;
+    };
+    if parent.kind() == "expression_statement" {
+        return true;
+    }
+    parent.kind() == "argument_list"
+        && parent.parent().is_some_and(|outer| {
+            outer.kind() == "call"
+                && outer.field("function").is_some_and(|callee| matches!(callee.text(), "list" | "tuple"))
+                && outer.parent().is_some_and(|stmt| stmt.kind() == "expression_statement")
+        })
+}
+
+fn indirect_lost_async_work_in(tree: &SyntaxTree) -> Vec<usize> {
+    let targets = PythonTargets::of(tree);
+    let mut offsets = BTreeSet::new();
+    for call in &targets.calls {
+        if is_direct_ruff_syntax(call, &targets.static_import_calls) {
+            continue;
+        }
+        if is_task_creator(&call.target) && is_discarded_call(call.call) {
+            offsets.insert(call.call_start);
+            continue;
+        }
+        if is_blocking_target(&call.target) && targets.is_in_async(call.call_start) {
+            offsets.insert(call.call_start);
+        }
+    }
+    offsets.into_iter().collect()
+}

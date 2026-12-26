@@ -1,23 +1,36 @@
 use super::attributes::attributes_in;
 use crate::pattern::Pattern;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-const LABEL_ATTRIBUTES: [&str; 8] = ["label", "text", "children", "title", "content", "aria-label", ":label", "v-bind:label"];
+const LABEL_ATTRIBUTES: [&str; 13] = ["label", "text", "children", "title", "content", ":label", "v-bind:label", "aria-label", ":aria-label", "v-bind:aria-label", "value", ":value", "v-bind:value"];
 const BUTTON_NAMES: [&str; 4] = ["Button", "button", "btn", "Btn"];
+const SUBMIT_TYPES: [&str; 3] = ["submit", "button", "reset"];
 
 static BUTTON_ROLE: Pattern = Pattern::new(r#"^(?:"button"|'button'|\{\s*["'`]button["'`]\s*\})$"#);
-static SUBMIT_INPUT_TYPE: Pattern = Pattern::new(r#"(?i)^(?:"(?:submit|button)"|'(?:submit|button)'|\{\s*["'`](?:submit|button)["'`]\s*\})$"#);
-static PROGRESS_WORD: Pattern = Pattern::new(concat!(
-    r"\b(?:Loading|Saving|Submitting|Sending|Deleting|Updating|Creating|Publishing|Processing|Uploading|Analy[sz]ing|Generating",
-    r"|Exporting|Importing|Syncing|Connecting|Committing|Retrying|Fetching|Applying)\b|\b[A-Za-z]+ing\s*(?:\.\.\.|…)"
+static PROGRESS_LABEL: Pattern = Pattern::new(concat!(
+    r"(?i)^(?:Loading|Saving|Submitting|Sending|Deleting|Updating|Creating|Publishing|Processing|Uploading|Analy[sz]ing|Generating",
+    r"|Exporting|Importing|Syncing|Connecting|Committing|Retrying|Fetching|Applying|Downloading|Installing|Building|Deploying",
+    r"|Checking|Validating|Verifying|Searching|Authenticating|Signing\s+in|Logging\s+in|Working|Waiting|Please\s+wait|In\s+progress)",
+    r"(?:\s*(?:\.\.\.|…)|\s+[A-Za-z0-9_-]+(?:\s+[A-Za-z0-9_-]+)?\s*(?:\.\.\.|…))?$",
 ));
-static CHOSEN_TEXT: Pattern = Pattern::new(r#"\{[^{}]*\?\s*["'`][^{}]*:\s*["'`][^{}]*\}"#);
+static CHOSEN_TEXT: Pattern = Pattern::new(r#"\{[^{}]*\?[^{}]*:[^{}]*\}"#);
+static REACTIVE_EXPR: Pattern = Pattern::new(r"\{\{[^{}]+\}\}|\{[^{}]*(?:&&|\|\||\?\?)[^{}]*\}|\{#if\b|\{[^{}]*`[^`]*\$\{[^{}]+\}[^`]*`[^{}]*\}");
+static STATE_LOOKUP: Pattern = Pattern::new(concat!(
+    r#"\{[^{}]*(?:(?:[A-Za-z_$][\w$]*|\]|\))\s*\[([^\[\]'"`]*[A-Za-z_$][^\[\]'"`]*)\]"#,
+    r#"|\.(?:get|at)\(([^()'"`]*[A-Za-z_$][^()'"`]*)\))[^{}]*\}"#,
+    r#"|\{\s*\{[^{}]*\}\s*\[([^\[\]'"`]*[A-Za-z_$][^\[\]'"`]*)\]\s*\}"#,
+));
 static COUNT: Pattern = Pattern::new(r"\{[^{}]*(?:\b\w*[cC]ount\b|\.length\b|\b\w*[tT]otal\w*\b|\.size\b)[^{}]*\}");
-static SPINNER: Pattern =
-    Pattern::new(r"(?i)<(?:[A-Z][\w.]*)?(?:Spinner|Loader|CircularProgress|ProgressCircular|ProgressIndicator)\b|<[a-z]+-(?:spinner|loader|progress-circular)\b|\banimate-spin\b|\bspinner\b");
-
-static SPINNER_VALUE: Pattern = Pattern::new(r"(?i)\{[^{}]*\b(?:spinner|animate-spin)\b[^{}]*\}");
+static SPINNER: Pattern = Pattern::new(concat!(
+    r"(?i)<(?:[A-Z][\w.]*)?(?:Spinner|Loader|CircularProgress|ProgressCircular|ProgressIndicator|ActivityIndicator|ProgressBar|LinearProgress|Skeleton)\b",
+    r"|<[a-z]+-(?:spinner|loader|progress-circular|progress)\b|<progress\b|\brole\s*=\s*['\x22](?:progressbar|status)['\x22]",
+    r"|\banimate-(?:spin|pulse|bounce)\b|\bspinner\b|\baria-busy\s*=|\bv-text\s*=|<Show\b|<Switch\b",
+    r"|\b(?:is)?[lL]oading\s*=\s*\{|\b(?::|v-bind:)loading\s*=",
+));
+static CHILD_BRANCH_DIRECTIVE: Pattern = Pattern::new(r"(?i)\b(?:v-if|v-else)\s*=");
+static SPINNER_VALUE: Pattern = Pattern::new(r"(?i)\{[^{}]*\b(?:spinner|animate-(?:spin|pulse|bounce))\b[^{}]*\}");
+static SINGLE_INTERPOLATION: Pattern = Pattern::new(r"^\{\s*([A-Za-z_$][\w$]*)\s*\}$");
 static GENERIC_LABEL: Pattern = Pattern::new(r"(?i)^(?:submit|ok|confirm)[.!]*$");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -40,6 +53,7 @@ struct Button {
     attribute_labels: Vec<String>,
     inner_text: String,
     tags: String,
+    child_tags: String,
     is_whole: bool,
 }
 
@@ -62,34 +76,77 @@ fn is_button_name(name: &str) -> bool {
         .any(|before| before.is_empty() || before.ends_with(|letter: char| letter.is_ascii_lowercase() || ".-".contains(letter)))
 }
 
+fn is_submit_input(name: &str, attributes: &[super::attributes::Attribute<'_>]) -> bool {
+    if !name.eq_ignore_ascii_case("input") {
+        return false;
+    }
+    attributes
+        .iter()
+        .any(|attribute| attribute.name.eq_ignore_ascii_case("type") && SUBMIT_TYPES.iter().any(|kind| attribute.value.trim_matches(['"', '\'', ' ', '{', '}']).eq_ignore_ascii_case(kind)))
+}
+
+fn has_progress_label(label: &str) -> bool {
+    for line in label.lines() {
+        let cleaned = line.trim().trim_matches(['"', '\'', '`']).trim();
+        if !cleaned.is_empty() && PROGRESS_LABEL.matches(cleaned) {
+            return true;
+        }
+    }
+    false
+}
+
+fn uses_stateful_binding(label: &str, stateful_vars: &HashSet<&str>) -> bool {
+    if stateful_vars.is_empty() {
+        return false;
+    }
+    for line in label.lines() {
+        let trimmed = line.trim();
+        if let Some(found) = SINGLE_INTERPOLATION.captures_in(trimmed).first()
+            && stateful_vars.contains(found.group(1))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_state_lookup(label: &str, render_params: &HashSet<&str>) -> bool {
+    STATE_LOOKUP.captures_in(label).into_iter().any(|found| {
+        let key = [found.group(1), found.group(2), found.group(3)].into_iter().find(|part| !part.is_empty()).unwrap_or_default().trim();
+        !render_params.contains(key)
+    })
+}
+
 impl Button {
     fn opened_by(tag: &Tag, written: &str) -> Option<Self> {
         let attributes = attributes_in(tag.attributes);
+        let is_input = is_submit_input(tag.name, &attributes);
         let has_button_role = || attributes.iter().any(|attribute| attribute.name == "role" && BUTTON_ROLE.matches(attribute.value));
-        let is_button_input = tag.name.eq_ignore_ascii_case("input")
-            && attributes.iter().any(|attribute| attribute.name == "type" && SUBMIT_INPUT_TYPE.matches(attribute.value));
-        if !is_button_name(tag.name) && !has_button_role() && !is_button_input {
+        if !is_button_name(tag.name) && !is_input && !has_button_role() {
             return None;
         }
-        let is_label_attr = |name: &str| LABEL_ATTRIBUTES.contains(&name) || (is_button_input && name == "value");
-        let label: String = attributes.iter().filter(|attribute| is_label_attr(attribute.name)).map(|attribute| format!("{}\n", attribute.value)).collect();
-        let attribute_labels: Vec<String> = attributes
-            .iter()
-            .filter(|attribute| is_label_attr(attribute.name) && attribute.name != "title")
-            .filter_map(|attribute| extract_attribute_label(attribute.name, attribute.value))
-            .collect();
+        let is_label_attr = |name: &str| LABEL_ATTRIBUTES.contains(&name) && (is_input || !matches!(name, "value" | ":value" | "v-bind:value"));
+        let labels = attributes.iter().filter(|attribute| is_label_attr(attribute.name)).map(|attribute| format!("{}\n", attribute.value));
+        let attribute_labels =
+            attributes.iter().filter(|attribute| is_label_attr(attribute.name) && attribute.name != "title").filter_map(|attribute| extract_attribute_label(attribute.name, attribute.value)).collect();
         Some(Self {
             start: tag.range.start,
-            label,
+            label: labels.collect(),
             attribute_labels,
             inner_text: String::new(),
             tags: written.to_owned(),
-            is_whole: tag.shape == Shape::SelfClosing || is_button_input,
+            child_tags: String::new(),
+            is_whole: tag.shape == Shape::SelfClosing || is_input,
         })
     }
 
-    fn carries_state(&self) -> bool {
-        [&PROGRESS_WORD, &CHOSEN_TEXT, &COUNT, &SPINNER_VALUE].iter().any(|state| state.matches(&self.label)) || SPINNER.matches(&self.tags)
+    fn carries_state(&self, stateful_vars: &HashSet<&str>, render_params: &HashSet<&str>) -> bool {
+        has_progress_label(&self.label)
+            || uses_stateful_binding(&self.label, stateful_vars)
+            || has_state_lookup(&self.label, render_params)
+            || [&CHOSEN_TEXT, &REACTIVE_EXPR, &COUNT, &SPINNER_VALUE].iter().any(|state| state.matches(&self.label))
+            || SPINNER.matches(&self.tags)
+            || CHILD_BRANCH_DIRECTIVE.matches(&self.child_tags)
     }
 
     fn has_generic_label(&self) -> bool {
@@ -117,16 +174,13 @@ fn strip_quotes(raw: &str) -> Option<&str> {
 
 fn extract_braced_literal(raw: &str) -> Option<&str> {
     let trimmed = raw.trim();
-    let inner = trimmed
-        .strip_prefix("{{")
-        .and_then(|rest| rest.strip_suffix("}}"))
-        .or_else(|| trimmed.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')))?;
+    let inner = trimmed.strip_prefix("{{").and_then(|rest| rest.strip_suffix("}}")).or_else(|| trimmed.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')))?;
     strip_quotes(inner)
 }
 
 fn extract_attribute_label(name: &str, value: &str) -> Option<String> {
     let trimmed = value.trim();
-    if name == ":label" || name == "v-bind:label" {
+    if name.starts_with(':') || name.starts_with("v-bind:") {
         return strip_quotes(trimmed).and_then(strip_quotes).map(str::to_owned);
     }
     if trimmed.starts_with('{') {
@@ -170,11 +224,11 @@ impl<'text> Page<'text> {
 
     fn open(&mut self, tag: &Tag<'text>, written: &str) {
         let opened = Button::opened_by(tag, written);
-        let is_self_contained = tag.shape == Shape::SelfClosing || opened.as_ref().is_some_and(|button| button.is_whole);
+        let is_self_closing = tag.shape == Shape::SelfClosing || opened.as_ref().is_some_and(|button| button.is_whole);
         let enclosing = self.open_elements.last().and_then(|element| element.button);
         let button = if opened.is_some() { Some(self.buttons.len()) } else { enclosing };
         self.buttons.extend(opened);
-        if is_self_contained {
+        if is_self_closing {
             return;
         }
         self.open_depths_by_name.entry(tag.name).or_default().push(self.open_elements.len());
@@ -184,7 +238,10 @@ impl<'text> Page<'text> {
     fn read_tag(&mut self, tag: &Tag<'text>, written: &str) {
         if let Some(button) = self.innermost_button() {
             button.tags.push_str(written);
-            button.label.push(' ');
+            if tag.shape != Shape::Closing {
+                button.child_tags.push_str(written);
+            }
+            button.label.push('\n');
             button.inner_text.push(' ');
         }
         if tag.shape == Shape::Closing {
@@ -209,8 +266,8 @@ fn buttons_in<'text>(text: &'text str, tags: impl IntoIterator<Item = Tag<'text>
     page.buttons
 }
 
-pub fn stateful_buttons<'text>(text: &'text str, tags: impl IntoIterator<Item = Tag<'text>>) -> Vec<usize> {
-    buttons_in(text, tags).into_iter().filter(|button| button.is_whole && button.carries_state()).map(|button| button.start).collect()
+pub fn stateful_buttons_with_vars<'text>(text: &'text str, tags: impl IntoIterator<Item = Tag<'text>>, stateful_vars: &HashSet<&str>, render_params: &HashSet<&str>) -> Vec<usize> {
+    buttons_in(text, tags).into_iter().filter(|button| button.is_whole && button.carries_state(stateful_vars, render_params)).map(|button| button.start).collect()
 }
 
 pub fn generic_buttons<'text>(text: &'text str, tags: impl IntoIterator<Item = Tag<'text>>) -> Vec<usize> {

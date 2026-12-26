@@ -43,8 +43,25 @@ pub fn program_without_a_shim(tool: &str) -> Option<PathBuf> {
     from_mise(tool).or_else(|| every_program_on_the_path(tool).into_iter().find(|program| !is_a_mise_shim(program)))
 }
 
+fn is_in_venv(program: &Path) -> bool {
+    let has_venv_config = |folder: &Path| folder.join("pyvenv.cfg").exists();
+    program.parent().is_some_and(|bin| has_venv_config(bin) || bin.parent().is_some_and(has_venv_config))
+}
+
+fn mise_python3() -> Option<PathBuf> {
+    let install = mise_install_of("python");
+    let release_folders = install.read_dir().into_iter().flatten().flatten().map(|entry| entry.path());
+    let folders = [install.join(".mise-bins"), install.join("bin")].into_iter().chain(release_folders);
+    folders.map(|folder| folder.join("python3")).find(|program| program.is_file() && !is_a_mise_shim(program) && !is_in_venv(program))
+}
+
 pub fn python() -> Option<PathBuf> {
     var_os("PYTHON_BIN").map(PathBuf::from).filter(|chosen| chosen.is_file()).or_else(|| on_the_path("python3"))
+}
+
+pub fn system_python() -> Option<PathBuf> {
+    let explicit = var_os("PYTHON_BIN").map(PathBuf::from).filter(|chosen| chosen.is_file() && !is_a_mise_shim(chosen) && !is_in_venv(chosen));
+    explicit.or_else(mise_python3).or_else(|| every_program_on_the_path("python3").into_iter().find(|program| !is_a_mise_shim(program) && !is_in_venv(program)))
 }
 
 fn package_folders(node: &Path, mise_tool: &str) -> Vec<PathBuf> {

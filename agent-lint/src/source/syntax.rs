@@ -1,5 +1,8 @@
 use super::grammar_gaps::text_the_grammar_reads;
+use super::masked::MaskedText;
+use super::tree_text;
 use crate::file_kind::{FileKind, FileKinds};
+use crate::language::Language;
 use crate::memory::peak_bytes;
 use crate::rule::Check;
 use std::num::NonZeroU16;
@@ -108,6 +111,10 @@ impl<'source> SyntaxTree<'source> {
 
     pub fn is_a_file_of_any(&self, kinds: &[FileKind]) -> bool {
         self.file_kinds.include_any_of(kinds)
+    }
+
+    pub fn masked_text(&'source self, language: Language) -> MaskedText<'source> {
+        MaskedText::of(self.text, tree_text::spans_in(self, language), language, self.file_kinds)
     }
 
     pub fn is_broken(&self) -> bool {

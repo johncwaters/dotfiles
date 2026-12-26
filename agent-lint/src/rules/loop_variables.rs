@@ -12,7 +12,11 @@ pub const LOOP_VARIABLES: Rule = Rule {
     counted: Counted { one: "overwritten loop variable", many: "overwritten loop variables" },
     why: "the loop owns that name, so a body that changes it hides which item a line works on or how often the loop runs",
     instead: "give the new value its own name, or iterate the right items",
-    checks: &[Check::Tree { languages: &[TypeScript, Tsx], offsets: overwrites_in }, Check::Linter(Linted::by(Linter::Ruff, &["PLW2901"]))],
+    checks: &[
+        Check::Tree { languages: &[TypeScript, Tsx], offsets: overwrites_in },
+        Check::Tree { languages: &[Python], offsets: python_overwrites_in },
+        Check::Linter(Linted::by(Linter::Ruff, &["PLW2901"])),
+    ],
     rewrites: &[
         Rewrite {
             languages: &[TypeScript, Tsx],
@@ -123,6 +127,68 @@ fn overwrites_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> Vec<usize> {
         if is_change(place) {
             let overwritten = changed_names(place).into_iter().filter(|name| open_loops.owns(name));
             offsets.extend(overwritten.map(|_| place.start()));
+        }
+    }
+    offsets
+}
+
+fn python_loop_targets(target: Option<Place<'_>>) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut pending: Vec<Place> = target.into_iter().collect();
+    while let Some(part) = pending.pop() {
+        match part.kind() {
+            "identifier" if part.text() != "_" => names.push(part.text()),
+            "pattern_list" | "tuple_pattern" | "list_pattern" | "list_splat_pattern" => pending.extend(part.children().filter(|child| child.is_named())),
+            _ => {}
+        }
+    }
+    names
+}
+
+fn python_case_captures(pattern: Place<'_>) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut pending = vec![pattern];
+    while let Some(part) = pending.pop() {
+        match part.kind() {
+            "identifier" if part.text() != "_" => names.push(part.text()),
+            "dotted_name" => {
+                let parts: Vec<Place> = part.children().filter(|child| child.is_named()).collect();
+                if parts.len() == 1 {
+                    pending.push(parts[0]);
+                }
+            }
+            "as_pattern" | "case_pattern" | "union_pattern" | "list_pattern" | "tuple_pattern" | "splat_pattern" => {
+                pending.extend(part.children().filter(|child| child.is_named()));
+            }
+            "class_pattern" => pending.extend(part.children().filter(|child| child.is_named() && child.kind() != "dotted_name" && !child.is_field("name"))),
+            "keyword_pattern" => pending.extend(part.children().filter(|child| child.is_named()).nth(1)),
+            "dict_pattern" => {
+                pending.extend(part.children().filter(|child| child.is_field("value") || child.kind() == "splat_pattern"));
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+fn python_overwrites_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> Vec<usize> {
+    let mut open_loops = OpenLoops::default();
+    let mut offsets = Vec::new();
+    for place in tree.places() {
+        open_loops.close_before(place.start());
+        if let Some(owner) = place.parent().filter(|parent| place.kind() == "block" && parent.kind() == "for_statement" && place.is_field("body")) {
+            let names = python_loop_targets(owner.field("left"));
+            if !names.is_empty() {
+                open_loops.open(names, place.range().end);
+            }
+        }
+        if place.kind() == "named_expression"
+            && let Some(name) = place.field("name").filter(|node| node.kind() == "identifier" && open_loops.owns(node.text()))
+        {
+            offsets.push(name.start());
+        }
+        if place.kind() == "case_pattern" && place.parent().is_some_and(|parent| parent.kind() == "case_clause") && python_case_captures(place).into_iter().any(|name| open_loops.owns(name)) {
+            offsets.push(place.start());
         }
     }
     offsets

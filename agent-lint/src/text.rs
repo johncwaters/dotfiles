@@ -49,6 +49,14 @@ impl<'text> Lines<'text> {
         let end = self.starts.get(number + 1).copied().unwrap_or(self.text.len());
         self.text[self.starts[number]..end].trim()
     }
+
+    pub fn start_of(&self, line_number: usize) -> Option<usize> {
+        line_number.checked_sub(1).and_then(|index| self.starts.get(index).copied())
+    }
+
+    pub fn text(&self) -> &'text str {
+        self.text
+    }
 }
 
 pub fn plain_text(text: &str) -> Cow<'_, str> {

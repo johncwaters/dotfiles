@@ -1,9 +1,50 @@
+use super::leaks::is_compiler_error;
 use super::shown::Owned;
+use super::{Answer, Finding, Note, NoteScope, is_leaked_any};
 use crate::judge::RuleGrowth;
+use crate::linters::reports::UNPARSED_CODE;
 use crate::rule::Rule;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 const MAX_LINES_PER_FILE: usize = 5;
+
+#[derive(Default)]
+pub struct Compared {
+    pub before: Vec<Finding>,
+    pub after: Vec<Finding>,
+    pub unjudged: Vec<String>,
+}
+
+pub fn described(note: &Note) -> String {
+    format!("{}: {}", note.linter.name(), note.words)
+}
+
+fn unparsed_in(answer: &Answer) -> BTreeSet<String> {
+    answer.findings.iter().filter(|finding| finding.code == UNPARSED_CODE).map(|finding| finding.path.clone()).collect()
+}
+
+fn notes_of_one_tree_alone(before: &Answer, after: &Answer) -> Vec<Note> {
+    let missing_from = |others: &[Note], notes: &[Note]| notes.iter().filter(|note| !others.contains(note)).cloned().collect::<Vec<_>>();
+    [missing_from(&after.notes, &before.notes), missing_from(&before.notes, &after.notes)].concat()
+}
+
+pub fn compared(before: Answer, after: Answer) -> Compared {
+    let one_sided_notes = notes_of_one_tree_alone(&before, &after);
+    let [unparsed_before, unparsed_after] = [&before, &after].map(unparsed_in);
+    let is_judged_in_both = |finding: &Finding| {
+        let is_unproven_type_finding = (is_leaked_any(&finding.code) || is_compiler_error(&finding.code)) && [&before, &after].iter().any(|answer| answer.unresolved_paths.contains(&finding.path));
+        let is_unread = finding.code != UNPARSED_CODE && [&unparsed_before, &unparsed_after].iter().any(|unparsed| unparsed.contains(&finding.path));
+        !one_sided_notes.iter().any(|note| note.covers(finding)) && !is_unproven_type_finding && !is_unread
+    };
+    let is_already_noted = |file_path: &&String| after.notes.iter().any(|note| note.scope == NoteScope::LeakedAnyIn((*file_path).clone()));
+    let is_a_lost_leak = |finding: &&Finding| is_leaked_any(&finding.code) && after.unresolved_paths.contains(&finding.path);
+    let paths_of_lost_leaks: BTreeSet<&String> = before.findings.iter().filter(is_a_lost_leak).map(|finding| &finding.path).filter(|file_path| !is_already_noted(file_path)).collect();
+    let lost_leak_notes = paths_of_lost_leaks.into_iter().map(|file_path| format!("{file_path} now uses types that do not resolve, so its leaked any was not compared"));
+    let unparsed_notes = unparsed_before.iter().map(|file_path| format!("{file_path} did not parse before this change"));
+    let unjudged = after.notes.iter().chain(&before.notes).map(described).chain(unparsed_notes).chain(lost_leak_notes).collect();
+    let [earlier, later] = [&before, &after].map(|answer| answer.findings.iter().filter(|finding| is_judged_in_both(finding)).cloned().collect());
+    Compared { before: earlier, after: later, unjudged }
+}
 
 pub struct CodeGrowth {
     pub rule: &'static Rule,
@@ -26,18 +67,37 @@ fn signed(count: usize) -> i64 {
 }
 
 fn grown_findings(before: &[Owned], after: Vec<Owned>) -> Vec<(usize, Owned)> {
+    let mut exact_before: HashMap<(String, String, String), VecDeque<usize>> = HashMap::new();
+    for (index, owned) in before.iter().enumerate() {
+        let (path, message) = identity_of(owned);
+        exact_before.entry((path, message, owned.line_text.clone())).or_default().push_back(index);
+    }
+    let mut consumed = vec![false; before.len()];
+    let mut remaining_after = Vec::new();
+    let mut grown = Vec::new();
+    for owned in after {
+        let (path, message) = identity_of(&owned);
+        if let Some(before_index) = exact_before.get_mut(&(path, message, owned.line_text.clone())).and_then(VecDeque::pop_front) {
+            consumed[before_index] = true;
+            let growth = owned.weight.saturating_sub(before[before_index].weight);
+            if growth > 0 {
+                grown.push((growth, owned));
+            }
+            continue;
+        }
+        remaining_after.push(owned);
+    }
     let mut earlier_weights: HashMap<(String, String), VecDeque<usize>> = HashMap::new();
-    for owned in before {
+    for (_, owned) in before.iter().enumerate().filter(|(index, _)| !consumed[*index]) {
         earlier_weights.entry(identity_of(owned)).or_default().push_back(owned.weight);
     }
-    let mut grown: Vec<(usize, Owned)> = after
-        .into_iter()
-        .map(|owned| {
-            let earlier = earlier_weights.get_mut(&identity_of(&owned)).and_then(VecDeque::pop_front).unwrap_or(0);
-            (owned.weight.saturating_sub(earlier), owned)
-        })
-        .filter(|(growth, _)| *growth > 0)
-        .collect();
+    for owned in remaining_after {
+        let earlier = earlier_weights.get_mut(&identity_of(&owned)).and_then(VecDeque::pop_front).unwrap_or(0);
+        let growth = owned.weight.saturating_sub(earlier);
+        if growth > 0 {
+            grown.push((growth, owned));
+        }
+    }
     grown.sort_by_key(|(growth, _)| std::cmp::Reverse(*growth));
     grown
 }

@@ -2,6 +2,8 @@ use crate::source::masked::MaskedText;
 use crate::text::{first_word_of, floor_boundary, is_word_at, is_word_byte, words_in};
 
 const BRANCH_WORDS: [&str; 4] = ["else", "elif", "elsif", "elseif"];
+const SHELL_BRANCH_WORDS: [&str; 2] = ["else", "elif"];
+const SHELL_CLOSING_KEYWORDS: [&str; 3] = ["fi", "done", "esac"];
 const LONGEST_LOOK_BACK: usize = 1000;
 const LONGEST_BRANCH: usize = 4000;
 const LONGEST_DIRECTIVE_GAP: usize = 8;
@@ -17,6 +19,39 @@ fn is_directive(code: &str, start: usize) -> bool {
 pub fn branch_offsets(code: &str) -> Vec<usize> {
     let words = BRANCH_WORDS.into_iter().flat_map(|word| words_in(code, word));
     let mut offsets: Vec<usize> = words.filter(|start| !code[..*start].ends_with(['$', '.']) && !is_directive(code, *start)).collect();
+    offsets.sort_unstable();
+    offsets
+}
+
+fn is_shell_command_boundary(before: &str) -> bool {
+    let trimmed = before.trim_end_matches([' ', '\t']);
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.ends_with('\n') {
+        return !trimmed.ends_with("\\\n");
+    }
+    if trimmed.ends_with([';', '&', '}', ')']) {
+        return true;
+    }
+    let last_word = trimmed.rsplit(|letter: char| !is_word_byte(letter as u8)).next().unwrap_or_default();
+    let word_start = trimmed.len().saturating_sub(last_word.len());
+    SHELL_CLOSING_KEYWORDS.contains(&last_word) && is_word_at(trimmed, word_start, last_word) && !trimmed[..word_start].ends_with(['$', '.', '-', '/'])
+}
+
+fn is_shell_branch_keyword(code: &str, offset: usize) -> bool {
+    let before = &code[..offset];
+    if before.ends_with(['$', '.', '-', '/']) || is_directive(code, offset) || !is_shell_command_boundary(before) {
+        return false;
+    }
+    let word_len = first_word_of(&code[offset..]).len();
+    let after = code[offset + word_len..].trim_start_matches([' ', '\t']);
+    !after.starts_with([')', '|', '='])
+}
+
+pub fn shell_branches(masked: &MaskedText) -> Vec<usize> {
+    let words = SHELL_BRANCH_WORDS.into_iter().flat_map(|word| words_in(&masked.code, word));
+    let mut offsets: Vec<usize> = words.filter(|start| is_shell_branch_keyword(&masked.code, *start)).collect();
     offsets.sort_unstable();
     offsets
 }

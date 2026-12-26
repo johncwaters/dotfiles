@@ -1,3 +1,4 @@
+use crate::call_target::python::unquote_python;
 use crate::file_kind::FileKind;
 use crate::language::Language::{Dart, Python, Tsx, TypeScript};
 use crate::linters::{Linted, Linter};
@@ -53,6 +54,7 @@ const DART_DECLARATION_WORDS: [&str; 7] = ["final", "late", "static", "required"
 
 static LOOSE_JSDOC: Pattern = Pattern::new(r#"@(?:type|param|returns?|typedef|property|prop|template|this|satisfies)\s*\{[^{}\n]*(?<!['"\w])any(?!['"\w])[^\n]*"#);
 static DART_NAME: Pattern = Pattern::new(r"(?<![\w$])dynamic\??[ \t]+(?!Function\b)[a-z_$][\w$]*(?=\s*[=;,)(}])");
+static STRINGIFIED_ANY: Pattern = Pattern::new(r"(?<![\w.])Any(?![\w])|(?<![\w])(?:typing|typing_extensions|t)\.Any(?![\w])");
 
 fn is_cast_to_unknown(place: Place) -> bool {
     place.kind() == "as_expression" && place.children().last().is_some_and(|cast_type| cast_type.text() == "unknown")
@@ -95,10 +97,44 @@ fn is_loose_python_type(name: Place, typing_names: &[&str]) -> bool {
     code_before.ends_with([':', '[', '|', ',', '(']) || code_before.ends_with("->")
 }
 
+fn is_inside_literal_subscript(place: Place) -> bool {
+    std::iter::successors(place.parent(), |parent| parent.parent()).take(5).any(|parent| parent.kind() == "subscript" && parent.field("value").is_some_and(|base| base.text().ends_with("Literal")))
+}
+
+fn is_in_python_type_context(place: Place) -> bool {
+    if is_inside_literal_subscript(place) {
+        return false;
+    }
+    let is_in_type = std::iter::successors(place.parent(), |parent| parent.parent()).take(6).any(|parent| parent.kind() == "type");
+    if is_in_type {
+        return true;
+    }
+    place
+        .parent()
+        .filter(|parent| parent.kind() == "argument_list" && parent.children().find(|child| child.is_named()) == Some(place))
+        .and_then(Place::parent)
+        .filter(|call| call.kind() == "call")
+        .and_then(|call| call.field("function"))
+        .is_some_and(|callee| callee.text() == "cast" || callee.text().ends_with(".cast"))
+}
+
+fn is_stringified_any(place: Place, typing_names: &[&str]) -> bool {
+    if place.kind() != "string" || !is_in_python_type_context(place) {
+        return false;
+    }
+    let Some(content) = unquote_python(place.text()) else {
+        return false;
+    };
+    if STRINGIFIED_ANY.matches(&content) {
+        return true;
+    }
+    typing_names.iter().any(|module| content.contains(&format!("{module}.Any")))
+}
+
 fn loose_python_types_in<'tree>(tree: &'tree SyntaxTree<'tree>) -> Vec<usize> {
     let new_names = tree.places().filter(|place| is_renamed_typing(*place)).filter_map(new_name_of);
     let typing_names: Vec<&str> = TYPING_MODULES.into_iter().chain(["t"]).chain(new_names.take(MAX_TYPING_NAMES)).collect();
-    let loose_names = tree.places().filter(|place| place.kind() == "identifier" && place.text() == "Any" && is_loose_python_type(*place, &typing_names));
+    let loose_names = tree.places().filter(|place| (place.kind() == "identifier" && place.text() == "Any" && is_loose_python_type(*place, &typing_names)) || is_stringified_any(*place, &typing_names));
     loose_names.map(Place::start).collect()
 }
 

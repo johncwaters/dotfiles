@@ -6,7 +6,7 @@ use crate::rule::{Check, Rule, Stage};
 use crate::text::{plain_text, read_regular_file};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const OFTEN_MEANT: [&str; 4] = ["eslint(no-control-regex)", "typescript(triple-slash-reference)", "B008", "F704"];
 const BIOME_CONFIG_NAMES: [&str; 4] = ["biome.json", "biome.jsonc", ".biome.json", ".biome.jsonc"];
@@ -174,8 +174,19 @@ pub fn has_its_own_rules(linter: Linter, top: &Path) -> bool {
     }
 }
 
+pub fn config_folder_for(linter: Linter, root: &Path, file_path: &str) -> Option<PathBuf> {
+    let full = root.join(file_path);
+    let start = full.parent().unwrap_or(root);
+    start.ancestors().take_while(|folder| folder.starts_with(root)).find(|folder| has_its_own_rules(linter, folder)).map(Path::to_owned)
+}
+
 pub fn repository_of(file_path: &Path) -> Option<&Path> {
     file_path.ancestors().skip(1).find(|folder| folder.join(".git").exists())
+}
+
+pub fn is_ty_environment_error(complaint: &str) -> bool {
+    let lowered = complaint.to_ascii_lowercase();
+    !CRASH_MARKERS.iter().any(|marker| lowered.contains(marker)) && TY_ENVIRONMENT_CLUES.iter().any(|clue| lowered.contains(clue))
 }
 
 pub fn blames_the_repositorys_config(linter: Linter, complaint: &str) -> bool {
@@ -206,7 +217,9 @@ impl<'rules> Owners<'rules> {
     }
 
     pub fn at_a_write_of(file_path: &str, rules: &'rules [&'static Rule], linter: Linter) -> Self {
-        let is_judged_by_its_own_rules = repository_of(Path::new(file_path)).is_some_and(|top| has_its_own_rules(linter, top));
+        let target = Path::new(file_path);
+        let is_judged_by_its_own_rules =
+            repository_of(target).is_some_and(|top| target.parent().unwrap_or(top).ancestors().take_while(|folder| folder.starts_with(top)).any(|folder| has_its_own_rules(linter, folder)));
         let limit_codes = is_judged_by_its_own_rules.then(|| RuleData::built_in().limit_codes_of(linter));
         Self { limit_codes, ..Self::at(Stage::Write, rules, linter) }
     }

@@ -7,7 +7,7 @@ use crate::module_paths::script_resolver;
 use crate::source::syntax::{Place, SyntaxTree};
 use crate::text::{Lines, read_regular_file};
 use oxc_resolver::{ResolveError, Resolver};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
@@ -16,6 +16,8 @@ const READ_EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs
 const TYPE_POSITIONS: [&str; 3] = ["import_statement", "type_query", "nested_type_identifier"];
 const CIRCLE_CODE: &str = "house(no-import-circle)";
 const MAX_CIRCLES: usize = 10_000;
+const MAX_CIRCLE_DEPTH: usize = 12;
+const MAX_BFS_VISITED: usize = 256;
 
 #[derive(Clone)]
 struct Import {
@@ -31,6 +33,7 @@ struct FileImports {
 
 struct ImportReader<'request> {
     root: &'request Path,
+    compared_roots: &'request [&'request Path],
     must_end_at: Instant,
     timed_out: bool,
     resolver: Resolver,
@@ -105,7 +108,8 @@ impl ImportReader<'_> {
     fn resolved(&mut self, importer: &Path, specifier: &str) -> Option<String> {
         match self.resolver.resolve_file(importer, specifier) {
             Ok(resolution) => {
-                let file_path = resolution.path().strip_prefix(self.root).ok()?.to_str()?.to_owned();
+                let relative = std::iter::once(self.root).chain(self.compared_roots.iter().copied()).find_map(|root| resolution.path().strip_prefix(root).ok())?;
+                let file_path = relative.to_str()?.to_owned();
                 (!file_path.contains("node_modules")).then_some(file_path)
             }
             Err(failure @ (ResolveError::TsconfigLoadFailed { .. } | ResolveError::TsconfigCircularExtend(_))) => {
@@ -165,10 +169,6 @@ impl ImportReader<'_> {
         imports
     }
 
-    fn does_import(&mut self, importer: &str, file_path: &str) -> bool {
-        self.imports_of(importer).targets.contains(file_path)
-    }
-
     fn record_circle(&mut self, file_path: &str, line: usize, mut members: Vec<String>) {
         members.sort();
         if self.seen.insert(members.clone()) {
@@ -176,17 +176,52 @@ impl ImportReader<'_> {
         }
     }
 
-    fn collect_from_import(&mut self, file_path: &str, second: &str, line: usize) {
-        if self.does_import(second, file_path) {
-            self.record_circle(file_path, line, vec![file_path.to_owned(), second.to_owned()]);
+    fn reconstruct_circle(start: &str, last: &str, previous: &HashMap<String, String>) -> Vec<String> {
+        let mut members = vec![last.to_owned()];
+        let mut current = last;
+        for _ in 0..=MAX_CIRCLE_DEPTH {
+            let Some(parent) = previous.get(current) else {
+                break;
+            };
+            members.push(parent.clone());
+            if parent == start {
+                break;
+            }
+            current = parent;
         }
-        let second_imports = self.imports_of(second);
-        for third in &second_imports.list {
+        members
+    }
+
+    fn enqueue_next(file_path: &str, current: &str, depth: usize, imports: &[Import], state: (&mut HashMap<String, String>, &mut VecDeque<(String, usize)>, &mut usize)) {
+        let (previous, queue, visited) = state;
+        for next in imports {
+            if *visited >= MAX_BFS_VISITED {
+                return;
+            }
+            if next.file_path != file_path && !previous.contains_key(&next.file_path) {
+                previous.insert(next.file_path.clone(), current.to_owned());
+                queue.push_back((next.file_path.clone(), depth + 1));
+                *visited += 1;
+            }
+        }
+    }
+
+    fn collect_from_import(&mut self, file_path: &str, second: &str, line: usize) {
+        let mut queue = VecDeque::from([(second.to_owned(), 1_usize)]);
+        let mut previous = HashMap::from([(second.to_owned(), file_path.to_owned())]);
+        let mut visited = 1_usize;
+        while let Some((current, depth)) = queue.pop_front() {
             if self.is_stopped() {
                 return;
             }
-            if third.file_path != file_path && self.does_import(&third.file_path, file_path) {
-                self.record_circle(file_path, line, vec![file_path.to_owned(), second.to_owned(), third.file_path.clone()]);
+            let imports = self.imports_of(&current);
+            if imports.targets.contains(file_path) {
+                let members = Self::reconstruct_circle(file_path, &current, &previous);
+                self.record_circle(file_path, line, members);
+                return;
+            }
+            if depth < MAX_CIRCLE_DEPTH {
+                Self::enqueue_next(file_path, &current, depth, &imports.list, (&mut previous, &mut queue, &mut visited));
             }
         }
     }
@@ -207,6 +242,7 @@ impl ImportReader<'_> {
 pub fn judge(request: &Request, must_end_at: Instant, is_told: impl Fn(&str, usize) -> bool, answer: &mut Answer) {
     let mut reader = ImportReader {
         root: request.root,
+        compared_roots: request.compared_roots,
         must_end_at,
         timed_out: false,
         resolver: script_resolver(),

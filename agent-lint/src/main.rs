@@ -1,5 +1,6 @@
 mod agent;
 mod build;
+mod call_target;
 mod commit;
 mod crash_log;
 mod file_kind;

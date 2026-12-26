@@ -6,6 +6,7 @@ pub mod engine;
 mod extended_configs;
 pub mod growths;
 mod leaks;
+mod plans;
 pub mod rule_check;
 pub mod samples;
 mod script_case;
@@ -13,19 +14,21 @@ pub mod shown;
 
 use crate::judge::MAX_JUDGED_BYTES;
 use crate::language::{Language, extension_of, file_name_of, is_test_file};
-use crate::linters::commands::{self, Depth};
-use crate::linters::owners::{blames_the_repositorys_config, has_its_own_rules};
+use crate::linters::commands;
+use crate::linters::owners::{blames_the_repositorys_config, config_folder_for, is_ty_environment_error};
+use crate::linters::programs::system_python;
 use crate::linters::reports::{REJECTED_TYPE_CONFIG_CODE, Row, UNPARSED_CODE, UNSUPPORTED_SHELL_CODE, rows_of};
-use crate::linters::rule_data::{OXLINT_CONFIG_NAME, RuleData};
+use crate::linters::rule_data::RuleData;
 use crate::linters::{Linter, linted_extension, linters_for};
 use crate::memory::lent;
 use crate::rules::is_type_aware_code;
-use crate::text::{plain_text, read_regular_file};
+use crate::text::read_regular_file;
 use checkout::is_a_type_config;
 use engine::{Bench, Running, Silence, first_words_of};
+use plans::{PlannedRun, has_stale_venv, has_ty_config, is_alias_of_a_linted_file, present, python_runs, run_in, script_runs, ty_targets};
 use script_case::LowercaseView;
 use std::collections::{BTreeSet, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -58,6 +61,7 @@ pub enum NoteScope {
     ExactFile(String),
     TypeAwareIn(String),
     LeakedAnyIn(String),
+    TypeErrorsIn(String),
     Advisory,
 }
 
@@ -103,8 +107,6 @@ struct FilesByLinter {
     rust: Vec<String>,
 }
 
-type Run = (Linter, Option<Command>);
-
 pub fn is_under(file_path: &str, folder: &str) -> bool {
     folder == "." || Path::new(file_path).starts_with(folder)
 }
@@ -127,6 +129,7 @@ impl Note {
             NoteScope::ExactFile(file_path) => finding.path == *file_path,
             NoteScope::TypeAwareIn(folder) => is_under(&finding.path, folder) && is_type_aware_code(&finding.code),
             NoteScope::LeakedAnyIn(file_path) => finding.path == *file_path && is_leaked_any(&finding.code),
+            NoteScope::TypeErrorsIn(file_path) => finding.path == *file_path && (is_leaked_any(&finding.code) || leaks::is_compiler_error(&finding.code)),
             NoteScope::Advisory => false,
         }
     }
@@ -154,25 +157,6 @@ impl Answer {
             Silence::Crashed(words) | Silence::Fatal(words) => self.broken.push(Note { linter, scope: NoteScope::Everything, words: first_words_of(&words) }),
         }
     }
-}
-
-fn is_alias_of_a_linted_file(path: &Path) -> bool {
-    if !path.symlink_metadata().is_ok_and(|found| found.file_type().is_symlink()) {
-        return false;
-    }
-    let Ok(resolved) = path.canonicalize() else {
-        return false;
-    };
-    extension_of(&resolved.to_string_lossy()).is_some_and(|extension| extension == "rs" || !linters_for(&extension).is_empty())
-}
-
-fn is_present(request: &Request, file_path: &str) -> bool {
-    let path = request.root.join(file_path);
-    if extension_of(file_path).is_some() { path.is_file() } else { path.is_file() && !is_alias_of_a_linted_file(&path) }
-}
-
-fn present(request: &Request, files: &[String]) -> Vec<String> {
-    files.iter().filter(|file_path| is_present(request, file_path)).cloned().collect()
 }
 
 fn extension_by_content(request: &Request, file_path: &str) -> Option<String> {
@@ -211,62 +195,6 @@ fn files_by_linter(request: &Request) -> FilesByLinter {
     sorted
 }
 
-fn targets_of(request: &Request, linter: Linter, changed: &[String]) -> Vec<String> {
-    let is_read = |target: &&String| {
-        let path = request.root.join(target);
-        path.is_dir() || (path.is_file() && extension_of(target).is_some_and(|extension| linters_for(&extension).contains(&linter)))
-    };
-    let whole = request.whole_folders.unwrap_or_default().iter().filter(is_read).cloned();
-    let targets: BTreeSet<String> = whole.chain(present(request, changed)).collect();
-    targets.into_iter().collect()
-}
-
-fn run_over(linter: Linter, command: Option<Command>, targets: &[String]) -> Option<Run> {
-    let with_targets = |mut known: Command| {
-        known.args(targets);
-        known
-    };
-    (!targets.is_empty()).then(|| (linter, command.map(with_targets)))
-}
-
-fn script_runs(request: &Request, scripts: &[String], has_script_manifest: bool, lowercase_view: Option<&LowercaseView>) -> Vec<Run> {
-    if scripts.is_empty() && !has_script_manifest {
-        return Vec::new();
-    }
-    let has_own_rules = has_its_own_rules(Linter::Oxlint, request.root);
-    let oxlint = commands::oxlint(&request.config_folder.join(OXLINT_CONFIG_NAME), !has_own_rules, Depth::WithTypes);
-    let raw_targets = targets_of(request, Linter::Oxlint, scripts);
-    let oxlint_targets = match lowercase_view {
-        Some(view) => view.mapped_targets(raw_targets),
-        None => raw_targets,
-    };
-    let limits = run_over(Linter::Oxlint, oxlint, &oxlint_targets);
-    let own = (has_own_rules && !scripts.is_empty()).then(|| run_over(Linter::Biome, commands::biome(), &present(request, scripts))).flatten();
-    limits.into_iter().chain(own).collect()
-}
-
-fn has_ty_config(root: &Path) -> bool {
-    root.join("ty.toml").is_file() || read_regular_file(&root.join("pyproject.toml"), MAX_JUDGED_BYTES).is_some_and(|text| plain_text(&text).lines().any(|line| line.starts_with("[tool.ty")))
-}
-
-fn python_runs(request: &Request, python: &[String]) -> Vec<Run> {
-    if python.is_empty() {
-        return Vec::new();
-    }
-    let rules = &request.rule_data.ruff;
-    let has_own_rules = has_its_own_rules(Linter::Ruff, request.root);
-    let codes = if has_own_rules { rules.limit_codes.clone() } else { rules.every_code() };
-    let files = present(request, python);
-    let typed: Vec<String> = python.iter().filter(|file_path| extension_of(file_path).is_some()).cloned().collect();
-    let runs = [
-        run_over(Linter::Ruff, commands::ruff(rules, &codes), &files),
-        run_over(Linter::PythonScopes, commands::python_scopes(), &files),
-        has_own_rules.then(|| run_over(Linter::RepositoryRuff, commands::repository_ruff(request.config_folder), &files)).flatten(),
-        (!typed.is_empty()).then(|| run_over(Linter::Ty, commands::ty(request.config_folder, has_ty_config(request.root)), &targets_of(request, Linter::Ruff, &typed))).flatten(),
-    ];
-    runs.into_iter().flatten().collect()
-}
-
 fn started(working_directory: &Path, bench: &Bench, linter: Linter, command: Option<Command>) -> Result<Running, Silence> {
     let mut installed = command.ok_or_else(|| Silence::Crashed("it is not installed".to_owned()))?;
     installed.current_dir(working_directory);
@@ -299,54 +227,66 @@ fn unreadable_path_of(root: &Path, finding: &Finding) -> String {
     cleaned
 }
 
-fn is_judged(finding: &Finding) -> bool {
+fn is_judged(request: &Request, finding: &Finding, oxlint_limits: &[String]) -> bool {
     let is_blind_to_a_template = finding.linter == Linter::Biome
         && BIOME_RULES_BLIND_TO_TEMPLATES.iter().any(|ending| finding.code.ends_with(ending))
         && extension_of(&finding.path).is_some_and(|extension| COMPONENT_EXTENSIONS.contains(&extension.as_str()));
     let is_an_untyped_test = finding.linter == Linter::RepositoryRuff && finding.code.starts_with(ANNOTATION_CODES) && finding.code != LOOSE_ANNOTATION_CODE && is_test_file(&finding.path);
-    !is_blind_to_a_template && !is_an_untyped_test
+    let is_owned_by_biome = finding.linter == Linter::Oxlint
+        && !is_type_aware_code(&finding.code)
+        && !oxlint_limits.iter().any(|limit| finding.code.starts_with(limit))
+        && config_folder_for(Linter::Biome, request.root, &finding.path).is_some();
+    !is_blind_to_a_template && !is_an_untyped_test && !is_owned_by_biome
 }
 
-fn reported_path(root: &Path, linter: Linter, raw_path: &str, lowercase_view: Option<&LowercaseView>) -> String {
-    match lowercase_view.filter(|_| linter == Linter::Oxlint) {
-        Some(view) => view.original_path(&path_in(&view.root, raw_path)),
-        None => path_in(root, raw_path),
+fn reported_path(root: &Path, run: &PlannedRun, raw_path: &str, lowercase_view: Option<&LowercaseView>) -> String {
+    if let Some(view) = lowercase_view.filter(|_| run.linter == Linter::Oxlint) {
+        return view.original_path(&path_in(&view.root, raw_path));
     }
+    if Path::new(raw_path).is_absolute() {
+        return path_in(root, raw_path);
+    }
+    let relative = path_in(&run.working_directory, raw_path);
+    if run.path_prefix.as_os_str().is_empty() {
+        return path_in(root, &relative);
+    }
+    run.path_prefix.join(relative).to_string_lossy().into_owned()
 }
 
-fn keep_rows(request: &Request, linter: Linter, rows: Vec<Row>, lowercase_view: Option<&LowercaseView>, answer: &mut Answer) {
+fn keep_rows(request: &Request, run: &PlannedRun, rows: Vec<Row>, lowercase_view: Option<&LowercaseView>, answer: &mut Answer) {
+    let oxlint_limits = request.rule_data.limit_codes_of(Linter::Oxlint);
     for Row { path, line, code, message } in rows {
-        let finding = Finding { linter, code, path: reported_path(request.root, linter, &path, lowercase_view), line, message };
+        let finding = Finding { linter: run.linter, code, path: reported_path(request.root, run, &path, lowercase_view), line, message };
         match finding.code.as_str() {
             REJECTED_TYPE_CONFIG_CODE => {
                 let scope = NoteScope::TypeAwareIn(tsconfig_folder(&finding.path));
-                answer.note_about(request, linter, scope, &format!("type-aware rules skipped, {}:{line} {}", finding.path, finding.message));
+                answer.note_about(request, run.linter, scope, &format!("type-aware rules skipped, {}:{line} {}", finding.path, finding.message));
             }
-            UNSUPPORTED_SHELL_CODE => answer.note(request, linter, Some(&finding.path), &format!("{} is written for a shell it cannot read", finding.path)),
-            UNPARSED_CODE if linter == Linter::PythonScopes => answer.note(request, linter, Some(&finding.path), &finding.message),
-            TY_IO_CODE if linter == Linter::Ty => {
+            UNSUPPORTED_SHELL_CODE => answer.note(request, run.linter, Some(&finding.path), &format!("{} is written for a shell it cannot read", finding.path)),
+            UNPARSED_CODE if run.linter == Linter::PythonScopes => answer.note(request, run.linter, Some(&finding.path), &finding.message),
+            TY_IO_CODE if run.linter == Linter::Ty => {
                 let subject = unreadable_path_of(request.root, &finding);
                 let words = if finding.path.is_empty() { finding.message.clone() } else { format!("{}: {}", finding.path, finding.message) };
-                answer.note_about(request, linter, NoteScope::ExactFile(subject), &words);
+                answer.note_about(request, run.linter, NoteScope::ExactFile(subject), &words);
             }
-            RUFF_IO_CODE if matches!(linter, Linter::Ruff | Linter::RepositoryRuff) => {
-                answer.note_about(request, linter, NoteScope::ExactFile(finding.path.clone()), &format!("{}: {}", finding.path, finding.message));
+            RUFF_IO_CODE if matches!(run.linter, Linter::Ruff | Linter::RepositoryRuff) => {
+                answer.note_about(request, run.linter, NoteScope::ExactFile(finding.path.clone()), &format!("{}: {}", finding.path, finding.message));
             }
-            _ if is_judged(&finding) => answer.findings.push(finding),
+            _ if is_judged(request, &finding, &oxlint_limits) => answer.findings.push(finding),
             _ => {}
         }
     }
 }
 
-fn keep_answer(request: &Request, linter: Linter, answered: Result<String, Silence>, lowercase_view: Option<&LowercaseView>, answer: &mut Answer) {
+fn keep_answer(request: &Request, run: &PlannedRun, answered: Result<String, Silence>, lowercase_view: Option<&LowercaseView>, answer: &mut Answer) {
     let output = match answered {
         Ok(output) => output,
-        Err(silence) => return answer.keep_silence(request, linter, None, silence),
+        Err(silence) => return answer.keep_silence(request, run.linter, None, silence),
     };
-    let Some(rows) = lent(MAX_READING_ADDRESS_BYTES, || rows_of(linter, &output)) else {
-        return answer.keep_silence(request, linter, None, Silence::Crashed(output));
+    let Some(rows) = lent(MAX_READING_ADDRESS_BYTES, || rows_of(run.linter, &output)) else {
+        return answer.keep_silence(request, run.linter, None, Silence::Crashed(output));
     };
-    keep_rows(request, linter, rows, lowercase_view, answer);
+    keep_rows(request, run, rows, lowercase_view, answer);
 }
 
 fn without_repeats(findings: Vec<Finding>) -> Vec<Finding> {
@@ -356,23 +296,59 @@ fn without_repeats(findings: Vec<Finding>) -> Vec<Finding> {
 }
 
 fn filter_proven_findings(request: &Request, answer: &mut Answer) {
-    answer.unresolved_paths = leaks::paths_with_unresolved_types(request.root, &answer.findings);
+    let context = leaks::analyze_unresolved(request.root, &answer.findings);
     let mut unjudged_leaks = BTreeSet::new();
+    let mut unjudged_packages = BTreeSet::new();
+    let mut unjudged_environment = BTreeSet::new();
     let mut proven = Vec::new();
     for finding in std::mem::take(&mut answer.findings) {
-        if leaks::is_proven(&finding, &answer.unresolved_paths) {
+        if context.is_proven(&finding) {
             proven.push(finding);
             continue;
         }
-        if is_leaked_any(&finding.code) && leaks::is_typed_file(&finding.path) && !leaks::is_error_typed(&finding) && answer.unresolved_paths.contains(&finding.path) {
+        if context.missing_package_paths.contains(&finding.path) && (is_leaked_any(&finding.code) || leaks::is_compiler_error(&finding.code)) {
+            unjudged_packages.insert(finding.path);
+            continue;
+        }
+        if leaks::is_compiler_error(&finding.code) && leaks::is_typed_file(&finding.path) && context.whole_file_unresolved.contains(&finding.path) {
+            unjudged_environment.insert(finding.path);
+            continue;
+        }
+        if is_leaked_any(&finding.code) && leaks::is_typed_file(&finding.path) && !leaks::is_error_typed(&finding) && context.whole_file_unresolved.contains(&finding.path) {
             unjudged_leaks.insert(finding.path);
         }
     }
+    for file_path in unjudged_packages {
+        let words = format!("{file_path} has missing packages, so its TypeScript types and leaked any were not judged");
+        answer.note_about(request, Linter::Oxlint, NoteScope::TypeErrorsIn(file_path), &words);
+    }
+    for file_path in unjudged_environment {
+        let words = format!("{file_path} has unresolved environment types, so its TypeScript types and leaked any were not judged");
+        answer.note_about(request, Linter::Oxlint, NoteScope::TypeErrorsIn(file_path), &words);
+    }
     for file_path in unjudged_leaks {
-        let words = format!("{file_path} has missing packages or unresolved types, so its leaked any was not judged");
+        let words = format!("{file_path} has unresolved types, so its leaked any was not judged");
         answer.note_about(request, Linter::Oxlint, NoteScope::LeakedAnyIn(file_path), &words);
     }
+    answer.unresolved_paths = context.whole_file_unresolved;
     answer.findings = without_repeats(proven);
+}
+
+fn retry_ty_without_venv(request: &Request, bench: &Bench, python_files: &[String], answered: Result<String, Silence>) -> Result<String, Silence> {
+    let Err(Silence::Crashed(ref words)) = answered else {
+        return answered;
+    };
+    if !is_ty_environment_error(words) || has_stale_venv(request.root) {
+        return answered;
+    }
+    let Some(fallback) = system_python() else {
+        return answered;
+    };
+    let targets = ty_targets(request, python_files);
+    let Some(run) = run_in(Linter::Ty, commands::ty(request.config_folder, has_ty_config(request.root), Some(&fallback)), &targets, request.root.to_owned(), PathBuf::new()) else {
+        return answered;
+    };
+    started(&run.working_directory, bench, Linter::Ty, run.command).and_then(Running::answer)
 }
 
 pub fn judge(request: &Request, bench: &Bench) -> Answer {
@@ -381,19 +357,22 @@ pub fn judge(request: &Request, bench: &Bench) -> Answer {
     let mut answer = Answer::default();
     let mut runs = script_runs(request, &files.scripts, files.has_script_manifest, lowercase_view.as_ref());
     runs.extend(python_runs(request, &files.python));
-    runs.extend(run_over(Linter::ShellCheck, commands::shellcheck(), &present(request, &files.shell)));
+    runs.extend(run_in(Linter::ShellCheck, commands::shellcheck(), &present(request, &files.shell), request.root.to_owned(), PathBuf::new()));
     let mut waiting = Vec::new();
-    for (linter, command) in runs {
-        let working_directory = lowercase_view.as_ref().filter(|_| linter == Linter::Oxlint).map_or(request.root, |view| view.root.as_path());
-        let running = started(working_directory, bench, linter, command);
+    for mut run in runs {
+        let running = started(&run.working_directory, bench, run.linter, run.command.take());
         if request.pace == Pace::AllAtOnce {
-            waiting.push((linter, running));
+            waiting.push((run, running));
             continue;
         }
-        keep_answer(request, linter, running.and_then(Running::answer), lowercase_view.as_ref(), &mut answer);
+        let answered = running.and_then(Running::answer);
+        let final_answer = if run.linter == Linter::Ty { retry_ty_without_venv(request, bench, &files.python, answered) } else { answered };
+        keep_answer(request, &run, final_answer, lowercase_view.as_ref(), &mut answer);
     }
-    for (linter, running) in waiting {
-        keep_answer(request, linter, running.and_then(Running::answer), lowercase_view.as_ref(), &mut answer);
+    for (run, running) in waiting {
+        let answered = running.and_then(Running::answer);
+        let final_answer = if run.linter == Linter::Ty { retry_ty_without_venv(request, bench, &files.python, answered) } else { answered };
+        keep_answer(request, &run, final_answer, lowercase_view.as_ref(), &mut answer);
     }
     for file_path in present(request, &files.scripts_without_an_extension) {
         answer.note(request, Linter::Oxlint, Some(&file_path), &format!("{file_path} is a script without an extension, which Oxlint cannot read"));

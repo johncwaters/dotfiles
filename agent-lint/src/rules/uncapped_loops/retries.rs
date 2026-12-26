@@ -1,5 +1,7 @@
+use super::bounds::Bounds;
 use super::facts::{Change, LoopFacts, encloses};
-use super::replies::HARMLESS_BUILTINS;
+use super::replies::{HARMLESS_BUILTINS, Replies};
+use super::syntax::LoopSyntax;
 use crate::source::syntax::Place;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -11,6 +13,7 @@ const HARMLESS_OWNERS: [&str; 8] = ["console", "Math", "Object", "Array", "JSON"
 
 struct Attempt<'facts, 'source> {
     facts: &'facts LoopFacts<'source>,
+    bounds: Bounds<'facts, 'source>,
     condition_names: HashSet<&'source str>,
     awaited_names: HashSet<&'source str>,
     stepped_names: HashSet<&'source str>,
@@ -69,10 +72,14 @@ impl<'facts, 'source> Attempt<'facts, 'source> {
         let first_await = run_by_the_try().find(|part| facts.syntax.is_await(*part));
         let first_call = || run_by_the_try().find(|part| facts.syntax.is_call(*part) && !is_harmless(*part, &condition_names));
         let first_risk = first_await.or_else(first_call).map_or(usize::MAX, Place::start);
+        let bounds = Bounds::of(facts, Replies::default());
+        let reset_names: HashSet<&str> = facts.changes.iter().filter(|change| !change.is_step && !change.is_in_inner_function).flat_map(|change| change.names.iter().copied()).collect();
+        let stepped_names = facts.changes.iter().filter(|change| change.is_step).flat_map(|change| change.names.iter().copied()).filter(|name| !reset_names.contains(name)).collect();
         Some(Self {
             facts,
+            bounds,
             awaited_names: awaited_names(facts),
-            stepped_names: facts.changes.iter().filter(|change| change.is_step).flat_map(|change| change.names.iter().copied()).collect(),
+            stepped_names,
             tried: [body.range(), otherwise.unwrap_or(body).range()],
             first_risk,
             advancing: statements.first().filter(|_| statements.len() > 1).map(|statement| statement.range()),
@@ -102,6 +109,10 @@ impl<'facts, 'source> Attempt<'facts, 'source> {
     }
 
     fn is_reached_after_failure(&self, way_out: Place<'source>) -> bool {
+        let all_guards = self.facts.guards_of(way_out, &self.facts.place.range());
+        if all_guards.iter().filter_map(|guard| LoopSyntax::condition_of(*guard)).any(|condition| self.bounds.guard_is_broken_cap(condition)) {
+            return false;
+        }
         let range = way_out.range();
         let Some(tried) = self.tried_part_around(&range) else {
             return true;

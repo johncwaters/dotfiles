@@ -11,8 +11,8 @@
         ]
       }
     ],
-    "typescript/no-misused-promises": ["error", { "checksConditionals": false }],
-    "typescript/no-base-to-string": "error",
+    "typescript/no-misused-promises": ["error", { "checksConditionals": true }],
+    "typescript/no-base-to-string": ["error", { "checkUnknown": true }],
     "typescript/no-explicit-any": "error",
     "typescript/no-unsafe-function-type": "error",
     "typescript/no-non-null-assertion": "error",

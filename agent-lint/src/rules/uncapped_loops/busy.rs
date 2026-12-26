@@ -6,10 +6,12 @@ use crate::pattern::Pattern;
 use crate::source::syntax::Place;
 use std::collections::HashSet;
 
-static BUSY_STATUS: Pattern = Pattern::new(r"(?i)(?:too_?many_?requests|service_?unavailable|http_?(?:429|503)\w*)$");
+static BUSY_STATUS: Pattern = Pattern::new(r"(?i)(?:too_?many_?requests|service_?unavailable|http_?(?:429|503)\w*|status_?(?:ok|pending|retrying|failed|error))$");
 static BUSY_REPLY: Pattern = Pattern::new(concat!(
-    r"(?i)(?:status\w*|\.code)\s*(?:={2,3}|in)\s*[\[({]?\s*(?:[\w.]+\s*,\s*)*(?:(?:429|503)\b|[\w.]*(?:too_?many_?requests|service_?unavailable|http_?(?:429|503)))",
-    r"|\b(?:429|503|[\w.]*(?:too_?many_?requests|service_?unavailable))\s*={2,3}\s*[\w.]*(?:status|\.code)",
+    r"(?i)(?:status\w*|\.code|\bexit_?code|\breturn_?code)\s*(?:={2,3}|!={1,2}|>=|>|<=|<|\bin\b)\s*[\[({]?\s*(?:[\w.]+\s*,\s*)*(?:(?:429|503|500|502|504|400|200|0)\b|[\w.]*(?:too_?many_?requests|service_?unavailable|http_?(?:429|503)))",
+    r"|\b(?:429|503|500|200|[\w.]*(?:too_?many_?requests|service_?unavailable))\s*(?:={2,3}|!={1,2}|<=|<)\s*[\w.]*(?:status|\.code)",
+    r"|(?i)(?:!|\bnot\s+)[\w.]+\.ok\b|\b[\w.]+\.(?:is_err|isErr)\s*\(\s*\)",
+    r#"|(?i)(?:status\w*|state)\s*(?:={2,3}|!={1,2}|\bin\b)\s*[\[({]?\s*["'](?:pending|retrying|running|queued|waiting|in_progress|failed|error|busy|ready|done|completed|succeeded|ok)["']"#,
 ));
 static REPLY_NAMES_THE_WAIT: Pattern = Pattern::new(r#"(?i)[\w\])]\.retry_?after\b|["']retry-after["']"#);
 static MAY_GIVE_UP: Pattern = Pattern::new(r"(?i)attempt|retries|budget|deadline|quota|or_?raise|or_?throw|(?:^|\.)(?:raise|throw|check|ensure|require|assert)_?");

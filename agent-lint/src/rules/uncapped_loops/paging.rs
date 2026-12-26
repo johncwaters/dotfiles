@@ -152,7 +152,14 @@ pub fn ends_only_by_a_reply(facts: &LoopFacts) -> bool {
         return false;
     }
     let bounds = Bounds::of(facts, replies);
+    let broken = bounds.broken_counters_in(facts.condition, false);
+    let effective_names: HashSet<&str> = names.into_iter().filter(|name| !broken.contains(name)).collect();
+    if effective_names.is_empty() {
+        return false;
+    }
     let is_emptied = |change: &Change| change.value.is_some_and(|value| EMPTY_VALUES.contains(&value.text()));
     let replied_names: HashSet<&str> = condition.changes.iter().filter(|change| !is_emptied(change)).flat_map(|change| change.names.iter().copied()).collect();
-    names.is_subset(&replied_names) && condition.changes.iter().all(|change| condition.is_set_by_a_reply(change, &bounds)) && !bounds.end_the_loop()
+    effective_names.is_subset(&replied_names)
+        && condition.changes.iter().filter(|change| change.names.iter().any(|name| effective_names.contains(name))).all(|change| condition.is_set_by_a_reply(change, &bounds))
+        && !bounds.end_the_loop()
 }

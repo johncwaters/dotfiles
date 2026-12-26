@@ -4,9 +4,61 @@ mod dart;
 pub(crate) mod markup_tags;
 mod syntax_tags;
 
-use crate::language::Language::{Astro, Dart, Markup, QuotedMarkup, Tsx};
+use crate::file_kind::FileKinds;
+use crate::language::Language::{Astro, Dart, Markup, QuotedMarkup, Tsx, TypeScript};
+use crate::pattern::Pattern;
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
-use buttons::{generic_buttons, stateful_buttons};
+use crate::source::markup;
+use crate::source::masked::MaskedText;
+use crate::source::syntax::SyntaxTree;
+use attributes::attributes_in;
+use buttons::{Tag, generic_buttons, stateful_buttons_with_vars};
+use std::collections::HashSet;
+
+static INLINE_ASSIGNMENT: Pattern = Pattern::new(r"\b([A-Za-z_$][\w$]*)\s*(?:\+|-)?=(?!=|>)");
+
+fn record_handler_assignments(attributes: &str, declared: &HashSet<String>, stateful: &mut HashSet<String>) {
+    for attribute in attributes_in(attributes) {
+        let is_handler = attribute.name.starts_with("on:") || (attribute.name.starts_with("on") && attribute.name.len() > 2);
+        if !is_handler || !attribute.value.starts_with('{') {
+            continue;
+        }
+        let assigned = INLINE_ASSIGNMENT.captures_in(attribute.value).into_iter().map(|found| found.group(1)).filter(|target| declared.contains(*target));
+        stateful.extend(assigned.map(str::to_owned));
+    }
+}
+
+fn inline_reassigned_vars(tags: &[Tag<'_>], declared: &HashSet<String>, stateful: &mut HashSet<String>) {
+    if declared.is_empty() {
+        return;
+    }
+    for tag in tags {
+        record_handler_assignments(tag.attributes, declared, stateful);
+    }
+}
+
+fn markup_stateful_buttons(masked: &MaskedText) -> Vec<usize> {
+    let tags = markup_tags::tags_in(&masked.code);
+    let owned_scripts: Vec<String> = if masked.scripts.is_empty() && masked.text.contains("<script") { markup::scripts_in(masked.text, masked.language, false) } else { Vec::new() };
+    let scripts = if masked.scripts.is_empty() { owned_scripts.as_slice() } else { masked.scripts };
+    let mut declared = HashSet::new();
+    let mut stateful = HashSet::new();
+    if !scripts.is_empty()
+        && masked.code.contains('{')
+        && let Some(grammar) = TypeScript.grammar()
+    {
+        for script in scripts {
+            SyntaxTree::read(script, &grammar, &FileKinds::unnamed(), |tree| {
+                let bindings = syntax_tags::label_bindings_in(tree);
+                declared.extend(bindings.declared.into_iter().map(str::to_owned));
+                stateful.extend(bindings.stateful.into_iter().map(str::to_owned));
+            });
+        }
+        inline_reassigned_vars(&tags, &declared, &mut stateful);
+    }
+    let stateful_refs: HashSet<&str> = stateful.iter().map(String::as_str).collect();
+    stateful_buttons_with_vars(&masked.code, tags, &stateful_refs, &HashSet::new())
+}
 
 pub const BUTTON_LABELS: Rule = Rule {
     id: "constant-button-labels",
@@ -19,7 +71,7 @@ pub const BUTTON_LABELS: Rule = Rule {
               and show the spinner, progress text, count or outcome as a sibling outside it",
     checks: &[
         Check::Tree { languages: &[Tsx], offsets: |tree| syntax_tags::stateful_buttons_in(tree) },
-        Check::Text { languages: &[Markup, Astro, QuotedMarkup], offsets: |masked| stateful_buttons(&masked.code, markup_tags::tags_in(&masked.code)) },
+        Check::Text { languages: &[Markup, Astro, QuotedMarkup], offsets: markup_stateful_buttons },
         Check::Text { languages: &[Dart], offsets: dart::stateful_buttons_in },
     ],
     rewrites: &[
@@ -60,16 +112,8 @@ pub const GENERIC_BUTTON_LABELS: Rule = Rule {
         Check::Text { languages: &[Dart], offsets: dart::generic_buttons_in },
     ],
     rewrites: &[
-        Rewrite {
-            languages: &[Tsx],
-            refused: "const action = <button onClick={invite}>Submit</button>;",
-            write: "const action = <button onClick={invite}>Send invite</button>;",
-        },
-        Rewrite {
-            languages: &[Markup, Astro, QuotedMarkup],
-            refused: "<button type=\"submit\">Confirm</button>",
-            write: "<button type=\"submit\">Archive class</button>",
-        },
+        Rewrite { languages: &[Tsx], refused: "const action = <button onClick={invite}>Submit</button>;", write: "const action = <button onClick={invite}>Send invite</button>;" },
+        Rewrite { languages: &[Markup, Astro, QuotedMarkup], refused: "<button type=\"submit\">Confirm</button>", write: "<button type=\"submit\">Archive class</button>" },
         Rewrite {
             languages: &[Dart],
             refused: "final action = FilledButton(onPressed: invite, child: const Text('OK'));",

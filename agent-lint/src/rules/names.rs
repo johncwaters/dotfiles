@@ -13,6 +13,7 @@ use crate::rule::{Check, Counted, Counting, Rule, Stage};
 use binding::Binding;
 
 const SCRIPT_NAMES: &[&str] = &["identifier", "property_identifier", "private_property_identifier"];
+const RUST_NAMES: &[&str] = &["identifier", "field_identifier"];
 
 pub const VAGUE_NAMES: Rule = Rule {
     id: "no-vague-names",
@@ -26,7 +27,7 @@ pub const VAGUE_NAMES: Rule = Rule {
     checks: &[
         Check::Nodes { languages: &[TypeScript, Tsx], node_kinds: SCRIPT_NAMES, counts: |name| holds(typescript::binding_at(name), Binding::is_vague) },
         Check::Nodes { languages: &[Python], node_kinds: &["identifier"], counts: |name| holds(python::binding_at(name), Binding::is_vague) },
-        Check::Nodes { languages: &[Rust], node_kinds: &["identifier"], counts: |name| holds(rust::binding_at(name), Binding::is_vague) },
+        Check::Nodes { languages: &[Rust], node_kinds: RUST_NAMES, counts: |name| holds(rust::binding_at(name), Binding::is_vague) },
         Check::Text { languages: &[Dart], offsets: |masked| dart::offsets_of(masked, |binding| binding.is_vague()) },
     ],
     rewrites: samples::VAGUE_REWRITES,
@@ -44,7 +45,7 @@ pub const BOOLEAN_NAMES: Rule = Rule {
     checks: &[
         Check::Nodes { languages: &[TypeScript, Tsx], node_kinds: SCRIPT_NAMES, counts: |name| holds(typescript::binding_at(name), Binding::hides_its_truth) },
         Check::Nodes { languages: &[Python], node_kinds: &["identifier"], counts: |name| holds(python::binding_at(name), Binding::hides_its_truth) },
-        Check::Nodes { languages: &[Rust], node_kinds: &["identifier"], counts: |name| holds(rust::binding_at(name), Binding::hides_its_truth) },
+        Check::Nodes { languages: &[Rust], node_kinds: RUST_NAMES, counts: |name| holds(rust::binding_at(name), Binding::hides_its_truth) },
         Check::Text { languages: &[Dart], offsets: |masked| dart::offsets_of(masked, |binding| binding.hides_its_truth()) },
     ],
     rewrites: samples::BOOLEAN_REWRITES,
@@ -62,7 +63,7 @@ pub const DURATION_NAMES: Rule = Rule {
     checks: &[
         Check::Nodes { languages: &[TypeScript, Tsx], node_kinds: SCRIPT_NAMES, counts: |name| holds(typescript::binding_at(name), Binding::hides_its_unit) },
         Check::Nodes { languages: &[Python], node_kinds: &["identifier"], counts: |name| holds(python::binding_at(name), Binding::hides_its_unit) },
-        Check::Nodes { languages: &[Rust], node_kinds: &["identifier"], counts: |name| holds(rust::binding_at(name), Binding::hides_its_unit) },
+        Check::Nodes { languages: &[Rust], node_kinds: RUST_NAMES, counts: |name| holds(rust::binding_at(name), Binding::hides_its_unit) },
         Check::Text { languages: &[Dart], offsets: |masked| dart::offsets_of(masked, |binding| binding.hides_its_unit()) },
     ],
     rewrites: samples::DURATION_REWRITES,

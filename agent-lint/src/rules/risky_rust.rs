@@ -1,9 +1,11 @@
+use crate::call_target::rust::{RustTargets, RustUse};
+use crate::call_target::{ResolvedCall, Target};
 use crate::file_kind::FileKind;
 use crate::language::Language::Rust;
 use crate::pattern::Pattern;
-use crate::renames::{RenamedImport, RenamedPackage};
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
-use crate::source::masked::MaskedText;
+use crate::source::syntax::SyntaxTree;
+use std::collections::BTreeSet;
 
 pub const RISKY_RUST: Rule = Rule {
     id: "no-risky-rust",
@@ -13,7 +15,7 @@ pub const RISKY_RUST: Rule = Rule {
     counted: Counted { one: "unsafe block, macro definition, unbounded channel, or deliberate leak", many: "unsafe blocks, macro definitions, unbounded channels, or deliberate leaks" },
     why: "each one gives up a guarantee the compiler or a bound would have kept",
     instead: "use the safe API or a maintained crate that wraps it, write a function or a generic in place of macro_rules!, give the channel a capacity, and let ownership drop the value",
-    checks: &[Check::Text { languages: &[Rust], offsets: risks_in }],
+    checks: &[Check::Tree { languages: &[Rust], offsets: risks_in }],
     rewrites: &[
         Rewrite {
             languages: &[Rust],
@@ -32,29 +34,93 @@ pub const RISKY_RUST: Rule = Rule {
     passing: &[
         Passing { languages: &[Rust], code: "#![forbid(unsafe_code)]\nfn open() {\n    let cache: LruCache<u32, u32> = LruCache::unbounded();\n}" },
         Passing { languages: &[Rust], code: "fn price(price_of: fn(&Card) -> u32) {\n    drop(price_of);\n}" },
+        Passing { languages: &[Rust], code: "use crate::cache::unbounded as open_cache;\nfn open() {\n    let cache = open_cache();\n    drop(cache);\n}" },
     ],
 };
 
-static RISK: Pattern = Pattern::new(concat!(
-    r"\bunsafe(?:\s*\{|\s+(?:fn|impl|trait|extern)\b)|\bmacro_rules!|\bmpsc::channel(?:::<[^()]{0,200}>)?\(\s*\)|(?<!fn )\bunbounded_channel(?:::<[^()]{0,200}>)?\(",
-    r"|(?:\b(?:mpsc|\w*channel|flume|kanal)::|(?<![\w:.])(?<!fn ))unbounded(?:::<[^()]{0,200}>)?\(",
-    r"|\bmem::forget\(|\bManuallyDrop::new\(|\b(?:Box|Vec|String)::leak\(|\.leak\(\s*\)",
-));
+static SYNTAX_RISK: Pattern = Pattern::new(r"\bunsafe(?:\s*\{|\s+(?:fn|impl|trait|extern)\b)|\bmacro_rules!|\.leak\(\s*\)");
 
-static RISKY_IMPORTS: [RenamedImport; 3] = [
-    RenamedImport { statement: Pattern::new(r"\buse\s[^;]{0,500}\bmem::[^;]{0,1000};"), renamed: Pattern::new(r"\bforget\b") },
-    RenamedImport { statement: Pattern::new(r"\buse\s[^;]{0,500}\bstd::(?:(?!\btokio::)[^;]){0,500}\bmpsc::[^;]{0,1000};"), renamed: Pattern::new(r"\bchannel\b(?!::)") },
-    RenamedImport { statement: Pattern::new(r"\buse\s[^;]{0,2000};"), renamed: Pattern::new(r"\b(?:unbounded(?:_channel)?|ManuallyDrop)\s+as\s+(?!(?:unbounded(?:_channel)?|ManuallyDrop|_)\b)\w+") },
-];
-static RISKY_MODULES: [RenamedPackage; 2] = [
-    RenamedPackage { import: Pattern::new(r"\bmem(?:::\{\s*self)?\s+as\s+(\w+)"), uses: Pattern::new(r"\b(\w+)::forget\(") },
-    RenamedPackage { import: Pattern::new(r"\bmpsc(?:::\{\s*self)?\s+as\s+(\w+)"), uses: Pattern::new(r"\b(\w+)::channel(?:::<[^()]{0,200}>)?\(\s*\)") },
-];
+fn is_channel_prefix(prefix: &[&str]) -> bool {
+    prefix.iter().any(|segment| matches!(*segment, "mpsc" | "flume" | "kanal" | "async_channel" | "crossbeam_channel") || segment.ends_with("channel"))
+}
 
-fn risks_in(masked: &MaskedText) -> Vec<usize> {
-    let mut offsets: Vec<usize> = RISK.ranges_in(&masked.code).into_iter().map(|found| found.end - 1).collect();
-    offsets.extend(RISKY_IMPORTS.iter().flat_map(|import| import.offsets_in(&masked.code)));
-    offsets.extend(RISKY_MODULES.iter().flat_map(|module| module.offsets_in(masked.text, &masked.code)));
-    offsets.sort_unstable();
-    offsets
+fn is_unbounded_channel_prefix(prefix: &[&str]) -> bool {
+    is_channel_prefix(prefix) || prefix.iter().any(|segment| matches!(*segment, "tokio" | "futures" | "sync"))
+}
+
+fn is_std_mem_prefix(prefix: &[&str]) -> bool {
+    prefix.contains(&"mem")
+}
+
+fn is_risky_import(entry: &RustUse) -> bool {
+    let segments: Vec<&str> = entry.full_path.iter().map(String::as_str).collect();
+    let Some((&last, prefix)) = segments.split_last() else {
+        return false;
+    };
+    if last == "forget" && is_std_mem_prefix(prefix) {
+        return true;
+    }
+    if last == "channel" && prefix.contains(&"mpsc") && !prefix.contains(&"tokio") && prefix.contains(&"std") {
+        return true;
+    }
+    if !entry.is_renamed || entry.local_name == "_" || entry.local_name == last {
+        return false;
+    }
+    match last {
+        "unbounded_channel" => prefix.is_empty() || is_unbounded_channel_prefix(prefix),
+        "unbounded" => is_channel_prefix(prefix),
+        "ManuallyDrop" => prefix.is_empty() || is_std_mem_prefix(prefix),
+        _ => false,
+    }
+}
+
+fn has_zero_arguments(call: &ResolvedCall<'_>) -> bool {
+    call.arguments.is_some_and(|args| !args.children().any(|child| child.is_named()))
+}
+
+fn has_wildcard(wildcards: &[Vec<String>], matches_prefix: impl Fn(&[&str]) -> bool) -> bool {
+    wildcards.iter().any(|entry| {
+        let refs: Vec<&str> = entry.iter().map(String::as_str).collect();
+        matches_prefix(&refs)
+    })
+}
+
+fn is_risky_call(call: &ResolvedCall<'_>, wildcards: &[Vec<String>]) -> bool {
+    if matches!(call.target, Target::OwnMethod { .. } | Target::LocalFunction { .. }) {
+        return false;
+    }
+    let segments = call.target.full_segments();
+    let Some((&last, prefix)) = segments.split_last() else {
+        return false;
+    };
+    match last {
+        "forget" => is_std_mem_prefix(prefix) || (prefix.is_empty() && has_wildcard(wildcards, is_std_mem_prefix)),
+        "new" => prefix.last().copied() == Some("ManuallyDrop"),
+        "leak" => matches!(prefix.last().copied(), Some("Box" | "Vec" | "String")),
+        "channel" => {
+            let is_std_mpsc = |parts: &[&str]| parts.contains(&"mpsc") && !parts.contains(&"tokio");
+            let is_from_mpsc = is_std_mpsc(prefix) || (prefix.is_empty() && has_wildcard(wildcards, |parts| is_std_mpsc(parts) && parts.contains(&"std")));
+            is_from_mpsc && (call.is_callback || has_zero_arguments(call))
+        }
+        "unbounded_channel" => prefix.is_empty() || is_unbounded_channel_prefix(prefix),
+        "unbounded" => prefix.is_empty() || is_channel_prefix(prefix),
+        _ => false,
+    }
+}
+
+fn risks_in(tree: &SyntaxTree) -> Vec<usize> {
+    let masked = tree.masked_text(Rust);
+    let targets = RustTargets::of(tree);
+    let mut offsets: BTreeSet<usize> = SYNTAX_RISK.ranges_in(&masked.code).into_iter().map(|found| found.end - 1).collect();
+    for entry in &targets.uses {
+        if is_risky_import(entry) {
+            offsets.insert(entry.offset);
+        }
+    }
+    for call in &targets.calls {
+        if is_risky_call(call, &targets.wildcard_prefixes) {
+            offsets.insert(call.call_start);
+        }
+    }
+    offsets.into_iter().collect()
 }

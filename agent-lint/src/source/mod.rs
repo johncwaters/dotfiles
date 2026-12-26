@@ -3,7 +3,7 @@ pub mod dart;
 mod embedded;
 mod grammar_gaps;
 pub mod lexer;
-mod markup;
+pub(crate) mod markup;
 pub mod masked;
 mod notebook;
 mod regions;
@@ -62,7 +62,7 @@ fn read_code(region: &Region, checks: &[Option<&Check>], kinds: &FileKinds) -> O
         return Some(CodeRead { found_by_check: vec![Found::default(); checks.len()], comments: Vec::new() });
     }
     let Some(grammar) = region.language.grammar() else {
-        let masked = MaskedText::read(&region.text, region.language, kinds);
+        let masked = MaskedText::read(&region.text, region.language, kinds).with_scripts(&region.scripts);
         let found_by_check = checks.iter().map(|check| found_in_text(&masked, *check)).collect();
         return Some(CodeRead { found_by_check, comments: masked.into_comments() });
     };
