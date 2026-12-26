@@ -6,8 +6,8 @@ use std::collections::{BTreeSet, HashSet};
 
 const MAX_LENGTH_BYTES: usize = 80;
 const MAX_SUBCOMMAND_BYTES: usize = 400;
-const SHELL_KEYWORDS: [&str; 10] = ["do", "then", "else", "if", "while", "until", "exec", "command", "time", "builtin"];
-const SIMPLE_WRAPPERS: [&str; 5] = ["nohup", "setsid", "env", "sudo", "stdbuf"];
+const SHELL_KEYWORDS: [&str; 9] = ["do", "then", "else", "if", "while", "until", "exec", "time", "builtin"];
+const SIMPLE_WRAPPERS: [&str; 6] = ["nohup", "setsid", "env", "sudo", "stdbuf", "command"];
 const FLAG_VALUE_WRAPPERS: [&str; 4] = ["nice", "ionice", "chrt", "taskset"];
 
 static ASSIGNMENT: Pattern = Pattern::new(r#"(?m)^[ \t]*(?:(?:export|readonly|local|declare(?:[ \t]+-\w+)*)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|)\n#]{0,80})"#);
@@ -149,6 +149,12 @@ fn has_constant_sleep_operand(after: &str, numeric_variables: &HashSet<String>) 
     operands.any(|operand| is_constant(operand, numeric_variables))
 }
 
+fn is_quoted_sleep_command(text: &str, range: &std::ops::Range<usize>) -> bool {
+    let raw = &text[range.clone()];
+    let inner = raw.strip_prefix('"').and_then(|tail| tail.strip_suffix('"')).or_else(|| raw.strip_prefix('\'').and_then(|tail| tail.strip_suffix('\'')));
+    inner.is_some_and(|path| (path == "sleep" || path.ends_with("/sleep")) && !path.bytes().any(|byte| byte.is_ascii_whitespace()))
+}
+
 fn sleep_commands_in(text: &str, code: &str, numeric_variables: &HashSet<String>) -> Vec<usize> {
     let mut offsets = Vec::new();
     let bare = words_in(code, "sleep").map(|start| (start, start + "sleep".len()));
@@ -196,6 +202,15 @@ fn unsignallable_shell_waits(text: &str, code: &str, numeric_variables: &HashSet
 pub fn shell_sleeps_in(masked: &MaskedText) -> Vec<usize> {
     let numeric_variables = numeric_variables_in(&masked.code);
     let mut offsets: BTreeSet<usize> = sleep_commands_in(masked.text, &masked.code, &numeric_variables).into_iter().collect();
+    let quoted = masked
+        .strings()
+        .filter(|range| {
+            is_quoted_sleep_command(masked.text, range)
+                && starts_a_command(&masked.code, range.start)
+                && has_constant_sleep_operand(text_after(masked.text, range.end, MAX_LENGTH_BYTES), &numeric_variables)
+        })
+        .map(|range| range.start);
+    offsets.extend(quoted);
     offsets.extend(unsignallable_shell_waits(masked.text, &masked.code, &numeric_variables));
     for found_head in SUBSHELL_HEAD.ranges_in(&masked.code) {
         let start = found_head.start;

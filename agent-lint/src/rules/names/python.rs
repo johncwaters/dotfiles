@@ -9,12 +9,14 @@ const CONSTRUCTOR: &str = "__init__";
 const LOOPS: [&str; 2] = ["for_statement", "for_in_clause"];
 const DESTRUCTURE_PATTERNS: [&str; 4] = ["pattern_list", "tuple_pattern", "list_pattern", "list_splat_pattern"];
 const MATCH_PATTERNS: [&str; 6] = ["case_pattern", "union_pattern", "list_pattern", "tuple_pattern", "splat_pattern", "as_pattern"];
+const TYPE_VAR_CONSTRUCTORS: [&str; 3] = ["TypeVar", "ParamSpec", "TypeVarTuple"];
+const TYPING_RECEIVERS: [&str; 3] = ["typing", "typing_extensions", "t"];
 
 fn is_python_truth(value: Place) -> bool {
     let mut pending = vec![value];
     while let Some(current) = pending.pop() {
         match current.kind() {
-            "parenthesized_expression" => pending.extend(current.children().find(|child| child.is_named())),
+            "parenthesized_expression" => pending.extend(current.children().find(|child| child.is_named() && child.kind() != "comment")),
             "true" | "false" | "not_operator" | "comparison_operator" => {}
             "boolean_operator" => {
                 pending.extend(current.field("left"));
@@ -26,12 +28,59 @@ fn is_python_truth(value: Place) -> bool {
     true
 }
 
+fn rhs_of(holder: Place<'_>) -> Option<Place<'_>> {
+    let mut value = holder.field("right").or(holder.field("value"))?;
+    for _ in 0..16 {
+        if value.kind() != "assignment" {
+            break;
+        }
+        value = value.field("right")?;
+    }
+    Some(value)
+}
+
 fn holds_a_plain_number(holder: Place) -> bool {
     holder.field("right").or(holder.field("value")).is_some_and(|value| is_plain_number(value.text()))
 }
 
 fn holds_a_truth(holder: Place) -> bool {
-    holder.field("right").or(holder.field("value")).is_some_and(is_python_truth)
+    rhs_of(holder).is_some_and(is_python_truth)
+}
+
+fn is_in_a_function(place: Place) -> bool {
+    std::iter::successors(place.parent(), |outer| outer.parent()).any(|outer| outer.kind() == "function_definition")
+}
+
+fn unpacked_holds_truth(name: Place, target: Place, holder: Place) -> bool {
+    if target.kind() != "pattern_list" || holder.kind() != "assignment" {
+        return false;
+    }
+    let Some(index) = target.children().filter(|child| child.is_named()).position(|child| child == name) else {
+        return false;
+    };
+    let Some(right) = rhs_of(holder).filter(|value| matches!(value.kind(), "expression_list" | "tuple")) else {
+        return false;
+    };
+    right.children().filter(|child| child.is_named()).nth(index).is_some_and(is_python_truth)
+}
+
+fn is_type_var_assignment(name: Place, holder: Place) -> bool {
+    if is_in_a_function(holder) {
+        return false;
+    }
+    let head = name.text().trim_start_matches('_').split('_').next().unwrap_or_default();
+    if !head.starts_with(|ch: char| ch.is_ascii_uppercase()) || head.len() > 2 {
+        return false;
+    }
+    let Some(right) = holder.field("right").filter(|value| value.kind() == "call") else {
+        return false;
+    };
+    let Some(function) = right.field("function") else {
+        return false;
+    };
+    let is_typing_receiver = function.field("object").is_none_or(|object| TYPING_RECEIVERS.contains(&object.text()));
+    let callee = function.field("attribute").unwrap_or(function).text();
+    is_typing_receiver && TYPE_VAR_CONSTRUCTORS.contains(&callee)
 }
 
 fn is_all_caps_constant(name: &str) -> bool {
@@ -50,8 +99,7 @@ fn is_in_meta_class(assignment: Place) -> bool {
 }
 
 fn is_read_by_a_tool(assignment: Place) -> bool {
-    let is_in_a_function = || std::iter::successors(assignment.parent(), |outer| outer.parent()).any(|outer| outer.kind() == "function_definition");
-    assignment.kind() == "assignment" && assignment.is_in_a_file_of(FileKind::ToolSettings) && !is_in_a_function()
+    assignment.kind() == "assignment" && assignment.is_in_a_file_of(FileKind::ToolSettings) && !is_in_a_function(assignment)
 }
 
 fn is_named_by_its_caller(holder: Place) -> bool {
@@ -66,14 +114,29 @@ fn is_named_by_its_caller(holder: Place) -> bool {
     }
 }
 
+fn is_exempt_boolean(holder: Place, name_text: &str) -> bool {
+    is_all_caps_constant(name_text) || is_in_meta_class(holder) || is_read_by_a_tool(holder) || is_named_by_its_caller(holder)
+}
+
 fn held_by(holder: Place, name_text: &str) -> Holds {
     match holder.field("type").map(Place::text) {
-        Some("bool") => Holds::Truth,
+        Some("bool" | "builtins.bool" | "Optional[bool]" | "bool | None" | "None | bool") => Holds::Truth,
         Some("int" | "float") if !is_read_by_a_tool(holder) => Holds::Number,
-        None if holds_a_truth(holder) && !is_all_caps_constant(name_text) && !is_in_meta_class(holder) && !is_read_by_a_tool(holder) && !is_named_by_its_caller(holder) => Holds::Truth,
+        Some(_) if holds_a_truth(holder) && !is_exempt_boolean(holder, name_text) => Holds::Truth,
+        None if holds_a_truth(holder) && !is_exempt_boolean(holder, name_text) => Holds::Truth,
         None if holds_a_plain_number(holder) && !is_read_by_a_tool(holder) && !is_named_by_its_caller(holder) => Holds::Number,
         _ => Holds::Anything,
     }
+}
+
+fn assigned_holds(name: Place, target: Place, holder: Place) -> Holds {
+    if target == name {
+        return held_by(holder, name.text());
+    }
+    if unpacked_holds_truth(name, target, holder) && !is_exempt_boolean(holder, name.text()) {
+        return Holds::Truth;
+    }
+    Holds::Anything
 }
 
 fn is_enumerate_counter(name: Place, target: Place, holder: Place) -> bool {
@@ -85,13 +148,12 @@ fn is_enumerate_counter(name: Place, target: Place, holder: Place) -> bool {
 }
 
 fn assigned<'source>(name: Place<'source>, target: Place<'source>, holder: Place<'source>) -> Option<Binding<'source>> {
-    if !target.is_field("left") {
+    if !target.is_field("left") || (holder.kind() == "assignment" && is_type_var_assignment(name, holder)) {
         return None;
     }
     let is_loop = LOOPS.contains(&holder.kind());
     let is_counter = is_loop && (target == name || is_enumerate_counter(name, target, holder) || target.children().take(MAX_TARGET_PARTS).any(|part| part.kind() == "tuple_pattern"));
-    let holds = if target == name { held_by(holder, name.text()) } else { Holds::Anything };
-    let named = Binding::of(name.text()).holding(holds).counting(is_counter);
+    let named = Binding::of(name.text()).holding(assigned_holds(name, target, holder)).counting(is_counter);
     match holder.kind() {
         "assignment" => Some(Binding { is_bare_field: holder.field("right").is_none(), ..named }),
         kind if LOOPS.contains(&kind) => Some(named),

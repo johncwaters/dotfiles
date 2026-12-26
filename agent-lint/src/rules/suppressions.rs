@@ -42,7 +42,7 @@ pub const SUPPRESSIONS: Rule = Rule {
 fn directives_and_skipped(masked: &MaskedText) -> Vec<usize> {
     let code_and_comments = masked.code_and_comments();
     let skipped_tests = if masked.file_kinds.include(FileKind::Test) { skipped_tests_in(&code_and_comments, &masked.code) } else { Vec::new() };
-    let mut offsets = directives_in(&code_and_comments);
+    let mut offsets = directives_in(&code_and_comments, masked.language);
     offsets.extend(skipped_tests);
     offsets
 }

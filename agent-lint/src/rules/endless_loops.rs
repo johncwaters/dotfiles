@@ -9,13 +9,18 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 static BRACED: Pattern = Pattern::new(r"\bfor\s*\([^;()]*;\s*;|\bwhile\s*\(\s*(?:true|1|!\s*(?:false|0))\s*\)");
-static BARE_WORD: Pattern = Pattern::new(r"\bwhile\s+\(?\s*true\s*\)?\s*[{:]");
+static BARE_WORD: Pattern = Pattern::new(r"\bwhile(?:\s+|(?=[(!]))(?:\(\s*)*(?:true|!\s*(?:\(\s*)*false(?:\s*\))*)(?:\s*\))*\s*[{:]");
 static GO: Pattern = Pattern::new(r"\bfor\s+(?:true\s*|;\s*;\s*)?\{(?!\s*select\b)");
 static PYTHON: Pattern = Pattern::new(r"\bwhile[ \t]+\(?(?:True|1|not[ \t]+(?:False|0))\)?[ \t]*:|\bin[ \t]+itertools\.count\(");
 static LOOP_WORD: Pattern = Pattern::new(r"(?<![\w$.])(?:while|for)\b");
-static SHELL: Pattern = Pattern::new(concat!(
-    r"(?<![\w-])(?:while[ \t]+(?:true|:|\(\([ \t]*1[ \t]*\)\)|\(\([ \t]*(\d+)[ \t]*==[ \t]*\1[ \t]*\)\)|\[\[?[ \t]*(\d+)[ \t]*-eq[ \t]*\2[ \t]*\]\]?|\[[ \t]*(['\x22]?)(\w+)\3[ \t]*=[ \t]*\3\4\3[ \t]*\])",
-    r"|until[ \t]+false|for[ \t]*\(\([^;\n]{0,200};[ \t]*;)",
+static SHELL: Pattern =
+    Pattern::new(concat!(r"(?<![\w-])(?:while[ \t]+(?:true|:|\[\[?[ \t]*(\d+)[ \t]*-eq[ \t]*\1[ \t]*\]\]?|\[[ \t]*(['\x22]?)(\w+)\2[ \t]*=[ \t]*\2\3\2[ \t]*\])", r"|until[ \t]+false)",));
+static SHELL_ARITHMETIC: Pattern = Pattern::new(concat!(
+    r"(?<![\w-])(?:",
+    r"while[ \t]*\(\(\s*(?:(?:!\s*!\s*)*[1-9]\d*|(?:!\s*!\s*)*!\s*0|(\d+)\s*==\s*\1)\s*\)\)",
+    r"|until[ \t]*\(\(\s*(?:(?:!\s*!\s*)*0|(?:!\s*!\s*)*!\s*[1-9]\d*)\s*\)\)",
+    r"|for[ \t]*\(\([^;)]*;\s*(?:(?:(?:!\s*!\s*)*[1-9]\d*|(?:!\s*!\s*)*!\s*0)\s*)?;",
+    r")",
 ));
 static SHELL_CONST_TRUE: Pattern = Pattern::new(r"(?m)^[ \t]*(?:(?:readonly|local|export)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(true|:|1)(?=[ \t;#\n]|$)");
 static SHELL_ASSIGN_ANY: Pattern = Pattern::new(r"(?m)^[ \t]*(?:(?:readonly|local|export)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=");
@@ -65,6 +70,7 @@ pub const ENDLESS_LOOPS: Rule = Rule {
             write: "package deck\n\nfunc showAll(lines chan string) {\n\tfor line := range lines {\n\t\tshow(line)\n\t}\n}",
         },
         Rewrite { languages: &[Shell], refused: "while true; do\n  read -r line || break\n  show \"$line\"\ndone", write: "while read -r line; do\n  show \"$line\"\ndone" },
+        Rewrite { languages: &[Shell], refused: "for ((;;)); do\n  read -r line || break\n  show \"$line\"\ndone", write: "while read -r line; do\n  show \"$line\"\ndone" },
         Rewrite { languages: &[Python], refused: "while True:\n    show(queue.popleft())", write: "while queue:\n    show(queue.popleft())" },
     ],
     passing: &[Passing {
@@ -109,6 +115,12 @@ fn endless_loops_in(masked: &MaskedText) -> Vec<usize> {
     let mut offsets: BTreeSet<usize> = pattern_of(masked.language).ranges_in(&masked.code).into_iter().map(|found| found.end - 1).collect();
     if masked.language == Shell {
         offsets.extend(shell_constant_loops(&masked.code));
+        let arithmetic = SHELL_ARITHMETIC
+            .ranges_in(masked.text)
+            .into_iter()
+            .filter(|found| masked.code[found.start..].starts_with("while") || masked.code[found.start..].starts_with("until") || masked.code[found.start..].starts_with("for"))
+            .map(|found| found.start);
+        offsets.extend(arithmetic);
     }
     offsets.into_iter().collect()
 }

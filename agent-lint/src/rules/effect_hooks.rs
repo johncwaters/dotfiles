@@ -26,6 +26,7 @@ pub const EFFECT_HOOKS: Rule = Rule {
     ],
     passing: &[
         Passing { languages: &[TypeScript, Tsx], code: "import { useEffect } from 'react';" },
+        Passing { languages: &[TypeScript, Tsx], code: "export const bannedHook = 'useEffect';" },
         Passing { languages: &[TypeScript, Tsx], code: "const isOnline = useSyncExternalStore(subscribe, readIsOnline);" },
         Passing { languages: &[TypeScript, Tsx], code: "class Panel {\n    useEffect() {}\n    mount() {\n        this.useEffect();\n    }\n}" },
     ],

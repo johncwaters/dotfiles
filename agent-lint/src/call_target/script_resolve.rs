@@ -50,10 +50,50 @@ enum ObjectLookup<'tree> {
     Missing,
 }
 
+fn hex_escape(rest: &str) -> Option<(char, usize)> {
+    if let Some(hex) = rest.strip_prefix('x').and_then(|tail| tail.get(..2)) {
+        return u32::from_str_radix(hex, 16).ok().and_then(char::from_u32).map(|letter| (letter, 3));
+    }
+    if let Some(braced) = rest.strip_prefix("u{")
+        && let Some(end) = braced.find('}')
+    {
+        return u32::from_str_radix(&braced[..end], 16).ok().and_then(char::from_u32).map(|letter| (letter, end + 3));
+    }
+    if let Some(hex) = rest.strip_prefix('u').and_then(|tail| tail.get(..4)) {
+        return u32::from_str_radix(hex, 16).ok().and_then(char::from_u32).map(|letter| (letter, 5));
+    }
+    None
+}
+
+fn decode_js_escapes(raw: &str) -> String {
+    let mut decoded = String::with_capacity(raw.len());
+    let mut index = 0;
+    let bytes = raw.as_bytes();
+    while index < bytes.len() {
+        if bytes[index] == b'\\'
+            && let Some((letter, width)) = hex_escape(&raw[index + 1..])
+        {
+            decoded.push(letter);
+            index += 1 + width;
+            continue;
+        }
+        let Some(letter) = raw[index..].chars().next() else {
+            break;
+        };
+        decoded.push(letter);
+        index += letter.len_utf8();
+    }
+    decoded
+}
+
 pub fn unquote_script(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let quote = *bytes.first()?;
-    (bytes.len() >= 2 && matches!(quote, b'\'' | b'"' | b'`') && bytes[bytes.len() - 1] == quote).then(|| text[1..text.len() - 1].to_owned())
+    if bytes.len() < 2 || !matches!(quote, b'\'' | b'"' | b'`') || bytes[bytes.len() - 1] != quote {
+        return None;
+    }
+    let inner = &text[1..text.len() - 1];
+    Some(if inner.contains('\\') { decode_js_escapes(inner) } else { inner.to_owned() })
 }
 
 pub fn unwrap_transparent(place: Place<'_>) -> Place<'_> {

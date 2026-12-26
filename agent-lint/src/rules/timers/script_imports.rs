@@ -21,6 +21,12 @@ static HELPER_IMPORT: Pattern = Pattern::new(r"\bimport\s+(?:[\w$]+\s*,\s*)?\{([
 static HELPER_AS: Pattern = Pattern::new(r"\b(?:sleep|delay|waitForTimeout)\s*(?:\bas\b|:)\s*([\w$]+)");
 static AWAITED_CALL: Pattern = Pattern::new(r"(?<=\bawait\s)[\w$]+\(()");
 static PROMISIFIED: Pattern = Pattern::new(r"([\w$]+)\s*=\s*(?:\w+\.)?promisify\(\s*(?:\w+\.)?setTimeout\s*\)");
+static DIRECT_TIMER_ALIAS: Pattern = Pattern::new(
+    r"(?<![\w$])(?:(?:const|let|var)\s+)?(?>([\w$]+))(?:\s*:\s*(?:=>|[^=\n;]){1,120})?\s*=\s*(?:(?:window|globalThis|global|self|timers|timersPromises)\.)?(setTimeout|setInterval)\b(?!\s*[.(<])",
+);
+static DESTRUCTURED_GLOBAL_TIMER: Pattern = Pattern::new(r"\{([^{}]*)\}\s*=\s*(?:window|globalThis|global|self|timers|timersPromises)\b");
+static BRACKET_TIMER: Pattern = Pattern::new(r#"\b(?:window|globalThis|global|self|timers|timersPromises)\s*(?:\?\.\s*)?\[\s*['"`]set(?:Timeout|Interval)['"`]\s*\]"#);
+static BOUND_TIMER: Pattern = Pattern::new(r"(?<![\w$.])(?:(?:window|globalThis|global|self|timers|timersPromises)\.)?set(?:Timeout|Interval)\s*(?:\?\.|\.)\s*(?:call|apply|bind)\s*(?:\?\.\s*)?\(");
 
 struct TimerImport<'code> {
     code: &'code str,
@@ -82,8 +88,25 @@ pub fn renamed_timers_in(masked: &MaskedText) -> Vec<usize> {
         let import = TimerImport { code: &masked.code, module: found.range.clone(), is_awaited: !found.group(2).is_empty() };
         if found.group(1) == "from" { import.renamed_in_a_statement() } else { import.renamed_in_an_assignment() }
     });
-    let promisified = PROMISIFIED.captures_in(&masked.code).into_iter().filter(|found| !AWAITED_NAMES.contains(&found.group(1)));
-    renamed.chain(promisified.map(|found| found.range.start)).collect()
+    let mut offsets: Vec<usize> = renamed.collect();
+    if !masked.text.contains("setTimeout") && !masked.text.contains("setInterval") {
+        return offsets;
+    }
+    offsets.extend(PROMISIFIED.captures_in(&masked.code).into_iter().filter(|found| !AWAITED_NAMES.contains(&found.group(1))).map(|found| found.range.start));
+    offsets.extend(DIRECT_TIMER_ALIAS.captures_in(&masked.code).into_iter().filter(|found| !CALLBACK_NAMES.contains(&found.group(1))).map(|found| found.range.start));
+    for destructured in DESTRUCTURED_GLOBAL_TIMER.captures_in(&masked.code) {
+        if masked.code[..destructured.range.start].trim_end().ends_with(':') {
+            continue;
+        }
+        for unpacked in UNPACKED_AS.captures_in(destructured.group(1)) {
+            if !CALLBACK_NAMES.contains(&unpacked.group(2)) {
+                offsets.push(destructured.range.start);
+            }
+        }
+    }
+    offsets.extend(BRACKET_TIMER.ranges_in(masked.text).into_iter().filter(|found| masked.code[found.start..].starts_with(&masked.text[found.start..found.start + 1])).map(|found| found.start));
+    offsets.extend(BOUND_TIMER.ranges_in(&masked.code).into_iter().map(|found| found.start));
+    offsets
 }
 
 pub fn renamed_sleeps_in(code: &str) -> Vec<Found<'_>> {
