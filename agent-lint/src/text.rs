@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 pub fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
@@ -39,8 +42,17 @@ impl<'text> Lines<'text> {
     }
 }
 
+pub fn plain_text(text: &str) -> Cow<'_, str> {
+    let without_mark = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if without_mark.contains("\r\n") { Cow::Owned(without_mark.replace("\r\n", "\n")) } else { Cow::Borrowed(without_mark) }
+}
+
 pub fn floor_boundary(text: &str, offset: usize) -> usize {
     (0..=offset.min(text.len())).rev().find(|candidate| text.is_char_boundary(*candidate)).unwrap_or_default()
+}
+
+pub fn ceil_boundary(text: &str, offset: usize) -> usize {
+    (offset..text.len()).find(|candidate| text.is_char_boundary(*candidate)).unwrap_or(text.len())
 }
 
 pub fn shortened(text: &str, max_characters: usize) -> String {
@@ -53,4 +65,10 @@ pub fn blanked(text: &str) -> String {
 
 pub fn filled(text: &str, fill: char) -> String {
     text.bytes().map(|byte| if byte == b'\n' { '\n' } else { fill }).collect()
+}
+
+pub fn fingerprint_of(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }

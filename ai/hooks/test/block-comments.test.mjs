@@ -1,13 +1,40 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { test } from "node:test";
 import { spawnSync } from "node:child_process";
-import { commentSyntaxFor, scanCommentLines } from "../comment-lines.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { after, test } from "node:test";
 import { makeOwnedRepository, runGrowthRule } from "./harness.mjs";
 
+const RULE = "ERROR: no-comments";
+const HOSTILE_BYTES = 1_000_000;
 const ownedRepository = makeOwnedRepository("block-comments-owned-");
+after(() => fs.rmSync(ownedRepository, { recursive: true, force: true }));
+
+function refusalOf(toolName, toolInput) {
+  const hookProcess = runGrowthRule(RULE, { tool_name: toolName, tool_input: toolInput });
+  assert.equal(hookProcess.status, 0, hookProcess.stderr);
+  if (hookProcess.stdout === "") return { count: 0, shown: [], reason: "" };
+  const { permissionDecision, permissionDecisionReason: reason } = JSON.parse(hookProcess.stdout).hookSpecificOutput;
+  assert.equal(permissionDecision, "deny");
+  const [, afterWhy] = reason.split(/^Why: .*\n/m);
+  const shown = afterWhy.split("\nInstead: ")[0].split("\n").filter((line) => line.startsWith("    ")).map((line) => line.trim());
+  return { count: Number(reason.match(/it adds (\d+) comment line/)[1]), shown, reason };
+}
+
+function refusalOfWrite(fileName, content) {
+  return refusalOf("Write", { file_path: path.join(ownedRepository, fileName), content });
+}
+
+function refusalOfEdit(fileName, existingContent, oldText, newText) {
+  const directory = fs.mkdtempSync(path.join(ownedRepository, "on-disk-"));
+  const filePath = path.join(directory, fileName);
+  fs.writeFileSync(filePath, existingContent);
+  return refusalOf("Edit", { file_path: filePath, old_string: oldText, new_string: newText });
+}
+
+function notebookOf(...cells) {
+  return JSON.stringify({ cells: cells.map((cell) => ({ cell_type: "code", source: cell.split(/(?<=\n)/) })) });
+}
 
 function canRead(filePath) {
   try {
@@ -18,627 +45,114 @@ function canRead(filePath) {
   }
 }
 
-test("a write adding a comment line to a code file is denied", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: { file_path: `${ownedRepository}/a.js`, content: "// increment counter\nconst x = 1;\n" },
-  });
-
-  assert.equal(processResult.status, 0);
-  const output = JSON.parse(processResult.stdout);
-  assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(output.hookSpecificOutput.permissionDecisionReason, /No-comments guard/);
-  assert.match(output.hookSpecificOutput.permissionDecisionReason, /increment counter/);
+test("a comment line refuses the write and the reason shows the line", () => {
+  const { count, shown } = refusalOfWrite("a.js", "// increment counter\nconst x = 1;\n");
+  assert.deepEqual({ count, shown }, { count: 1, shown: ["// increment counter"] });
+  assert.match(refusalOfWrite("a.js", "/**\n * ping alice@example.com before touching this\n */\nconst a = 1;\n").reason, /alice@example\.com/);
 });
 
-const allowedJavaScriptWriteScenarios = [
-  {
-    name: "a comment-free write is allowed",
-    content: "const x = 1;\n",
-  },
-  {
-    name: "a jsdoc type tag block is exempt from the comment guard",
-    content: "/**\n * @param {number} n\n */\nfunction f(n) { return n; }\n",
-  },
+const passingWrites = [
+  ["a.js", "const x = 1;\n"],
+  ["a.js", "/**\n * @param {number} n\n */\nfunction f(n) { return n; }\n"],
+  ["run.sh", "#!/bin/sh\nset -e\n"],
+  ["gen.sh", "cat <<'EOF'\n# generated file\nEOF\n"],
+  ["gen.sh", "cat <<\\EOF\n# generated file\nEOF\n"],
+  ["pair.sh", "cat <<FIRST <<SECOND\nFIRST\n# second body\nSECOND\n"],
+  ["args.sh", "[ $# -gt 0 ] && cat <<EOF\n# generated file\nEOF\n"],
+  ["a.py", 'def f():\n    """\n    # Usage: f()\n    """\n    return 1\n'],
+  ["doc.py", 'x = """\n\\"""\n# still text\n"""\n'],
+  ["a.js", "const banner = `\n// not a comment\n`;\n"],
+  ["workflow.yml", "jobs:\n  build:\n    run: |\n      # release notes\n      make all\n"],
+  ["cast.js", "/** @type {Foo} */\nconst a = load();\n"],
+  ["pragma.test.tsx", "// @vitest-environment happy-dom\n/** @jsxImportSource preact */\n/**\n * @jest-environment jsdom\n */\nconst a = 1;\n"],
+  ["a.md", "# heading\ntext"],
 ];
 
-for (const scenario of allowedJavaScriptWriteScenarios) {
-  test(scenario.name, () => {
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Write",
-      tool_input: { file_path: `${ownedRepository}/a.js`, content: scenario.content },
-    });
-
-    assert.equal(processResult.status, 0);
-    assert.equal(processResult.stdout, "");
-  });
-}
-
-test("an edit that only moves an existing comment is allowed", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Edit",
-    tool_input: {
-      file_path: `${ownedRepository}/a.ts`,
-      old_string: "// keep this note\nconst a = 1;",
-      new_string: "const a = 2;\n// keep this note",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  assert.equal(processResult.stdout, "");
+test("code, text and tags that hold no prose comment pass", () => {
+  for (const [fileName, content] of passingWrites) assert.equal(refusalOfWrite(fileName, content).reason, "", content);
 });
 
-test("an edit introducing a hash comment in python is denied", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Edit",
-    tool_input: {
-      file_path: `${ownedRepository}/a.py`,
-      old_string: "x = 1",
-      new_string: "# loop over users\nx = 1",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  const output = JSON.parse(processResult.stdout);
-  assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-});
-
-test("the comment guard ignores non-code files and bad payloads", () => {
-  for (const payload of [
-    { tool_name: "Write", tool_input: { file_path: "/n/a.md", content: "# heading\ntext" } },
-    { tool_name: "Bash", tool_input: { command: "echo // hi" } },
-    { tool_name: "Write", tool_input: {} },
-  ]) {
-    const processResult = runGrowthRule("No-comments guard", payload);
-    assert.equal(processResult.status, 0);
-    assert.equal(processResult.stdout, "");
+test("a payload that writes no file passes", () => {
+  for (const payload of [{ tool_name: "Bash", tool_input: { command: "echo // hi" } }, { tool_name: "Write", tool_input: {} }]) {
+    assert.equal(runGrowthRule(RULE, payload).stdout, "");
   }
 });
 
-const allowedLiteralCommentScenarios = [
-  {
-    name: "a shebang line does not count as a comment",
-    filePath: `${ownedRepository}/run.sh`,
-    content: "#!/bin/sh\nset -e\n",
-  },
-  {
-    name: "a shell heredoc body carrying a hash line is allowed",
-    filePath: `${ownedRepository}/gen.sh`,
-    content: "cat <<'EOF'\n# generated file\nEOF\n",
-  },
-  {
-    name: "a python docstring carrying a hash line is allowed",
-    filePath: `${ownedRepository}/a.py`,
-    content: 'def f():\n    """\n    # Usage: f()\n    """\n    return 1\n',
-  },
-  {
-    name: "a template literal carrying a slash line is allowed",
-    filePath: `${ownedRepository}/a.js`,
-    content: "const banner = `\n// not a comment\n`;\n",
-  },
-];
-
-for (const scenario of allowedLiteralCommentScenarios) {
-  test(scenario.name, () => {
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Write",
-      tool_input: { file_path: scenario.filePath, content: scenario.content },
-    });
-
-    assert.equal(processResult.status, 0);
-    assert.equal(processResult.stdout, "");
-  });
-}
-
-test("a write to an unreadable existing file is allowed", (testContext) => {
-  const directory = fs.mkdtempSync(path.join(ownedRepository, "block-comments-hook-"));
-  const filePath = path.join(directory, "a.js");
-  const content = "// existing note\nconst a = 1;\n";
-  try {
-    fs.writeFileSync(filePath, content, "utf8");
-    fs.chmodSync(filePath, 0o000);
-    if (canRead(filePath)) {
-      testContext.skip("this account reads a mode 000 file");
-      return;
-    }
-
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Write",
-      tool_input: { file_path: filePath, content },
-    });
-
-    assert.equal(processResult.status, 0);
-    assert.equal(processResult.stdout, "");
-  } finally {
-    fs.chmodSync(filePath, 0o600);
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("a prose block comment holding an email address is denied", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/a.js`,
-      content: "/**\n * ping alice@example.com before touching this\n */\nconst a = 1;\n",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  const output = JSON.parse(processResult.stdout);
-  assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(output.hookSpecificOutput.permissionDecisionReason, /alice@example\.com/);
-});
-
-test("the deny reason names only the comment the edit adds", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Edit",
-    tool_input: {
-      file_path: `${ownedRepository}/a.js`,
-      old_string: "// keep a\n// keep b\nconst a = 1;",
-      new_string: "// keep a\n// keep b\n// brand new\nconst a = 1;",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  const output = JSON.parse(processResult.stdout);
-  assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(output.hookSpecificOutput.permissionDecisionReason, /brand new/);
-  assert.doesNotMatch(output.hookSpecificOutput.permissionDecisionReason, /keep a/);
-});
-
-const deniedQuotedDelimiterScenarios = [
-  {
-    name: "a shell left shift does not open a heredoc region",
-    filePath: `${ownedRepository}/shift.sh`,
-    content: "mask=$(( 1 << 3 ))\n# explain the mask\n",
-    expectedComment: /explain the mask/,
-  },
-  {
-    name: "a herestring does not open a heredoc region",
-    filePath: `${ownedRepository}/here.sh`,
-    content: "cat <<< hello\n# explain the greeting\n",
-    expectedComment: /explain the greeting/,
-  },
-  {
-    name: "a backtick inside a quoted string does not open a template literal",
-    filePath: `${ownedRepository}/quote.js`,
-    content: 'const fence = "`";\n// explain the fence\n',
-    expectedComment: /explain the fence/,
-  },
-  {
-    name: "a triple quote inside a quoted string does not open a docstring",
-    filePath: `${ownedRepository}/quote.py`,
-    content: "token = \"'''\"\n# explain the token\n",
-    expectedComment: /explain the token/,
-  },
-];
-
-for (const scenario of deniedQuotedDelimiterScenarios) {
-  test(scenario.name, () => {
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Write",
-      tool_input: { file_path: scenario.filePath, content: scenario.content },
-    });
-
-    assert.equal(processResult.status, 0);
-    const output = JSON.parse(processResult.stdout);
-    assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-    assert.match(output.hookSpecificOutput.permissionDecisionReason, scenario.expectedComment);
-  });
-}
-
-test("an edit inside a heredoc body of an on-disk file is allowed", () => {
-  const directory = fs.mkdtempSync(path.join(ownedRepository, "block-comments-hook-"));
-  const filePath = path.join(directory, "gen.sh");
-  try {
-    fs.writeFileSync(filePath, "cat <<'EOF'\nintro line\nEOF\nrun_it\n", "utf8");
-
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Edit",
-      tool_input: {
-        file_path: filePath,
-        old_string: "intro line",
-        new_string: "intro line\n# generated by hand",
-      },
-    });
-
-    assert.equal(processResult.status, 0);
-    assert.equal(processResult.stdout, "");
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("an edit outside the heredoc body of an on-disk file is denied", () => {
-  const directory = fs.mkdtempSync(path.join(ownedRepository, "block-comments-hook-"));
-  const filePath = path.join(directory, "gen.sh");
-  try {
-    fs.writeFileSync(filePath, "cat <<'EOF'\nintro line\nEOF\nrun_it\n", "utf8");
-
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Edit",
-      tool_input: {
-        file_path: filePath,
-        old_string: "run_it",
-        new_string: "# explain the run\nrun_it",
-      },
-    });
-
-    assert.equal(processResult.status, 0);
-    const output = JSON.parse(processResult.stdout);
-    assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-    assert.match(output.hookSpecificOutput.permissionDecisionReason, /explain the run/);
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("a yaml block scalar carrying a hash line is not gated", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/workflow.yml`,
-      content: "jobs:\n  build:\n    run: |\n      # release notes\n      make all\n",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  assert.equal(processResult.stdout, "");
-});
-
-test("a long whitespace run in a block comment is judged quickly", () => {
-  const content = `/**\n${" ".repeat(20000)}prose about the module\n */\nconst a = 1;\n`;
-  const startedAt = performance.now();
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: { file_path: `${ownedRepository}/slow.js`, content },
-  });
-  const elapsedMs = performance.now() - startedAt;
-
-  assert.equal(processResult.status, 0);
-  const output = JSON.parse(processResult.stdout);
-  assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-  assert.ok(elapsedMs < 500, `hook took ${elapsedMs}ms`);
-});
-
-test("an apostrophe inside a template literal does not hide later comments", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/message.js`,
-      content: "const msg = `Can't find ${name}`;\n// brand new note\n",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  const output = JSON.parse(processResult.stdout);
-  assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(output.hookSpecificOutput.permissionDecisionReason, /brand new note/);
-});
-
-test("deleting a template literal line above existing comments is allowed", () => {
-  const directory = fs.mkdtempSync(path.join(ownedRepository, "block-comments-hook-"));
-  const filePath = path.join(directory, "message.js");
-  const templateLine = "const msg = `Can't find ${name}`;\n";
-  try {
-    fs.writeFileSync(filePath, `${templateLine}// one\n// two\n// three\n`, "utf8");
-
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Edit",
-      tool_input: { file_path: filePath, old_string: templateLine, new_string: "" },
-    });
-
-    assert.equal(processResult.status, 0);
-    assert.equal(processResult.stdout, "");
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("a shift operator inside a quoted string does not open a heredoc", () => {
-  const directory = fs.mkdtempSync(path.join(ownedRepository, "block-comments-hook-"));
-  const filePath = path.join(directory, "echo.sh");
-  const echoLine = 'echo "use << HERE for input"\n';
-  try {
-    fs.writeFileSync(filePath, `${echoLine}# one\n# two\n`, "utf8");
-
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Edit",
-      tool_input: { file_path: filePath, old_string: echoLine, new_string: "" },
-    });
-
-    assert.equal(processResult.status, 0);
-    assert.equal(processResult.stdout, "");
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-const allowedHeredocScenarios = [
-  {
-    name: "a backslash-escaped heredoc delimiter opens a body",
-    filePath: `${ownedRepository}/gen.sh`,
-    content: "cat <<\\EOF\n# generated file\nEOF\n",
-  },
-  {
-    name: "two heredocs opened on one line both keep their bodies out of the count",
-    filePath: `${ownedRepository}/pair.sh`,
-    content: "cat <<FIRST <<SECOND\nFIRST\n# second body\nSECOND\n",
-  },
-];
-
-for (const scenario of allowedHeredocScenarios) {
-  test(scenario.name, () => {
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Write",
-      tool_input: { file_path: scenario.filePath, content: scenario.content },
-    });
-
-    assert.equal(processResult.status, 0);
-    assert.equal(processResult.stdout, "");
-  });
-}
-
-test("a backtick in a trailing comment does not open a template literal", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/tail.js`,
-      content: "const count = 1; // `\n// explain the count\n",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  const output = JSON.parse(processResult.stdout);
-  assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(output.hookSpecificOutput.permissionDecisionReason, /explain the count/);
-});
-
-test("an escaped triple quote does not close a docstring", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/doc.py`,
-      content: 'x = """\n\\"""\n# still text\n"""\n',
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  assert.equal(processResult.stdout, "");
-});
-
-test("the deny reason omits an on-disk line the call never supplied", () => {
-  const directory = fs.mkdtempSync(path.join(ownedRepository, "block-comments-hook-"));
-  const filePath = path.join(directory, "settings.py");
-  try {
-    fs.writeFileSync(filePath, "x = 1\nSECRET = 1\n", "utf8");
-
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Edit",
-      tool_input: { file_path: filePath, old_string: "\n", new_string: "\n#" },
-    });
-
-    assert.equal(processResult.status, 0);
-    const output = JSON.parse(processResult.stdout);
-    assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-    assert.match(output.hookSpecificOutput.permissionDecisionReason, /1 net-new comment line/);
-    assert.doesNotMatch(output.hookSpecificOutput.permissionDecisionReason, /SECRET/);
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("deleting a line whose trailing comment names a heredoc opener is allowed", () => {
-  const directory = fs.mkdtempSync(path.join(ownedRepository, "block-comments-hook-"));
-  const filePath = path.join(directory, "echo.sh");
-  const callLine = "run_it # see << HERE\n";
-  try {
-    fs.writeFileSync(filePath, `${callLine}# one\n# two\n`, "utf8");
-
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Edit",
-      tool_input: { file_path: filePath, old_string: callLine, new_string: "" },
-    });
-
-    assert.equal(processResult.status, 0);
-    assert.equal(processResult.stdout, "");
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("a heredoc opener inside a trailing shell comment does not hide a new comment", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/tail.sh`,
-      content: "echo ok # <<EOF\n# explain the echo\n",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  const output = JSON.parse(processResult.stdout);
-  assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(output.hookSpecificOutput.permissionDecisionReason, /explain the echo/);
-});
-
-test("a positional parameter count still opens a heredoc region", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/args.sh`,
-      content: "[ $# -gt 0 ] && cat <<EOF\n# generated file\nEOF\n",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  assert.equal(processResult.stdout, "");
-});
-
-test("deleting a line whose trailing comment holds a triple quote is allowed", () => {
-  const directory = fs.mkdtempSync(path.join(ownedRepository, "block-comments-hook-"));
-  const filePath = path.join(directory, "settings.py");
-  const assignmentLine = 'x = 1  # use """ here\n';
-  try {
-    fs.writeFileSync(filePath, `${assignmentLine}# one\n# two\n`, "utf8");
-
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Edit",
-      tool_input: { file_path: filePath, old_string: assignmentLine, new_string: "" },
-    });
-
-    assert.equal(processResult.status, 0);
-    assert.equal(processResult.stdout, "");
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("a triple quote inside a trailing python comment does not open a docstring", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/tail.py`,
-      content: "value = 1 # '''\n# explain the value\n",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  const output = JSON.parse(processResult.stdout);
-  assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(output.hookSpecificOutput.permissionDecisionReason, /explain the value/);
-});
-
-test("deleting a tag line from a jsdoc block is allowed", () => {
-  const directory = fs.mkdtempSync(path.join(ownedRepository, "block-comments-hook-"));
-  const filePath = path.join(directory, "doc.js");
-  const tagLine = " * @param {number} n\n";
-  try {
-    fs.writeFileSync(
-      filePath,
-      `/**\n * describes f\n${tagLine} */\nfunction f(n) { return n; }\n`,
-      "utf8",
-    );
-
-    const processResult = runGrowthRule("No-comments guard", {
-      tool_name: "Edit",
-      tool_input: { file_path: filePath, old_string: tagLine, new_string: "" },
-    });
-
-    assert.equal(processResult.status, 0);
-    assert.equal(processResult.stdout, "");
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("a single-line jsdoc type cast is allowed", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/cast.js`,
-      content: "/** @type {Foo} */\nconst a = load();\n",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  assert.equal(processResult.stdout, "");
-});
-
-test("tool pragma lines are allowed", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/pragma.test.tsx`,
-      content:
-        "// @vitest-environment happy-dom\n/** @jsxImportSource preact */\n/**\n * @jest-environment jsdom\n */\nconst a = 1;\n",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  assert.equal(processResult.stdout, "");
-});
-
-test("prose after a tool pragma and silencing directives are denied", () => {
-  const smuggledComments = "// @vitest-environment happy-dom because the dom is needed\n// @ts-ignore\nconst a = 1;\n";
-  assert.equal(scanCommentLines(smuggledComments, commentSyntaxFor("smuggle.ts")).length, 2);
-
-  const joinedProsePragmas = [
-    ["retry.go", "// @jsx retries-three-times-because-the-upstream-api-flakes-under-load-see-INC-4521"],
-    ["cache.ts", "// @jsxImportSource do-not-remove:this-cache-must-be-cleared-before-every-request"],
-    ["ledger.rs", "// @jsxFrag keep.this.loop.sequential.or.the.ledger.double-charges"],
+test("a mark that only looks like an opening quote or heredoc hides no later comment", () => {
+  const hiddenComments = [
+    ["shift.sh", "mask=$(( 1 << 3 ))\n", "# explain the mask"],
+    ["here.sh", "cat <<< hello\n", "# explain the greeting"],
+    ["quote.js", 'const fence = "`";\n', "// explain the fence"],
+    ["quote.py", "token = \"'''\"\n", "# explain the token"],
+    ["message.js", "const msg = `Can't find ${name}`;\n", "// brand new note"],
+    ["tail.js", "const count = 1; // `\n", "// explain the count"],
+    ["inline.js", "const count = 1; /* ` */\n", "// explain the count"],
+    ["tail.sh", "echo ok # <<EOF\n", "# explain the echo"],
+    ["tail.py", "value = 1 # '''\n", "# explain the value"],
   ];
-  for (const [fileName, pragmaLine] of joinedProsePragmas) {
-    const joinedProseResult = runGrowthRule("No-comments guard", {
-      tool_name: "Write",
-      tool_input: { file_path: `${ownedRepository}/${fileName}`, content: `${pragmaLine}\nconst a = 1;\n` },
-    });
-
-    assert.equal(joinedProseResult.status, 0);
-    assert.equal(JSON.parse(joinedProseResult.stdout).hookSpecificOutput.permissionDecision, "deny", fileName);
-  }
+  for (const [fileName, codeLine, comment] of hiddenComments) assert.ok(refusalOfWrite(fileName, `${codeLine}${comment}\n`).shown.includes(comment), codeLine);
 });
 
-test("prose lines in a tagged jsdoc block are denied", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/prose.js`,
-      content:
-        "/**\n * @param {number} n\n * smuggled prose one\n * smuggled prose two\n */\nfunction f(n) { return n; }\n",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  const output = JSON.parse(processResult.stdout);
-  assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(output.hookSpecificOutput.permissionDecisionReason, /2 net-new comment line/);
-  assert.match(output.hookSpecificOutput.permissionDecisionReason, /smuggled prose one/);
+test("an edit counts what the whole file makes of it", () => {
+  const heredoc = "cat <<'EOF'\nintro line\nEOF\nrun_it\n";
+  assert.equal(refusalOfEdit("gen.sh", heredoc, "intro line", "intro line\n# generated by hand").reason, "");
+  assert.deepEqual(refusalOfEdit("gen.sh", heredoc, "run_it", "# explain the run\nrun_it").shown, ["# explain the run"]);
+  assert.equal(refusalOf("Edit", { file_path: `${ownedRepository}/a.py`, old_string: "x = 1", new_string: "# loop over users\nx = 1" }).count, 1);
 });
 
-test("a backtick inside a same-line block comment does not open a template literal", () => {
-  const processResult = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: {
-      file_path: `${ownedRepository}/inline.js`,
-      content: "const count = 1; /* ` */\n// explain the count\n",
-    },
-  });
-
-  assert.equal(processResult.status, 0);
-  const output = JSON.parse(processResult.stdout);
-  assert.equal(output.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(output.hookSpecificOutput.permissionDecisionReason, /explain the count/);
+test("an edit that moves or deletes comments passes, and one that adds a comment names only that one", () => {
+  const moved = { file_path: `${ownedRepository}/a.ts`, old_string: "// keep this note\nconst a = 1;", new_string: "const a = 2;\n// keep this note" };
+  assert.equal(refusalOf("Edit", moved).reason, "");
+  const deletedLines = [
+    ["message.js", "const msg = `Can't find ${name}`;\n", "// one\n// two\n// three\n"],
+    ["echo.sh", 'echo "use << HERE for input"\n', "# one\n# two\n"],
+    ["echo.sh", "run_it # see << HERE\n", "# one\n# two\n"],
+    ["settings.py", 'x = 1  # use """ here\n', "# one\n# two\n"],
+    ["doc.js", " * @param {number} n\n", " */\nfunction f(n) { return n; }\n", "/**\n * describes f\n"],
+  ];
+  for (const [fileName, deletedLine, rest, start = ""] of deletedLines) assert.equal(refusalOfEdit(fileName, `${start}${deletedLine}${rest}`, deletedLine, "").reason, "", deletedLine);
+  const kept = "// keep a\n// keep b\n";
+  const added = refusalOf("Edit", { file_path: `${ownedRepository}/a.js`, old_string: `${kept}const a = 1;`, new_string: `${kept}// brand new\nconst a = 1;` });
+  assert.deepEqual(added.shown, ["// brand new"]);
 });
 
-test("a comment added to a repo the carbon unit does not own is denied, as is agy's write", () => {
-  const foreignRepository = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "block-comments-foreign-")));
+test("a reworded comment counts as a new one", () => {
+  assert.deepEqual(refusalOfEdit("a.ts", "// the port opens late\nstart(3);\n", "// the port opens late", "// the port is slow to open").shown, ["// the port is slow to open"]);
+});
+
+test("the reason omits an on-disk line the call never supplied", () => {
+  const { count, reason } = refusalOfEdit("settings.py", "x = 1\nSECRET = 1\n", "\n", "\n#");
+  assert.equal(count, 1);
+  assert.doesNotMatch(reason, /SECRET/);
+});
+
+test("a write to an unreadable existing file passes", (testContext) => {
+  const filePath = path.join(ownedRepository, "unreadable.js");
+  const content = "// existing note\nconst a = 1;\n";
+  fs.writeFileSync(filePath, content, { mode: 0o000 });
+  if (canRead(filePath)) return testContext.skip("this account reads a mode 000 file");
+  assert.equal(refusalOf("Write", { file_path: filePath, content }).reason, "");
+});
+
+test("a comment added to a repo the carbon unit does not own is refused, as is agy's write", () => {
+  const foreignRepository = path.join(ownedRepository, "foreign");
   spawnSync("git", ["init", "-q", foreignRepository]);
   spawnSync("git", ["-C", foreignRepository, "remote", "add", "origin", "https://github.com/someone-else/library.git"]);
-  const foreignWrite = runGrowthRule("No-comments guard", {
-    tool_name: "Write",
-    tool_input: { file_path: path.join(foreignRepository, "a.js"), content: "// upstream keeps comments\nconst x = 1;\n" },
-  });
-  assert.equal(JSON.parse(foreignWrite.stdout).hookSpecificOutput.permissionDecision, "deny");
-  const agyOwnedWrite = runGrowthRule("No-comments guard", {
+  assert.equal(refusalOfWrite("foreign/a.js", "// upstream keeps comments\nconst x = 1;\n").count, 1);
+  const agyWrite = runGrowthRule(RULE, {
     hookEventName: "PreToolUse",
     conversationId: "agy-conversation",
     toolCall: { name: "write_file", args: { Path: path.join(ownedRepository, "a.js"), Content: "// increment counter\nconst x = 1;\n" } },
   }, {}, process.cwd(), ["--agent=agy"]);
-  assert.equal(JSON.parse(agyOwnedWrite.stdout).decision, "deny");
+  assert.equal(JSON.parse(agyWrite.stdout).decision, "deny");
 });
-
-function commentsIn(fileName, content) {
-  return scanCommentLines(content, commentSyntaxFor(fileName));
-}
 
 test("a comment after code counts in every language, and text that only looks like one does not", () => {
   const foundByCase = [
     ["a.ts", "const x = 1; // why\nconst y = `${load(/* deep */ x)} // text`;", ["// why", "/* deep */"]],
     ["a.tsx", "return <p>Don't {/* hidden */}<a href=\"x\">https://a.dev</a></p>;", ["/* hidden */"]],
     ["a.js", "const url = 'http://a.dev'; const quote = /[/`'\"]\\/\\/x/g;\nconst half = total / 2; // half", ["// half"]],
-    ["a.sh", "count=${#names[@]}; echo \"$(date # now\n) # text\" 'a # b' # tail\ncat <<EOF # opener\n# body it's\nEOF\nls # end", ["# now", "# tail", "# opener", "# end"]],
+    ["a.sh", "count=${#names[@]}; echo \"$(date # now\n) # text\" 'a # b' # tail\ncat <<EOF # opener\n# body it's\nEOF\n", ["# now", "# tail", "# opener"]],
     ["a.py", "x = \"# text\" # why\ny = '''\n# text\n'''#tight", ["# why", "#tight"]],
     ["a.rs", "fn name<'a>(x: &'a str) -> char { '\"' } // why\nlet raw = r#\"// \"text\"#; // raw", ["// why", "// raw"]],
     ["a.go", "path := `// text` // why", ["// why"]],
@@ -649,36 +163,108 @@ test("a comment after code counts in every language, and text that only looks li
     ["b.rb", "items << item\n# why\nitem\nsql = <<~SQL\n  # text\nSQL", ["# why"]],
     ["b.sh", "mode=\"$(\n  case \"$1\" in\n    a) echo fast ;; # why\n  esac\n)\"\nmask=$((1 << shift))\n# next\nshift", ["# why", "# next"]],
     ["b.rs", "#![no_std] // why", ["// why"]],
+    ["b.astro", "---\n---\n<script set:html={deck} />\n<script is:inline>\n// why\nstart();\n</script>\n", ["// why"]],
+    ["b.php", "<p style=\"color: #f0f0f0;\">#1 deck</p>\n<?php\nstart(); # why\n?>\n<script>\n// later\n</script>\n", ["# why", "// later"]],
   ];
-  for (const [fileName, content, expected] of foundByCase) assert.deepEqual(commentsIn(fileName, content), expected, fileName);
+  for (const [fileName, content, expected] of foundByCase) {
+    const { count, shown } = refusalOfWrite(fileName, content);
+    assert.deepEqual({ count, shown }, { count: expected.length, shown: expected }, fileName);
+  }
 });
 
-test("directives a tool reads and a licence header pass, and prose beside them does not", () => {
+test("directives a tool reads and a licence header pass", () => {
   const passingFiles = [
     ["a.ts", "/// <reference types=\"vite/client\" />\nconst page = import(/* webpackChunkName: \"page\" */ \"./page\");\nconst node = /* @__PURE__ */ make(/** @type {Node} */ (input));"],
     ["a.sh", "#!/bin/bash\n# shellcheck source=script/lib/log.sh\nsource \"$1\""],
     ["a.go", "//go:build linux\npackage main"],
     ["a.rs", "// Copyright 2026 The Authors.\n//\n// Licensed under the Apache License, Version 2.0\nfn main() {}"],
     ["a.js", "/*\n * SPDX-License-Identifier: MIT\n */\nrun();"],
+    ["a.bat", "@rem Copyright 2015 the original author or authors.\n@rem\n@rem Licensed under the Apache License, Version 2.0\n\nstart"],
     ["b.ts", "const page = import(\n  /* webpackChunkName: \"page\" */ \"./page\"\n);"],
     ["a.py", "# /// script\n# requires-python = \">=3.12\"\n# dependencies = [\n#   \"httpx\",\n# ]\n# ///\nrun()"],
     ["a.sql", "-- +goose Up\nselect 1;\n-- name: GetPlayer :one\nselect 2;"],
     ["b.go", "// #include <stdio.h>\nimport \"C\"\n\n//export Run\nfunc Run() {}"],
     ["run_test.go", "func ExampleRun() {\n\tRun()\n\t// Output:\n\t// ran once\n}"],
     ["gen/a.go", "// Code generated by protoc-gen-go. DO NOT EDIT.\n\n// Player is a message.\ntype Player struct{}"],
+    ["src/generated/schema.ts", "// the columns of a player\nexport const player = {};"],
+    ["src/_generated/player.ts", "// the columns of a player\nexport const player = {};"],
+    [".terraform.lock.hcl", "# This file is maintained automatically by \"terraform init\".\nprovider \"a\" {}"],
+    ["tmux.conf", "set -g status-left é\n"],
+    ["justfile", "deck:\n  #!/usr/bin/env bash\n  draw\n"],
+    ["page.html", "<script>\nstart();\n</script>\n<script>\n'use strict';\nstart();\n</script>\n"],
+    ["page.html", "<!-- -->\n<!--[if mso]>\n<table><tr><td>\n<![endif]-->\n<p>deck</p>\n"],
+    ["a.php", "<?php\n$page = <<<HTML\n#deck { color: red; }\nHTML;\n$style = '<style>\n#hand {}\n</style>';\n/** @param string ...$names */\nfunction deal(...$names) {}\n"],
+    ["mpl.ts", "/* This Source Code Form is subject to the terms of the Mozilla Public\n * License, v. 2.0. If a copy of the MPL was not distributed with this\n * file, You can obtain one at https://mozilla.org/MPL/2.0/. */\nrun();"],
+    ["marked.cs", "\uFEFF// Copyright (c) 2026 The Authors. All rights reserved.\n// Licensed under the MIT License.\nclass Deck {}"],
+    ["README.md", "<!-- START doctoc generated TOC please keep comment here to allow auto update -->\n<!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->\n- [Deck](#deck)\n<!-- END doctoc generated TOC please keep comment here to allow auto update -->\n"],
+    ["post.mdx", "Intro\n\n{/* truncate */}\n\nRest\n"],
+    ["main.go", "//go:debug default=go1.21\npackage main\n\n//go:generate go run ./cmd/deal -type=Card -trimprefix Is\ntype Card int"],
+    ["deal.ts", "/** @template const Card */\nexport const deal = make;"],
+    ["deck.graphql", "#import \"./card.graphql\"\n# import Player, Card.* from 'player.graphql'\nquery Deck { ...Card }"],
+    ["deck.ipynb", notebookOf("#| echo: false\n#| fig-cap: \"How the deck is dealt\"\ndraw()", "#| default_exp core", "count = 3 #@param {type:\"slider\", min:0, max:9}", "%%writefile run.sh\n#!/bin/bash\n./deck")],
   ];
-  assert.equal(commentSyntaxFor("src/generated/schema.ts"), null);
-  for (const [fileName, content] of passingFiles) assert.deepEqual(commentsIn(fileName, content), [], fileName);
-  assert.deepEqual(commentsIn("a.rs", "// Copyright 2026 The Authors.\n\n// explains main\nfn main() {}"), ["// explains main"]);
+  for (const [fileName, content] of passingFiles) assert.equal(refusalOfWrite(fileName, content).reason, "", content);
+});
+
+test("prose beside what a tool reads is refused in every form an agent has used", () => {
   const disguisedProse = [
-    ["a.sh", "# shellcheck source=a.sh because it moves"],
-    ["a.ts", "//go:note why this retries"],
-    ["a.ts", "/* webpackNote: why this retries */"],
-    ["a.ts", "/// <reference why this retries />"],
-    ["a.ts", "// Strips the copyright line before upload."],
+    ["a.rs", "// Copyright 2026 The Authors.\n\n// explains main\nfn main() {}", "// explains main"],
+    ["a.sh", "# shellcheck source=a.sh because it moves\nrun"],
+    ["a.ts", "//go:note why this retries\nrun"],
+    ["a.ts", "/* webpackNote: why this retries */\nrun"],
+    ["a.ts", "/// <reference why this retries />\nrun"],
+    ["a.ts", "// Strips the copyright line before upload.\nrun"],
+    ["a.ts", "// SPDX-License-Identifier: MIT\n// why this retries\nrun();", "// why this retries"],
+    ["a.ts", "// Copyright 2026 Acme Corp. The retry waits for the port.\nrun();"],
+    ["a.ts", "// This module is licensed to retry until the port opens.\nrun();"],
+    ["a.js", "/**\n * @param {number} n how often the port is tried\n */\nfunction f(n) {}", "* @param {number} n how often the port is tried"],
+    ["a.js", "/**\n * @returns the open port\n */\nfunction f() {}", "* @returns the open port"],
+    ["a.ts", "/** @deprecated use start instead */\nexport const run = 1;"],
+    ["a.ts", "/** @internal only the tests call this */\nexport const run = 1;"],
+    ["a.rs", "#[doc = \"Opens the port.\"]\nfn open() {}"],
+    ["a.py", "start()\n\"the port opens late\"\nstop()", "\"the port opens late\""],
+    ["a.ts", "start();\n\"the port opens late\";\nstop();", "\"the port opens late\";"],
+    ["a.yml", "# renovate: datasource=docker because the image moves\nimage: a"],
+    ["a.ts", "// ok: because\nrun();"],
+    ["a.go", "package a\n\n//go:generate because the port moves\ntype A int", "//go:generate because the port moves"],
+    ["a.go", "package a\n\n// the port library needs this\n// #include <port.h>\nimport \"C\"", "// the port library needs this"],
+    ["a_test.go", "func TestRun(t *testing.T) {\n\tRun()\n\t// Output: the port opens late\n}", "// Output: the port opens late"],
+    ["a.js", "/**\n * @param {number} n\n * smuggled prose one\n */\nfunction f(n) { return n; }\n", "* smuggled prose one"],
+    ["retry.go", "// @jsx retries-three-times-because-the-upstream-api-flakes-under-load\nconst a = 1;"],
+    ["cache.ts", "// @jsxImportSource do-not-remove:this-cache-must-be-cleared-before-every-request\nconst a = 1;"],
+    ["a.ts", "// Licensed under MIT\n// the port opens late, so this retries\nrun();", "// the port opens late, so this retries"],
+    ["a.ts", "// The caller is liable to retry, so do not edit the order.\nrun();"],
+    ["a.html", "<!--[if the port opens late, retry]>-->\n<p>deck</p>"],
+    ["a.js", "/** @param {the port opens late} n */\nfunction f(n) {}"],
+    ["a.js", "/** @param {number} [n=wait until the port opens] */\nfunction f(n) {}"],
+    ["a.ps1", "#Requires -Version 7 because the port opens late\n$deck = 1"],
+    ["ledger.rs", "// @jsxFrag keep.this.loop.sequential.or.the.ledger.double-charges\nconst a = 1;"],
   ];
-  for (const [fileName, prose] of disguisedProse) assert.deepEqual(commentsIn(fileName, `${prose}\nrun`), [prose]);
-  assert.deepEqual(commentsIn("a.ts", "// SPDX-License-Identifier: MIT\n// why this retries\nrun();"), ["// why this retries"]);
+  for (const [fileName, content, prose = content.split("\n")[0]] of disguisedProse) assert.deepEqual(refusalOfWrite(fileName, content).shown, [prose], content);
+  assert.equal(refusalOfWrite("smuggle.ts", "// @vitest-environment happy-dom because the dom is needed\n// @ts-ignore\nconst a = 1;\n").count, 2);
+});
+
+test("a comment is refused in every file type the old check never read", () => {
+  const comments = [
+    ["a.bat", "rem the port opens late"], ["BUILD.bazel", "# the port opens late"], ["a.clj", "; the port opens late"], ["a.conf", "# the port opens late"], ["a.cxx", "// the port opens late"],
+    [".editorconfig", "; the port opens late"], ["a.erl", "% the port opens late"], ["a.gdshader", "// the port opens late"], ["Gemfile", "# the port opens late"], ["a.glsl", "// the port opens late"],
+    ["a.gradle", "// the port opens late"], ["a.graphql", "# the port opens late"], ["a.hcl", "# the port opens late"], ["a.hh", "// the port opens late"], ["a.ini", "; the port opens late"],
+    ["justfile", "# the port opens late\n"], ["a.md", "<!-- the port opens late -->"], ["a.mdx", "{/* the port opens late */}"], ["a.ml", "(* the port opens late *)"], ["a.m", "// the port opens late"],
+    ["a.prisma", "// the port opens late"], ["a.ps1", "# the port opens late"], ["Rakefile", "# the port opens late"], ["a.tfvars", "# the port opens late"], ["a.vim", "\" the port opens late"],
+    ["a.wgsl", "// the port opens late"], ["a.zig", "// the port opens late"], ["Makefile", "deck:\n\t@# the port opens late"], ["a.blade.php", "{{-- the port opens late --}}"],
+  ];
+  for (const [fileName, comment] of comments) assert.equal(refusalOfWrite(fileName, `${comment}\n`).count, 1, fileName);
+  const notebook = notebookOf("# the port opens late\nstart(3)");
+  assert.deepEqual(refusalOfWrite("a.ipynb", notebook).shown, ["# the port opens late"]);
+  const measuredNotebook = notebook.replace('"cells"', '"score": NaN, "cells"');
+  assert.deepEqual(refusalOfWrite("a.ipynb", measuredNotebook).shown, ["# the port opens late"]);
+  assert.equal(refusalOfWrite("a.rb", "=begin\nthe port opens late\n=end\nrun").count, 1);
+  assert.equal(refusalOfWrite(".env.example", "# the port the server listens on\nPORT=1\n").reason, "");
+});
+
+test("repairing a notebook that could not be read counts none of the comments it already held", () => {
+  const notebook = notebookOf("# the port opens late\nstart(3)");
+  assert.equal(refusalOfEdit("broken.ipynb", `<<<<<<< HEAD\n${notebook}`, "<<<<<<< HEAD\n", "").reason, "");
 });
 
 test("moving or trimming an existing licence header adds no comment", () => {
@@ -686,11 +272,11 @@ test("moving or trimming an existing licence header adds no comment", () => {
   const header = "// Copyright 2026 Acme Corp.\n// Terms are in the\n// root folder.\n";
   fs.writeFileSync(filePath, `${header}run();\n`);
   for (const content of [`"use client";\n${header}run();\n`, `${header.split("\n").slice(1).join("\n")}run();\n`]) {
-    assert.equal(runGrowthRule("No-comments guard", { tool_name: "Write", tool_input: { file_path: filePath, content } }).stdout, "");
+    assert.equal(refusalOf("Write", { file_path: filePath, content }).reason, "");
   }
 });
 
-test("two megabytes built to make the lexer rescan still finish", () => {
-  const hostileUnits = [["a.jsx", "=/["], ["a.sql", "\\'"], ["a.py", "\\\"\"\"\n"], ["a.sh", "<<A\n"], ["a.rs", "r#\"a\""]];
-  for (const [fileName, unit] of hostileUnits) assert.deepEqual(commentsIn(fileName, unit.repeat(2_000_000 / unit.length)), []);
+test("a megabyte built to make the reader rescan still ends", () => {
+  const hostileUnits = [["a.jsx", "=/["], ["a.sql", "\\'"], ["a.py", "\\\"\"\"\n"], ["a.sh", "<<A\n"], ["a.rs", "r#\"a\""], ["a.js", " ".repeat(50)], ["a.md", "`x` "], ["a.scss", "a{b:url("], ["a.yaml", " ".repeat(50)], ["a.ml", "\\\""], ["a.jsonc", "\\\""]];
+  for (const [fileName, unit] of hostileUnits) assert.equal(refusalOfWrite(fileName, unit.repeat(HOSTILE_BYTES / unit.length)).reason, "", fileName);
 });

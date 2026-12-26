@@ -86,6 +86,10 @@ impl<'source> SyntaxTree<'source> {
         checks_by_kind_id
     }
 
+    pub fn places(&'source self) -> impl Iterator<Item = Place<'source>> {
+        (0..self.nodes.len()).map(|index| Place { tree: self, index })
+    }
+
     pub fn offsets_by_check(&'source self, checks: &[Option<&Check>]) -> Vec<Vec<usize>> {
         let checks_by_kind_id = self.checks_by_kind_id(checks);
         let mut offsets_by_check = vec![Vec::new(); checks.len()];
@@ -107,6 +111,10 @@ impl<'source> Place<'source> {
 
     pub fn kind(self) -> &'source str {
         self.node().kind()
+    }
+
+    pub fn start(self) -> usize {
+        self.node().start_byte()
     }
 
     pub fn text(self) -> &'source str {

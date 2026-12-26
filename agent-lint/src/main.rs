@@ -7,6 +7,7 @@ mod growth;
 mod judge;
 mod language;
 mod memory;
+mod pattern;
 mod rule;
 mod rules;
 mod samples;

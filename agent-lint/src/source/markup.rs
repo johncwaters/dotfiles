@@ -2,8 +2,6 @@ use crate::language::Language;
 use crate::text::{blanked, first_word_of, floor_boundary, is_word_byte};
 use std::ops::Range;
 
-const MARKUP_EXTENSIONS: [&str; 5] = ["vue", "svelte", "astro", "html", "htm"];
-const TEMPLATED_EXTENSIONS: [&str; 2] = ["html", "htm"];
 const JSX_TYPES: [&str; 3] = ["babel", "jsx", "tsx"];
 const CODE_TYPES: [&str; 8] = ["module", "javascript", "ecmascript", "typescript", "babel", "jsx", "tsx", "ts"];
 const MAX_ATTRIBUTES_BYTES: usize = 500;
@@ -39,17 +37,22 @@ fn window(text: &str, max_bytes: usize) -> &str {
 
 fn element_from<'markup>(markup: &'markup str, closings: &[usize], name_end: usize) -> Option<Element<'markup>> {
     let attributes_length = window(&markup[name_end..], MAX_ATTRIBUTES_BYTES + 1).find('>')?;
+    let attributes = &markup[name_end..name_end + attributes_length];
     let body_start = name_end + attributes_length + 1;
+    if attributes.ends_with('/') {
+        return Some(Element { attributes, body: body_start..body_start });
+    }
     let body_end = *closings.get(closings.partition_point(|closing| *closing < body_start))?;
-    Some(Element { attributes: &markup[name_end..name_end + attributes_length], body: body_start..body_end })
+    Some(Element { attributes, body: body_start..body_end })
 }
 
-fn script_elements(markup: &str) -> Vec<Element<'_>> {
+fn elements_named<'markup>(markup: &'markup str, name: &str) -> Vec<Element<'markup>> {
     let lowered = markup.to_ascii_lowercase();
-    let is_whole_name = |closing: &usize| !lowered.as_bytes().get(closing + "</script".len()).is_some_and(|byte| is_word_byte(*byte));
-    let closings: Vec<usize> = lowered.match_indices("</script").map(|(closing, _)| closing).filter(is_whole_name).collect();
+    let closing_tag = format!("</{name}");
+    let is_whole_name = |closing: &usize| !lowered.as_bytes().get(closing + closing_tag.len()).is_some_and(|byte| is_word_byte(*byte));
+    let closings: Vec<usize> = lowered.match_indices(&closing_tag).map(|(closing, _)| closing).filter(is_whole_name).collect();
     let mut elements: Vec<Element> = Vec::new();
-    for (start, opening) in lowered.match_indices("<script") {
+    for (start, opening) in lowered.match_indices(&format!("<{name}")) {
         let name_end = start + opening.len();
         let is_inside_the_last_one = elements.last().is_some_and(|element| start < element.body.end);
         if is_inside_the_last_one || !first_word_of(&lowered[name_end..]).is_empty() {
@@ -85,28 +88,66 @@ fn without_template_tags(script: &str) -> String {
     readable
 }
 
-pub fn is_markup(extension: &str) -> bool {
-    MARKUP_EXTENSIONS.contains(&extension)
+pub fn is_markup(language: Language) -> bool {
+    matches!(language, Language::Markup | Language::Astro)
 }
 
 pub fn script_language(markup: &str) -> Language {
-    let is_jsx = script_elements(markup).iter().any(|element| {
+    let is_jsx = elements_named(markup, "script").iter().any(|element| {
         let mut declared = ["type", "lang"].into_iter().filter_map(|name| attribute_value(element.attributes, name));
         declared.any(|kind| JSX_TYPES.contains(&kind.strip_prefix("text/").unwrap_or(&kind)))
     });
     if is_jsx { Language::Tsx } else { Language::TypeScript }
 }
 
-pub fn scripts_in(markup: &str, extension: &str) -> String {
-    let front_matter = if extension == "astro" { front_matter_in(markup) } else { None };
-    let elements = script_elements(markup).into_iter().filter(|element| is_code(element.attributes)).map(|element| element.body);
-    let mut scripts = String::with_capacity(markup.len());
+fn script_ranges(markup: &str, language: Language) -> Vec<Range<usize>> {
+    let front_matter = if language == Language::Astro { front_matter_in(markup) } else { None };
+    let elements = elements_named(markup, "script").into_iter().filter(|element| is_code(element.attributes)).map(|element| element.body);
+    let mut ranges: Vec<Range<usize>> = Vec::new();
     for range in front_matter.into_iter().chain(elements).filter(|range| range.start <= range.end) {
-        if range.start < scripts.len() {
-            continue;
+        if ranges.last().is_none_or(|earlier| earlier.end <= range.start) {
+            ranges.push(range);
         }
-        scripts.push_str(&blanked(&markup[scripts.len()..range.start]));
-        scripts.push_str(&markup[range]);
     }
-    if TEMPLATED_EXTENSIONS.contains(&extension) { without_template_tags(&scripts) } else { scripts }
+    ranges
+}
+
+pub fn only(text: &str, ranges: &[Range<usize>]) -> String {
+    let mut kept = String::with_capacity(text.len());
+    for range in ranges {
+        kept.push_str(&blanked(&text[kept.len()..range.start]));
+        kept.push_str(&text[range.clone()]);
+    }
+    kept
+}
+
+fn without(text: &str, ranges: &[Range<usize>]) -> String {
+    let mut kept = String::with_capacity(text.len());
+    for range in ranges {
+        kept.push_str(&text[kept.len()..range.start]);
+        kept.push_str(&blanked(&text[range.clone()]));
+    }
+    kept.push_str(&text[kept.len()..]);
+    kept
+}
+
+fn style_language(attributes: &str) -> Language {
+    let is_nested = attribute_value(attributes, "lang").is_some_and(|name| ["scss", "sass", "less"].contains(&name.as_str()));
+    if is_nested { Language::NestedCss } else { Language::Css }
+}
+
+pub fn scripts_in(markup: &str, language: Language, is_templated: bool) -> Vec<String> {
+    let readable = |script: &str| if is_templated { without_template_tags(script) } else { script.to_owned() };
+    script_ranges(markup, language).into_iter().map(|range| readable(&markup[range])).collect()
+}
+
+pub fn styles_in(markup: &str) -> Vec<(Language, String)> {
+    let styles = elements_named(markup, "style").into_iter();
+    styles.map(|style| (style_language(style.attributes), markup[style.body].to_owned())).collect()
+}
+
+pub fn outside_code(markup: &str, language: Language) -> String {
+    let outside_scripts = without(markup, &script_ranges(markup, language));
+    let styles: Vec<Range<usize>> = elements_named(&outside_scripts, "style").into_iter().map(|style| style.body).collect();
+    without(&outside_scripts, &styles)
 }

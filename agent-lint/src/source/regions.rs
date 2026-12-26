@@ -1,0 +1,69 @@
+use super::{embedded, lexer, markup, notebook};
+use crate::generated::has_generated_header;
+use crate::language::{Language, extension_of};
+use std::borrow::Cow;
+
+const TEMPLATED_EXTENSIONS: [&str; 2] = ["html", "htm"];
+const SUBMISSION_TEMPLATES: [&str; 3] = ["issue_template", "pull_request_template", "merge_request_template"];
+
+pub struct Region<'text> {
+    pub language: Language,
+    pub text: Cow<'text, str>,
+}
+
+pub struct Host {
+    pub code_language: Language,
+    file_language: Language,
+    is_templated: bool,
+}
+
+fn is_submission_template(file_path: &str) -> bool {
+    let lowered = file_path.to_ascii_lowercase();
+    lowered.split('/').any(|part| SUBMISSION_TEMPLATES.iter().any(|template| part.starts_with(template)))
+}
+
+fn page_markup_regions(text: &str) -> Vec<Region<'static>> {
+    if !text.contains("<?") {
+        return Vec::new();
+    }
+    let page_markup = markup::only(text, &lexer::page_markup_in(text));
+    Host { code_language: markup::script_language(&page_markup), file_language: Language::Markup, is_templated: false }.markup_regions(&page_markup)
+}
+
+impl Host {
+    pub fn plain(language: Language) -> Self {
+        Self { code_language: language, file_language: language, is_templated: false }
+    }
+
+    pub fn of_file(file_path: &str, whole_content: &str) -> Option<Self> {
+        let file_language = Language::of_file(file_path, whole_content)?;
+        if file_language == Language::Markdown && is_submission_template(file_path) {
+            return None;
+        }
+        let code_language = if markup::is_markup(file_language) { markup::script_language(whole_content) } else { file_language };
+        let is_templated = extension_of(file_path).is_some_and(|extension| TEMPLATED_EXTENSIONS.contains(&extension.as_str()));
+        Some(Self { code_language, file_language, is_templated })
+    }
+
+    fn markup_regions(&self, text: &str) -> Vec<Region<'static>> {
+        if has_generated_header(text) {
+            return Vec::new();
+        }
+        let scripts = markup::scripts_in(text, self.file_language, self.is_templated).into_iter().map(|script| Region { language: self.code_language, text: Cow::Owned(script) });
+        let outside = Region { language: self.file_language, text: Cow::Owned(markup::outside_code(text, self.file_language)) };
+        let styles = markup::styles_in(text).into_iter().map(|(language, style)| Region { language, text: Cow::Owned(style) });
+        scripts.chain(std::iter::once(outside)).chain(styles).collect()
+    }
+
+    pub fn regions_in<'text>(&self, text: &'text str) -> Option<Vec<Region<'text>>> {
+        if markup::is_markup(self.file_language) {
+            return Some(self.markup_regions(text));
+        }
+        if self.file_language == Language::Notebook {
+            return notebook::code_in(text).map(|code| vec![Region { language: Language::Notebook, text: Cow::Owned(code) }]);
+        }
+        let code = Region { language: self.file_language, text: embedded::without_embedded_text(text, self.file_language) };
+        let page_markup = if self.file_language == Language::Php { page_markup_regions(text) } else { Vec::new() };
+        Some(std::iter::once(code).chain(page_markup).collect())
+    }
+}

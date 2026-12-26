@@ -1,10 +1,12 @@
-use super::lexer::{Heredocs, escape_end, first_code_offset, quoted_end_word, spaced_hash_end};
+use super::lexer::{Heredocs, first_code_offset, quoted_end_word};
 use super::masked::Span;
-use crate::text::{first_word_of, is_word_byte};
+use super::token_ends::{escape_end, spaced_hash_end};
+use crate::text::{ceil_boundary, first_word_of, is_word_byte};
 use std::collections::HashMap;
 use std::ops::Range;
 
 const WORDS_BEFORE_A_CASE: [&str; 4] = ["then", "do", "else", "in"];
+const MAX_EXPANSION_BYTES: usize = 200;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
@@ -25,6 +27,11 @@ struct ShellReader<'text> {
 fn starts_a_command(text: &str, start: usize) -> bool {
     let before = text[..start].trim_end_matches([' ', '\t']);
     before.is_empty() || before.ends_with(['\n', ';', '&', '|', '(']) || WORDS_BEFORE_A_CASE.iter().any(|word| before.rsplit(|letter: char| !letter.is_alphanumeric()).next() == Some(word))
+}
+
+fn is_in_an_expansion(text: &str, start: usize) -> bool {
+    let before = &text[ceil_boundary(text, start.saturating_sub(MAX_EXPANSION_BYTES))..start];
+    before.rfind("${").is_some_and(|opening| !before[opening..].contains(['}', '\n']))
 }
 
 fn ansi_quoted_end(text: &str, start: usize) -> Option<usize> {
@@ -123,8 +130,8 @@ impl ShellReader<'_> {
     }
 
     fn masked_end(&self, index: usize) -> Option<(usize, bool)> {
-        if let Some(end) = spaced_hash_end(self.text, index) {
-            return Some((end, true));
+        if self.text[index..].starts_with('#') && !is_in_an_expansion(self.text, index) {
+            return spaced_hash_end(self.text, index).map(|end| (end, true));
         }
         let quoted_end = [escape_end, ansi_quoted_end, single_quoted_end].iter().find_map(|end_of| end_of(self.text, index));
         quoted_end.or(self.arithmetic_ends.get(&index).copied()).map(|end| (end, false))

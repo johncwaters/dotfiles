@@ -1,4 +1,3 @@
-import { commentSyntaxFor, everyCommentLine, markupCommentSyntaxFor, scanCommentLines, scanMarkupCommentLines } from "./comment-lines.mjs";
 import { buttonLabelSyntaxFor, scanStatefulButtonLines, statefulButtonReason } from "./button-labels.mjs";
 import { dartSyntaxFor, scanDartLimitLines, scanDartNameLines, scanDartNestingLines } from "./dart-scanner.mjs";
 import { judgedCodeOf, judgedPathOf } from "./judged-code.mjs";
@@ -25,8 +24,6 @@ function coveringDart(rule, scanDartLines) {
     scanLines: (content, syntax) => (syntax.isDart ? scanDartLines : rule.scanLines)(content, syntax),
   };
 }
-
-const COMMENT_FIX = "Fix: delete the comment(s) and put the intent into names and structure instead.";
 
 export const GROWTH_RULES = [
   {
@@ -75,27 +72,6 @@ export const GROWTH_RULES = [
       "Fix: find the root cause of the lint, type, or test failure and fix it instead of silencing the check; handle, report, or rethrow a caught error.",
       "Blocked by a real upstream bug: change how the code uses the dependency, or stop and report the issue; no link or reason excuses a suppression.",
     ],
-  },
-  {
-    name: "comments",
-    title: "No-comments guard",
-    syntaxFor: commentSyntaxFor,
-    scanLines: scanCommentLines,
-    scanKnownLines: everyCommentLine,
-    why: (addedCount) => `it adds ${addedCount} net-new comment line(s)`,
-    fixLines: [
-      COMMENT_FIX,
-      "A comment after code counts too. JSDoc @tag lines with their /** and */ delimiters, licence headers, the shebang, generated files, and directives a tool reads are exempt; rewriting or deleting existing comments always passes.",
-    ],
-  },
-  {
-    name: "markupComments",
-    title: "No-comments guard",
-    syntaxFor: markupCommentSyntaxFor,
-    scanLines: scanMarkupCommentLines,
-    isReadingWholeFile: true,
-    why: (addedCount) => `it adds ${addedCount} net-new comment line(s)`,
-    fixLines: [COMMENT_FIX, "Licence headers, conditional comments, server includes, and one-word placeholders a build fills in are exempt."],
   },
   coveringDart({
     name: "vagueNames",
@@ -214,7 +190,7 @@ export function growthBetween({ rule, filePath, syntax }, before, after) {
   const [judgedBefore, judgedAfter] = rule.isReadingWholeFile ? [before, after] : [before, after].map((content) => judgedCodeOf(filePath, content));
   const beforeLines = rule.scanLines(judgedBefore, syntax);
   const afterLines = rule.scanLines(judgedAfter, syntax);
-  const samples = linesOnlyInAfter(rule.scanKnownLines?.(judgedBefore, syntax) ?? beforeLines, afterLines);
+  const samples = linesOnlyInAfter(beforeLines, afterLines);
   return { added: Math.min(afterLines.length - beforeLines.length, samples.length), samples };
 }
 

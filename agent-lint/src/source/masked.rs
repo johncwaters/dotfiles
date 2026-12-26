@@ -1,3 +1,4 @@
+use super::comments::{Comment, Form};
 use super::{lexer, shell};
 use crate::language::Language;
 use crate::rule::Check;
@@ -46,6 +47,10 @@ impl<'text> MaskedText<'text> {
             start += code.len() + 1;
         }
         lines
+    }
+
+    pub fn into_comments(self) -> Vec<Comment> {
+        self.spans.into_iter().filter(|span| span.is_comment).map(|span| Comment { range: span.range, form: Form::Comment }).collect()
     }
 
     pub fn offsets_of(&self, check: Option<&Check>) -> Vec<usize> {

@@ -44,7 +44,7 @@ test("a review stamp refuses a diff that grows a rule by any write route, in eve
   writeInto(owned, "new file.ts", `${ELSE_BRANCH}\n// two\n`);
   const refused = stamp(owned);
   assert.equal(refused.status, 32, refused.stderr);
-  for (const expectedText of ["ERROR: no-else refused this commit for new file.ts.", "1 else branch", ELSE_BRANCH, "Instead: invert", "No-comments guard (new file.ts)"]) {
+  for (const expectedText of ["ERROR: no-else refused this commit for new file.ts.", "1 else branch", ELSE_BRANCH, "Instead: invert", "ERROR: no-comments refused this commit for new file.ts."]) {
     assert.ok(refused.stderr.includes(expectedText), `${expectedText} missing from ${refused.stderr}`);
   }
 

@@ -1,18 +1,17 @@
-use crate::growth::{Findings, Growth};
-use crate::language::Language;
-use crate::rule::Rule;
+use crate::growth::{Findings, FoundLine, Growth};
+use crate::language::{Language, file_name_of};
+use crate::rule::{Counting, Rule};
 use crate::source::Reader;
-use crate::text::shortened;
-use std::collections::{BTreeSet, HashSet};
-use std::path::Path;
-use std::rc::Rc;
+use crate::text::{fingerprint_of, shortened};
+use std::collections::BTreeSet;
 
 const MAX_SHOWN_LINES: usize = 3;
+const MAX_SEARCHED_LINES: usize = 64;
 const MAX_SHOWN_CHARACTERS: usize = 100;
 pub const MAX_JUDGED_BYTES: usize = 1024 * 1024;
 const MAX_NAMED_FILES: usize = 3;
 pub const IS_TOO_LARGE: &str = "it is larger than 1 MiB";
-const IS_TOO_COSTLY: &str = "its syntax takes too much time or memory to read";
+const IS_UNREADABLE: &str = "it cannot be parsed: it is broken, or takes too much time or memory";
 
 pub struct Replaced {
     pub before: String,
@@ -26,12 +25,24 @@ pub struct FileChange {
     pub supplied: Option<String>,
 }
 
+pub struct NewLine {
+    pub fingerprint: u64,
+    pub shown: String,
+    pub count: usize,
+}
+
+pub struct GoneLine {
+    pub fingerprint: u64,
+    pub count: usize,
+}
+
 pub struct RuleGrowth {
     pub rule: &'static Rule,
     pub language: Language,
     pub file_path: String,
     pub added: i64,
-    pub shown: Vec<String>,
+    pub new_lines: Vec<NewLine>,
+    pub gone_lines: Vec<GoneLine>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,13 +59,16 @@ pub struct Refusal {
     pub text: String,
 }
 
-fn shown_lines(new_lines: &[Rc<str>], supplied: Option<&str>) -> Vec<String> {
-    let supplied_lines: HashSet<&str> = supplied.unwrap_or_default().split('\n').map(str::trim).collect();
-    let is_supplied = |line: &str| supplied_lines.contains(line);
-    let has_supplied_line = new_lines.iter().any(|line| is_supplied(line));
+impl NewLine {
+    fn of(found: &FoundLine) -> Self {
+        Self { fingerprint: fingerprint_of(&found.shown), shown: shortened(&found.shown, MAX_SHOWN_CHARACTERS), count: found.count }
+    }
+}
+
+fn supplied_lines(new_lines: &[FoundLine], supplied: Option<&str>) -> Vec<NewLine> {
     let mut seen = BTreeSet::new();
-    let worth_showing = new_lines.iter().filter(|line| !has_supplied_line || is_supplied(line)).map(|line| shortened(line, MAX_SHOWN_CHARACTERS));
-    worth_showing.filter(|line| seen.insert(line.clone())).take(MAX_SHOWN_LINES).collect()
+    let lines = new_lines.iter().take(MAX_SEARCHED_LINES).filter(|line| supplied.is_none_or(|text| text.contains(&*line.shown)));
+    lines.map(NewLine::of).filter(|line| seen.insert(line.shown.clone())).take(MAX_SHOWN_LINES).collect()
 }
 
 impl FileChange {
@@ -76,25 +90,32 @@ impl FileChange {
         }
         let mut growths: Vec<Growth> = rules.iter().map(|_| Growth::default()).collect();
         for part in &self.parts {
-            let after = reader.findings_by_rule(&part.after, rules).ok_or(IS_TOO_COSTLY)?;
+            let after = reader.findings_by_rule(&part.after, rules).ok_or(IS_UNREADABLE)?;
             let has_nothing_to_compare = losses == Losses::Ignored && self.parts.len() == 1 && after.iter().all(Findings::is_empty);
             if has_nothing_to_compare {
                 return Ok(Vec::new());
             }
-            let before = reader.findings_by_rule(&part.before, rules).ok_or(IS_TOO_COSTLY)?;
-            for (growth, (found_before, found_after)) in growths.iter_mut().zip(before.iter().zip(&after)) {
-                growth.absorb(Growth::between(found_before, found_after));
+            let before = reader.findings_by_rule(&part.before, rules).ok_or(IS_UNREADABLE)?;
+            for ((rule, growth), (found_before, found_after)) in rules.iter().zip(&mut growths).zip(before.iter().zip(&after)) {
+                growth.absorb(Growth::between(found_before, found_after, rule.counting));
             }
         }
-        let counted = rules.iter().zip(growths).filter(|(_, growth)| growth.added > 0 || (losses == Losses::Counted && growth.added < 0));
-        let named = counted.map(|(rule, growth)| RuleGrowth {
+        let changed = rules.iter().zip(&growths).filter(|(_, growth)| growth.added > 0 || (losses == Losses::Counted && (growth.added < 0 || !growth.gone_lines.is_empty())));
+        Ok(changed.map(|(rule, growth)| self.named(rule, growth, losses, reader.language())).collect())
+    }
+
+    fn named(&self, rule: &'static Rule, growth: &Growth, losses: Losses, file_language: Language) -> RuleGrowth {
+        let may_have_moved = losses == Losses::Counted && rule.counting == Counting::EveryNewLine;
+        let new_lines = if may_have_moved { growth.new_lines.iter().map(NewLine::of).collect() } else { supplied_lines(&growth.new_lines, self.supplied.as_deref()) };
+        let gone_lines = growth.gone_lines.iter().filter(|_| may_have_moved).map(|line| GoneLine { fingerprint: fingerprint_of(&line.shown), count: line.count });
+        RuleGrowth {
             rule,
-            language: reader.language,
+            language: growth.new_lines.first().map_or(file_language, |line| line.language),
             file_path: self.file_path.clone(),
             added: growth.added,
-            shown: shown_lines(&growth.new_lines, self.supplied.as_deref()),
-        });
-        Ok(named.collect())
+            new_lines,
+            gone_lines: gone_lines.collect(),
+        }
     }
 }
 
@@ -102,16 +123,12 @@ fn indented(code: &str) -> String {
     code.lines().map(|line| format!("    {line}")).collect::<Vec<_>>().join("\n")
 }
 
-fn file_name_of(file_path: &str) -> &str {
-    Path::new(file_path).file_name().and_then(|name| name.to_str()).unwrap_or(file_path)
-}
-
 fn refusal_of(rule: &'static Rule, growths: &[&RuleGrowth], opening: &str) -> Option<Refusal> {
     let added: i64 = growths.iter().map(|found| found.added).sum();
     let growing: Vec<&&RuleGrowth> = growths.iter().filter(|found| found.added > 0).collect();
     let first = growing.first().filter(|_| added > 0)?;
     let mut seen = BTreeSet::new();
-    let shown: Vec<String> = growing.iter().flat_map(|found| &found.shown).filter(|line| seen.insert(*line)).take(MAX_SHOWN_LINES).cloned().collect();
+    let shown: Vec<String> = growing.iter().flat_map(|found| &found.new_lines).map(|line| &line.shown).filter(|line| seen.insert(*line)).take(MAX_SHOWN_LINES).cloned().collect();
     let counted = if added == 1 { rule.counted.one } else { rule.counted.many };
     let mut lines = vec![opening.to_owned(), format!("Why: it adds {added} {counted}; {}.", rule.why)];
     lines.extend(shown.iter().map(|line| format!("    {line}")));

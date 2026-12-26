@@ -22,7 +22,7 @@ function isWriteDenied(title, filePath, content) {
 
 const situations = [
   {
-    title: "No-comments guard",
+    title: "ERROR: no-comments",
     denied: [
       [".github/workflows/a.yml", "jobs: {} # runs nightly"],
       ["a.toml", "# the port\nport = 1"],

@@ -1,117 +1,11 @@
 use super::masked::Span;
+use super::token_ends::end_of_line;
+use super::tokens::{Token, has_heredocs, line_openings, tokens_of};
 use crate::language::Language;
-use crate::text::{floor_boundary, is_word_byte};
+use crate::text::is_word_byte;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Range;
-
-const URL_SCHEMES: [&str; 6] = ["https:", "http:", "wss:", "ws:", "ftp:", "file:"];
-const TRIPLE_QUOTES: [&str; 2] = ["\"\"\"", "'''"];
-
-struct Tokens {
-    has_slash_comments: bool,
-    line_comment: Option<&'static str>,
-    needs_space_before_comment: bool,
-    has_triple_quotes: bool,
-    has_backticks: bool,
-    has_heredocs: bool,
-}
-
-const SLASH: Tokens = Tokens { has_slash_comments: true, line_comment: None, needs_space_before_comment: false, has_triple_quotes: true, has_backticks: true, has_heredocs: false };
-const PYTHON: Tokens = Tokens { has_slash_comments: false, line_comment: Some("#"), needs_space_before_comment: false, has_triple_quotes: true, has_backticks: false, has_heredocs: false };
-const HASH: Tokens = Tokens { has_slash_comments: false, line_comment: Some("#"), needs_space_before_comment: true, has_triple_quotes: true, has_backticks: false, has_heredocs: true };
-const DASH: Tokens = Tokens { has_slash_comments: false, line_comment: Some("--"), needs_space_before_comment: false, has_triple_quotes: false, has_backticks: false, has_heredocs: false };
-
-fn tokens_of(language: Language) -> &'static Tokens {
-    match language {
-        Language::GdScript | Language::Python => &PYTHON,
-        Language::Ruby | Language::Perl => &HASH,
-        Language::Lua => &DASH,
-        _ => &SLASH,
-    }
-}
-
-pub fn end_of_line(text: &str, start: usize) -> usize {
-    text[start..].find('\n').map_or(text.len(), |length| start + length)
-}
-
-pub fn escape_end(text: &str, start: usize) -> Option<usize> {
-    let escaped = text[start..].strip_prefix('\\')?.chars().next()?;
-    Some(start + 1 + escaped.len_utf8())
-}
-
-fn quoted_end(text: &str, start: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let mut index = start + 1;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'\n' => return None,
-            b'\\' => index = escape_end(text, index)?,
-            byte if byte == bytes[start] => return Some(index + 1),
-            _ => index += 1,
-        }
-    }
-    None
-}
-
-fn triple_quoted_end(text: &str, start: usize) -> Option<usize> {
-    let quotes = TRIPLE_QUOTES.into_iter().find(|quotes| text[start..].starts_with(quotes))?;
-    let next_quotes = |from: usize| text[from..].find(quotes).map_or(text.len(), |length| from + length);
-    let mut index = start + quotes.len();
-    let mut closing_start = next_quotes(index);
-    while let Some(length) = text[index..closing_start].find('\\') {
-        index = escape_end(text, index + length).unwrap_or(text.len());
-        if index > closing_start {
-            closing_start = next_quotes(index);
-        }
-    }
-    Some((closing_start + quotes.len()).min(text.len()))
-}
-
-fn follows_url_scheme(text: &str, start: usize) -> bool {
-    let before = &text[floor_boundary(text, start.saturating_sub(8))..start];
-    URL_SCHEMES.iter().any(|scheme| before.strip_suffix(scheme).is_some_and(|earlier| !earlier.bytes().last().is_some_and(is_word_byte)))
-}
-
-fn slash_comment_end(text: &str, start: usize) -> Option<usize> {
-    if text[start..].starts_with("/*") {
-        return Some(text[start + 2..].find("*/").map_or(text.len(), |length| start + length + 4));
-    }
-    (text[start..].starts_with("//") && !follows_url_scheme(text, start)).then(|| end_of_line(text, start))
-}
-
-fn starts_a_word(text: &str, start: usize) -> bool {
-    text[..start].chars().next_back().is_none_or(|before| before.is_whitespace() || ";()&|".contains(before))
-}
-
-pub fn spaced_hash_end(text: &str, start: usize) -> Option<usize> {
-    (text[start..].starts_with('#') && starts_a_word(text, start)).then(|| end_of_line(text, start))
-}
-
-impl Tokens {
-    fn comment_end(&self, text: &str, start: usize) -> Option<usize> {
-        if self.has_slash_comments {
-            return slash_comment_end(text, start);
-        }
-        if self.needs_space_before_comment {
-            return spaced_hash_end(text, start);
-        }
-        text[start..].starts_with(self.line_comment?).then(|| end_of_line(text, start))
-    }
-
-    fn string_end(&self, text: &str, start: usize) -> Option<usize> {
-        let triple_end = if self.has_triple_quotes { triple_quoted_end(text, start) } else { None };
-        if triple_end.is_some() {
-            return triple_end;
-        }
-        match text.as_bytes()[start] {
-            b'"' | b'\'' => quoted_end(text, start),
-            b'\\' => escape_end(text, start),
-            b'`' if self.has_backticks => text[start + 1..].find('`').map(|length| start + length + 2),
-            _ => None,
-        }
-    }
-}
 
 pub struct Heredocs<'text> {
     text: &'text str,
@@ -189,8 +83,38 @@ pub fn first_code_offset(text: &str) -> usize {
     if text.starts_with("#!") && !text.starts_with("#![") { end_of_line(text, 0) } else { 0 }
 }
 
+fn token_at(text: &str, index: usize, tokens: &[Token]) -> Option<Span> {
+    tokens.iter().find_map(|token| match token {
+        Token::Comment(end_of) => end_of(text, index).map(|end| Span { range: index..end, is_comment: true }),
+        Token::Text(end_of) => end_of(text, index).map(|end| Span { range: index..end, is_comment: false }),
+    })
+}
+
+fn opens_with(line: &str, opening: &str) -> bool {
+    line.eq_ignore_ascii_case(opening.trim_end()) || line.as_bytes().get(..opening.len()).is_some_and(|start| start.eq_ignore_ascii_case(opening.as_bytes()))
+}
+
+fn commented_lines(text: &str, openings: &[&str]) -> Vec<Span> {
+    let mut line_start = 0;
+    let mut spans = Vec::new();
+    for line in text.split('\n') {
+        let line_end = line_start + line.len();
+        let trimmed = line.trim_start();
+        if openings.iter().any(|opening| opens_with(trimmed, opening)) {
+            spans.push(Span { range: line_end - trimmed.len()..line_end, is_comment: true });
+        }
+        line_start = line_end + 1;
+    }
+    spans
+}
+
 pub fn spans_in(text: &str, language: Language) -> Vec<Span> {
+    let openings = line_openings(language);
+    if !openings.is_empty() {
+        return commented_lines(text, openings);
+    }
     let tokens = tokens_of(language);
+    let has_heredocs = has_heredocs(language);
     let mut heredocs = Heredocs::new(text);
     let mut spans = Vec::new();
     let mut index = first_code_offset(text);
@@ -199,17 +123,20 @@ pub fn spans_in(text: &str, language: Language) -> Vec<Span> {
             index += 1;
             continue;
         }
-        let end_word = if tokens.has_heredocs { attached_end_word(text, index) } else { None };
+        let end_word = if has_heredocs { attached_end_word(text, index) } else { None };
         if let Some(word) = end_word {
             index = heredocs.open(word);
             continue;
         }
-        let comment = tokens.comment_end(text, index).map(|end| Span { range: index..end, is_comment: true });
-        let string = || tokens.string_end(text, index).map(|end| Span { range: index..end, is_comment: false });
         let heredoc = if text.as_bytes()[index] == b'\n' { heredocs.body_from(index) } else { None };
-        let found = comment.or_else(string).or(heredoc.map(|range| Span { range, is_comment: false }));
+        let found = token_at(text, index, tokens).or(heredoc.map(|range| Span { range, is_comment: false }));
         index = found.as_ref().map_or(index + 1, |span| span.range.end);
         spans.extend(found);
     }
     spans
+}
+
+pub fn page_markup_in(text: &str) -> Vec<Range<usize>> {
+    let is_page_markup = |span: &Span| !span.is_comment && (span.range.start == 0 || text[span.range.start..].starts_with("?>"));
+    spans_in(text, Language::Php).into_iter().filter(is_page_markup).map(|span| span.range).collect()
 }

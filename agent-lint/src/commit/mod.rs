@@ -1,9 +1,11 @@
+mod moves;
 mod trees;
 
 use crate::build::SOURCE_HASH;
 use crate::judge::{IS_TOO_LARGE, Losses, Refusal, refused_commit};
-use crate::language::may_hold_code;
+use crate::language::may_be_judged;
 use crate::rules;
+use moves::without_moved_lines;
 use serde_json::{Value, json};
 use std::path::Path;
 use trees::{Blobs, changed_files};
@@ -33,10 +35,10 @@ pub fn verdict(repository: &Path, base_tree: &str, head_tree: &str) -> Result<Ve
         let judged = blobs.change_of(changed)?.ok_or(IS_TOO_LARGE).and_then(|change| change.growths(rules::ALL, Losses::Counted));
         match judged {
             Ok(found) => growths.extend(found),
-            Err(IS_TOO_LARGE) if !may_hold_code(&changed.file_path) => {}
+            Err(IS_TOO_LARGE) if !may_be_judged(&changed.file_path) => {}
             Err(reason) => unjudged.push(format!("{}: {reason}", changed.file_path)),
         }
     }
     blobs.close()?;
-    Ok(Verdict { refusals: refused_commit(&growths, rules::ALL), unjudged })
+    Ok(Verdict { refusals: refused_commit(&without_moved_lines(growths), rules::ALL), unjudged })
 }

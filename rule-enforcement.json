@@ -172,8 +172,9 @@
       "code_style_comments": {
         "kind": "check",
         "by": [
-          "ai/hooks/edit-judge.mjs",
-          "ai/hooks/diff-growth.mjs"
+          "agent-lint/src/rules/no_comments.rs",
+          "ai/skills/landing/lib/stamp.ts",
+          "ai/hooks/test/block-comments.test.mjs"
         ]
       },
       "code_style_naming": {

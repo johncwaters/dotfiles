@@ -51,6 +51,18 @@ fn a_commit_that_adds_an_else_is_refused_and_one_that_moves_it_to_another_file_i
 }
 
 #[test]
+fn a_comment_moved_to_another_file_passes_and_one_put_in_the_place_of_another_is_refused() {
+    let repository = empty_repository("comments");
+    let base_tree = tree_of(&repository, &[("deck.ts", "// the port opens late\nstart();\n"), ("table.ts", "stop();\n")]);
+    let moved_tree = tree_of(&repository, &[("deck.ts", "start();\n"), ("table.ts", "stop(); // the port opens late\n")]);
+    let swapped_tree = tree_of(&repository, &[("deck.ts", "start();\n"), ("table.ts", "// the table closes early\nstop();\n")]);
+    assert_eq!(judged(&repository, &base_tree, &moved_tree).status.code(), Some(0));
+    let verdict: Value = serde_json::from_slice(&judged(&repository, &base_tree, &swapped_tree).stdout).unwrap();
+    assert_eq!(verdict["refusals"][0]["files"], serde_json::json!(["table.ts"]));
+    assert_eq!(verdict["refusals"][0]["lines"], serde_json::json!(["// the table closes early"]));
+}
+
+#[test]
 fn a_file_that_costs_too_much_to_read_is_named_and_the_others_are_still_judged() {
     let repository = empty_repository("costly");
     let base_tree = tree_of(&repository, &[("deck.ts", "start();\n")]);
@@ -61,7 +73,7 @@ fn a_file_that_costs_too_much_to_read_is_named_and_the_others_are_still_judged()
     assert_eq!(refused.status.code(), Some(1), "{}", String::from_utf8_lossy(&refused.stderr));
     let verdict: Value = serde_json::from_slice(&refused.stdout).unwrap();
     assert_eq!(verdict["refusals"][0]["files"], serde_json::json!(["deck.ts"]));
-    assert_eq!(verdict["unjudged"], serde_json::json!(["tangled.ts: its syntax takes too much time or memory to read"]));
+    assert_eq!(verdict["unjudged"], serde_json::json!(["tangled.ts: it cannot be parsed: it is broken, or takes too much time or memory"]));
 }
 
 #[test]

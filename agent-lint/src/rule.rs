@@ -1,4 +1,5 @@
 use crate::language::Language;
+use crate::source::comments::{CommentLine, Commented};
 use crate::source::masked::MaskedText;
 use crate::source::syntax::Place;
 
@@ -18,19 +19,26 @@ impl Stage {
 pub enum Check {
     Nodes { languages: &'static [Language], node_kinds: &'static [&'static str], counts: fn(Place) -> bool },
     Text { languages: &'static [Language], offsets: fn(&MaskedText) -> Vec<usize> },
+    Comments { languages: &'static [Language], lines: for<'text> fn(&Commented<'text>) -> Vec<CommentLine<'text>> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counting {
+    NetGrowth,
+    EveryNewLine,
 }
 
 impl Check {
     pub fn languages(&self) -> &'static [Language] {
         match self {
-            Self::Nodes { languages, .. } | Self::Text { languages, .. } => languages,
+            Self::Nodes { languages, .. } | Self::Text { languages, .. } | Self::Comments { languages, .. } => languages,
         }
     }
 
     pub fn counts_place(&self, place: Place) -> bool {
         match self {
             Self::Nodes { counts, .. } => counts(place),
-            Self::Text { .. } => false,
+            Self::Text { .. } | Self::Comments { .. } => false,
         }
     }
 }
@@ -54,6 +62,7 @@ pub struct Counted {
 pub struct Rule {
     pub id: &'static str,
     pub stage: Stage,
+    pub counting: Counting,
     pub counted: Counted,
     pub why: &'static str,
     pub instead: &'static str,
