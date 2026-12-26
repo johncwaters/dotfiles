@@ -1,4 +1,5 @@
 use super::css::is_in_comment;
+use crate::language::Language;
 use crate::pattern::Pattern;
 use crate::rules::button_labels::attributes::attributes_in;
 use crate::rules::button_labels::buttons::Shape;
@@ -94,6 +95,9 @@ fn is_top_nudge(text: &str) -> bool {
 }
 
 fn icon_tag_nudge_offsets(masked: &MaskedText) -> Vec<usize> {
+    if matches!(masked.language, Language::Css | Language::NestedCss) {
+        return Vec::new();
+    }
     let mut offsets = Vec::new();
     for tag in tags_in(masked.text) {
         if tag.shape == Shape::Closing || is_in_comment(masked, &tag.range) {

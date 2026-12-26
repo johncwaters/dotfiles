@@ -2,11 +2,11 @@ mod css;
 mod markup;
 
 use crate::file_kind::FileKind;
-use crate::language::Language::{Astro, Css, Markup, Mdx, NestedCss, QuotedMarkup, Tsx};
+use crate::language::Language::{Astro, Css, Markup, Mdx, NestedCss, Php, QuotedMarkup, Tsx, TypeScript};
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
 
-const STYLE_LANGUAGES: &[crate::language::Language] = &[Css, NestedCss, Tsx, Markup, Astro, Mdx, QuotedMarkup];
-const MARKUP_LANGUAGES: &[crate::language::Language] = &[Tsx, Markup, Astro, Mdx, QuotedMarkup];
+const STYLE_LANGUAGES: &[crate::language::Language] = &[Css, NestedCss, TypeScript, Tsx, Markup, Astro, Mdx, Php, QuotedMarkup];
+const MARKUP_LANGUAGES: &[crate::language::Language] = &[Css, NestedCss, TypeScript, Tsx, Markup, Astro, Mdx, Php, QuotedMarkup];
 const FONT_SIZE_LANGUAGES: &[crate::language::Language] = &[Css, NestedCss, Tsx, Markup, Astro, Mdx];
 
 pub const UI_SLOP_STYLES: Rule = Rule {
@@ -25,7 +25,12 @@ pub const UI_SLOP_STYLES: Rule = Rule {
             write: ".card { transition: border-color 200ms ease; }",
         },
         Rewrite {
-            languages: &[Tsx, Markup, Astro, Mdx, QuotedMarkup],
+            languages: &[TypeScript],
+            refused: "export const cardClass = \"transition-all hover:scale-105 bg-clip-text font-extrabold shadow-purple-500 p-[13px] animate-pulse\";",
+            write: "export const cardClass = \"font-semibold p-3\";",
+        },
+        Rewrite {
+            languages: &[Tsx, Markup, Astro, Mdx, Php, QuotedMarkup],
             refused: "<div className=\"hover:scale-105 bg-clip-text font-extrabold shadow-purple-500 p-[13px] animate-pulse\">Card</div>",
             write: "<div className=\"font-semibold p-3\">Card</div>",
         },
@@ -54,9 +59,19 @@ pub const UI_SLOP_MARKUP: Rule = Rule {
     checks: &[Check::Text { languages: MARKUP_LANGUAGES, offsets: markup::markup_slop_in }],
     rewrites: &[
         Rewrite {
-            languages: &[Tsx, Markup, Astro, Mdx, QuotedMarkup],
+            languages: &[TypeScript],
+            refused: "export const heading = \"\u{00B6} Returns\";",
+            write: "export const heading = \"Returns\";",
+        },
+        Rewrite {
+            languages: &[Tsx, Markup, Astro, Mdx, Php, QuotedMarkup],
             refused: "<h2>\u{00B6} Returns</h2>",
             write: "<h2>Returns</h2>",
+        },
+        Rewrite {
+            languages: &[Css, NestedCss],
+            refused: ".badge::before { content: \"\u{1F680}\"; }",
+            write: ".badge::before { content: \"\"; }",
         },
         Rewrite {
             languages: &[Tsx, Markup, Astro, Mdx],

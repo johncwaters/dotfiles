@@ -19,7 +19,7 @@ static TAILWIND_COLORED_SHADOW: Pattern = Pattern::new(
     r"(?<![\w-])shadow-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b",
 );
 static ZERO_OFFSET_SHADOW: Pattern = Pattern::new(
-    r#"(?i)(?:box-shadow|text-shadow)\s*:\s*0(?:px)?\s+0(?:px)?\s+[1-9][^;}"'\n]*|drop-shadow\(\s*0(?:px)?\s+0(?:px)?\s+[1-9][^)]*\)|shadow-\[0_0_[1-9][^\]]*\]"#,
+    r#"(?i)(?:box-shadow|text-shadow)\s*:\s*0(?:px)?\s+0(?:px)?\s+[1-9][^;}"']*|drop-shadow\(\s*0(?:px)?\s+0(?:px)?\s+[1-9][^)]*\)|shadow-\[0_0_[1-9][^\]]*\]"#,
 );
 static SHADOW_COLOR: Pattern = Pattern::new(r"(?i)rgba?\(([^)]*)\)|#([0-9a-f]{3,8})\b|hsla?\(([^)]*)\)");
 static OFF_GRID_ARBITRARY_PX: Pattern = Pattern::new(concat!(
@@ -28,7 +28,7 @@ static OFF_GRID_ARBITRARY_PX: Pattern = Pattern::new(concat!(
 ));
 static HOVER_SELECTOR: Pattern = Pattern::new(r":hover\b");
 static HOVER_SCALE_DECL: Pattern = Pattern::new(r"transform\s*:\s*scale\(\s*1\.\d|(?<![\w-])scale\s*:\s*1\.\d");
-static PULSE_ANIMATION_DECL: Pattern = Pattern::new(r"animation(?:-name)?\s*:[^;}]*\b(?:pulse|ping|bounce)\b");
+static PULSE_ANIMATION_DECL: Pattern = Pattern::new(r#"(?i)animation(?:-name)?\s*:\s*["'`]?[^;}"']*\b(?:pulse|ping|bounce)\b[^;}"']*"#);
 static INFINITE_WORD: Pattern = Pattern::new(r"\binfinite\b");
 static ICON_NAME: Pattern = Pattern::new(r"^(?:[Ii]con|svg)$|[-_]icon$|[a-z0-9]Icon$");
 static OUT_OF_FLOW_POSITION: Pattern = Pattern::new(r#"position\s*:\s*["'`]?(?:absolute|fixed)\b"#);
@@ -245,6 +245,14 @@ pub fn style_slop_in(masked: &MaskedText) -> Vec<usize> {
         }
     }
     offsets.extend(looping_pulse_class_offsets(masked));
+    if !matches!(masked.language, Language::Css | Language::NestedCss) {
+        for range in PULSE_ANIMATION_DECL.ranges_in(masked.text) {
+            let matched = &masked.text[range.clone()];
+            if !is_in_comment(masked, &range) && INFINITE_WORD.matches(matched) && !contains_skeleton(matched) {
+                offsets.push(range.start);
+            }
+        }
+    }
     for range in ZERO_OFFSET_SHADOW.ranges_in(masked.text) {
         if !is_in_comment(masked, &range) && is_colored_shadow(&masked.text[range.clone()]) {
             offsets.push(range.start);

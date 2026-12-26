@@ -41,3 +41,4 @@ Match and refuse; rewrite the element with different structure.
 - The hero-metric template: big number, small label, supporting stats, gradient accent.
 - Identical card grids: same-size cards of icon plus heading plus text, repeated.
 - Stacked text tiers: a heading with a subtitle, a hint, a status line, and a caption under it, each in its own size or color.
+- Eyebrow pill labels: a small badge or dot-prefixed pill (`NEW`, category tag) stacked above a hero headline.

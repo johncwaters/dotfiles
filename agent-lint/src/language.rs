@@ -94,7 +94,7 @@ const KNOWN_LANGUAGES: &[Known] = &[
     known(Language::Starlark, "starlark", &["bzl"]),
     known(Language::Zig, "zig", &["zig"]),
     known(Language::Css, "css", &["css"]),
-    known(Language::NestedCss, "scss", &["scss", "less"]),
+    known(Language::NestedCss, "scss", &["scss", "sass", "less"]),
     known(Language::Sql, "sql", &["sql"]),
     known(Language::Haskell, "haskell", &["hs", "elm"]),
     known(Language::Terraform, "terraform", &["tf", "tfvars", "hcl"]),

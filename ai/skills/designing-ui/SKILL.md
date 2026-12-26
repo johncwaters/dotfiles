@@ -21,9 +21,7 @@ Compare one change at a time at the same viewport, theme and content. Try a narr
 
 ## Step 1: Triage
 
-On an existing screen, decide how much to change before changing anything. Name the decision the operator has to make. Walk it with empty, typical and busy fixtures. Include similar names, competing states and a late update. Record wrong choices, hidden actions and lost context before timing the task. Say which outcomes were observed and which are predictions.
-
-Run `node ~/.claude/skills/designing-ui/scripts/lint-slop.mjs` on the screen's files. Use each flag to guide inspection. A stable grid can still clip every distinguishing name.
+On an existing screen, decide how much to change before changing anything. Name the decision the operator has to make. Walk it with empty, typical and busy fixtures. Include similar names, competing states and a late update. Record wrong choices, hidden actions and lost context before timing the task. Say which outcomes were observed and which are predictions. A stable grid can still clip every distinguishing name.
 
 - **Heavy** when the task fails across screens or states. Revisit the shared pattern and walk every step.
 - **Light** when a local change restores the decision. Keep unrelated choices intact.
@@ -67,7 +65,8 @@ A design rationale naming a behavior the interface lacks is a gap. Check the ren
 The carbon unit sees screen eighty beside screen one; review the product that way. Use the flow end to end as a daily user would and list every spot where it stops feeling like the same product.
 
 - **One pattern per situation.** Limits, empty lists, confirmations, and errors each get one component and one voice, reused on every screen that meets them. A new screen reuses the existing pattern for its situation before inventing one.
-- **Specific copy.** Counts, dates, and names over generic lines: "2 of 2 sessions used, refreshes Nov 1" over "You've used all your sessions".
+- **Specific copy.** Counts, dates, and names over generic lines: "2 of 2 sessions used, refreshes Nov 1" over "You've used all your sessions". Show real domain data or real empty states instead of invented numbers or vanity metrics.
+- **Honest live dots.** Reserve status dots for genuinely live, real-time state, leaving scheduled rows, static items, and decorative `Live` pills plain.
 - **Stable placement.** Navigation and primary actions stay where the carbon unit learned them; a move costs more time than anyone reports.
 - **Readable prose.** Body lines run 65 to 75 characters.
 
@@ -98,11 +97,9 @@ Follow the `animating` skill's [in-app](../animating/subskills/in-app.md) rules 
 
 Finish when each step has walked the whole flow in scope and every gap has a fix or a named reason to leave it, then:
 
-1. Run `node ~/.claude/skills/designing-ui/scripts/lint-slop.mjs <ui-files-or-dir>` and rerun until it exits 0, keeping a flag only where the resolved taste names that rule. Fix an `icon-nudge` with `align-items: start` on the row and `margin-block: calc((1lh - <icon size>) / 2)` on the icon.
-2. Where a browser can run, read [layout-shift](references/layout-shift.md), then serve the flow and run `layout-shift.mjs` through every state in scope, step 6's failures included, until it exits 0 with zero shifts. Reserve space for late content and keep controls a fixed size, browser or not; with no browser, report the run as not done.
-3. Template check: swap in a competitor's product name. A screen that still fits gets pushed further in its copy, its moments, and its signature detail.
+1. Where a browser can run, read [layout-shift](references/layout-shift.md), then serve the flow and run `layout-shift.mjs` through every state in scope, step 6's failures included, until it exits 0 with zero shifts. Reserve space for late content, keep controls a fixed size, and set `scrollbar-gutter: stable` on expanding containers so appearing scrollbars keep content aligned and rounded corners clean, browser or not; with no browser, report the run as not done.
+2. Template check: swap in a competitor's product name. A screen that still fits gets pushed further in its copy, its moments, and its signature detail.
 
 ## Scripts
 
-- `scripts/lint-slop.mjs`: flags taste-neutral AI-template tells, from gradient text and emoji to icons nudged by px, as `file:line: rule`, exit 1 while any remain.
 - `scripts/layout-shift.mjs`: walks the served flow in Chromium and reports every layout shift.

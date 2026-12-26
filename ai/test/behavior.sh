@@ -44,7 +44,6 @@ check "auditing-brand census tests pass" node --test "$topicDir/skills/auditing-
 check "improving-skills keep rule, audit and rollback tests pass" node --test "$topicDir"/skills/improving-skills/test/*.test.ts
 check "securing-browser-code check tests pass" node --test "$topicDir/skills/securing-browser-code/test/check.test.ts"
 check "writing-in-voice draft lint tests pass" node --test "$topicDir/skills/writing-in-voice/test/lint-draft.test.mjs"
-check "designing-ui slop lint tests pass" node --test "$topicDir/skills/designing-ui/test/lint-slop.test.mjs"
 check "designing-ui layout shift tests pass" node --test "$topicDir/skills/designing-ui/test/layout-shift.test.mjs"
 if ((${#workSkillTestFiles[@]} > 0)); then
   check "work profile skill behavior tests pass" node --test --test-concurrency="$maxConcurrentTestFiles" "${workSkillTestFiles[@]}"
