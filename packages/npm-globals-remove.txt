@@ -3,6 +3,8 @@
 @google/gemini-cli
 @moonshot-ai/kimi-code
 @qwen-code/qwen-code
+@ast-grep/lang-go
+@ast-grep/lang-rust
 @ast-grep/napi
 @biomejs/biome
 @openai/codex
