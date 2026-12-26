@@ -1,5 +1,5 @@
 import { shownLineAt } from "./code-lexer.mjs";
-import { bracketPartnersIn, dartFunctionsIn, maskedDart, measuredFunctionsIn, overriddenParameterRanges, partsBetween, wrappingIfOf } from "./dart-functions.mjs";
+import { bracketPartnersIn, dartFunctionsIn, maskedDart, measuredFunctionsIn, overriddenParameterRanges, partsBetween } from "./dart-functions.mjs";
 import { extensionOf } from "./judged-code.mjs";
 import { isVagueName } from "./name-scanner.mjs";
 import { hasGeneratedHeader, isGeneratedPath, isSizeExemptPath } from "./size-scanner.mjs";
@@ -63,10 +63,7 @@ function chainedTernaryOffsets(code) {
 export function scanDartNestingLines(content) {
   const source = String(content);
   if (hasGeneratedHeader(source)) return [];
-  const code = maskedDart(source);
-  const partnerByIndex = bracketPartnersIn(code);
-  const wrappingIfs = dartFunctionsIn(code, partnerByIndex).map((dartFunction) => wrappingIfOf(code, partnerByIndex, dartFunction)).filter((offset) => offset !== null);
-  return [...chainedTernaryOffsets(code), ...wrappingIfs].map((offset) => shownLineAt(source, offset));
+  return chainedTernaryOffsets(maskedDart(source)).map((offset) => shownLineAt(source, offset));
 }
 
 function closureParametersIn(code, partnerByIndex) {
@@ -139,7 +136,7 @@ export function dartButtonsIn(content) {
     const openIndex = index + name.length;
     const closeIndex = partnerByIndex.get(openIndex);
     if (closeIndex === undefined) return [];
-    const labels = partsBetween(code, partnerByIndex, { start: openIndex + 1, end: closeIndex, separator: "," })
+    const labels = partsBetween(code, partnerByIndex, { start: openIndex + 1, end: closeIndex })
       .map(({ start, end }) => ({ code: code.slice(start, end), shown: source.slice(start, end) })).filter((label) => LABEL_ARGUMENT_RE.test(label.code));
     const reason = DART_LABEL_CHECKS.find(({ isStateful }) => labels.some(isStateful))?.reason;
     return reason ? [{ reason, elementText: source.slice(index, closeIndex + 1) }] : [];

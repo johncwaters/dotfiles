@@ -73,7 +73,7 @@ Write no comments in any repo, on their own line or after code: put the reason i
 </code_style_comments>
 
 <code_style_naming>
-Names read as natural language in domain words: booleans as `is`/`has`/`can`/`should` assertions, functions as verb phrases, collections plural or `xById`, units in the name (`timeoutMs`); no abbreviations beyond `id`, `url`, `max`, `min`, and loop `i`/`j`, and no `tmp`/`data`/`info`/`result` where a specific name exists. A name that needs a comment is wrong: rename it.
+Names read as natural language in domain words: booleans as `is`/`has`/`can`/`should` assertions, collections plural or `xById`, units in the name (`timeoutMs`); no abbreviations beyond `id`, `url`, `max`, `min`, and loop `i`/`j`, and no `tmp`/`data`/`info`/`result` where a specific name exists. A name that needs a comment is wrong: rename it.
 Never shadow a name, reassign a parameter, or overwrite a loop variable in its body. All bind everywhere.
 </code_style_naming>
 

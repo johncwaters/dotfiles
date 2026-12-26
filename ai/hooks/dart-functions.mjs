@@ -5,13 +5,11 @@ const LONGEST_HEADER = 2000;
 const LONGEST_NAME = 200;
 const CONTROL_WORDS = new Set(["if", "for", "while", "switch", "catch", "assert", "on", "when"]);
 const CONTROL_BLOCK_RE = new RegExp(String.raw`(?:\b(?:else|try|finally|do)|\bon\s{1,80}[\w.<>]+)$`);
-const CONTINUED_STATEMENT_RE = new RegExp(String.raw`^\s*(?:[;,.)\]?:]|(?:else|catch|on|finally|while)\b)`);
 const BODY_MARKER_RE = /\b(?:async|sync)\*?$/;
 const INITIALIZER_RE = /\)\s{0,80}:\s{0,80}(?:super|this|assert|[_a-z]\w*\s{0,80}=)[^;{}]*$/;
 const NAME_BEFORE_RE = /(?:^|[^\w$.])((?:[\w$]+\.)?[\w$]+)(?:<(?:[^()<>]|<(?:[^()<>]|<[^()<>]*>)*>)*>)?$/;
 const GETTER_NAME_RE = /\bget\s{1,80}([\w$]+)$/;
 const BRANCH_RE = /\b(?:if|for|while|case|catch)\b|&&|\|\||\?\?|\s\?\s/g;
-const DECLARATION_RE = /^\s*(?:(?:late\s+)?(?:final|var|const)\b|[\w$.]+(?:<[^;=]{0,200}>)?\??\s+[\w$]+\s*(?:=|;|$))/;
 
 export function maskedDart(source) {
   return maskNonCode(source, DART);
@@ -31,22 +29,17 @@ export function bracketPartnersIn(code) {
   return partnerByIndex;
 }
 
-export function partsBetween(code, partnerByIndex, { start, end, separator }) {
+export function partsBetween(code, partnerByIndex, { start, end }) {
   const parts = [];
   let partStart = start;
   let index = start;
   while (index < end) {
     const closeIndex = partnerByIndex.get(index);
     if (closeIndex > index) {
-      const isStatementEnd = separator === ";" && code[index] === "{" && !CONTINUED_STATEMENT_RE.test(code.slice(closeIndex + 1, end));
       index = closeIndex + 1;
-      if (isStatementEnd) {
-        parts.push({ start: partStart, end: index });
-        partStart = index;
-      }
       continue;
     }
-    if (code[index] === separator) {
+    if (code[index] === ",") {
       parts.push({ start: partStart, end: index });
       partStart = index + 1;
     }
@@ -79,11 +72,11 @@ function arrowBodyEnd(code, partnerByIndex, start) {
 }
 
 export function parametersBetween(code, partnerByIndex, { openIndex, closeIndex }) {
-  return partsBetween(code, partnerByIndex, { start: openIndex + 1, end: closeIndex, separator: "," }).flatMap((part) => {
+  return partsBetween(code, partnerByIndex, { start: openIndex + 1, end: closeIndex }).flatMap((part) => {
     const text = code.slice(part.start, part.end);
     const groupIndex = part.start + text.search(/\S/);
     if (!"{[".includes(code[groupIndex])) return [part];
-    return partsBetween(code, partnerByIndex, { start: groupIndex + 1, end: partnerByIndex.get(groupIndex), separator: "," });
+    return partsBetween(code, partnerByIndex, { start: groupIndex + 1, end: partnerByIndex.get(groupIndex) });
   });
 }
 
@@ -142,20 +135,4 @@ export function measuredFunctionsIn(code, partnerByIndex) {
       blockDepth: deepestControlBlock(code, partnerByIndex, ownBody, dartFunction.bodyStart),
     };
   });
-}
-
-export function wrappingIfOf(code, partnerByIndex, { isBlock, bodyStart, bodyEnd }) {
-  if (!isBlock) return null;
-  const statements = partsBetween(code, partnerByIndex, { start: bodyStart, end: bodyEnd, separator: ";" });
-  const last = statements.at(-1);
-  const condition = last && /^\s*(?:if|for|while)\s*(?=\()/.exec(code.slice(last.start, last.end));
-  if (!condition?.[0].includes("if")) return null;
-  const conditionIndex = last.start + condition[0].length;
-  const blockIndex = partnerByIndex.get(conditionIndex) + 1;
-  if (/\bcase\b/.test(code.slice(conditionIndex, blockIndex))) return null;
-  const openIndex = blockIndex + code.slice(blockIndex, last.end).search(/\S|$/);
-  if (code[openIndex] !== "{" || code.slice(partnerByIndex.get(openIndex) + 1, last.end).trim() !== "") return null;
-  if (!statements.slice(0, -1).every(({ start, end }) => DECLARATION_RE.test(code.slice(start, end)))) return null;
-  const wrappedCount = partsBetween(code, partnerByIndex, { start: openIndex + 1, end: partnerByIndex.get(openIndex), separator: ";" }).length;
-  return wrappedCount >= 3 ? last.start + condition[0].search(/\S/) : null;
 }

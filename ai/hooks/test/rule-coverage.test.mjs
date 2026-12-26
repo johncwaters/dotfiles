@@ -83,15 +83,12 @@ const situations = [
     title: "No-nesting guard",
     denied: [
       ["a.dart", "final label = isPaid ? 'paid' : isLate ? 'late' : 'due';"],
-      ["a.dart", "void run() {\n  if (isReady) {\n    load();\n    start();\n    report();\n  }\n}"],
-      ["a.dart", "Deck get deck {\n  if (isReady) {\n    load();\n    start();\n    report();\n  }\n}"],
     ],
     allowed: [
       ["a.dart", "final deck = Deck(name: isPaid ? 'a' : 'b', size: isBig ? 1 : 2);\nString? title;"],
-      ["a.dart", "void run() {\n  if (!isReady) return;\n  load();\n}"],
+      ["a.dart", "void run() {\n  if (isReady) {\n    load();\n    start();\n    report();\n  }\n}"],
       ["a.dart", "final brush = Paint()\n  ..color = isOn ? red : blue\n  ..strokeWidth = isBig ? 2 : 1;"],
       ["a.dart", "final sizes = [if (isOn) isBig ? 1 : 2 else isLow ? 3 : 4];"],
-      ["a.dart", "void run() {\n  if (card case final Card found when found.isOpen) {\n    load(found);\n    start(found);\n    report(found);\n  }\n}"],
     ],
   },
   {
@@ -200,7 +197,7 @@ test("a denial in a component quotes the line the call supplied", () => {
 test("the stamp's linters judge scripts without an extension and the forms no edit rule sees", () => {
   const refusedRulesByFile = {
     "converge": ["#!/usr/bin/env bash\necho $1\n", ["SC2086"]],
-    "sync-deck": ["#!/usr/bin/env python3\ndef run(is_paid: bool) -> None:\n    if is_paid:\n        print(1)\n        print(2)\n        print(3)\n", ["house(no-wrapped-body)"]],
+    "sync-deck": ["#!/usr/bin/env python3\ndef label(is_paid: bool, is_late: bool) -> int:\n    return 1 if is_paid else 2 if is_late else 3\n", ["house(no-nested-ternary)"]],
     "swallow.py": ["try:\n    print(1)\nexcept ValueError:\n    pass\n", ["S110"]],
     "shadow.py": ["def run(list: str, id: int) -> str:\n    return list * id\n", ["A002"]],
     "loop.ts": ["export function run(rows: string[]): void {\n  for (let row of rows) {\n    row = row.trim();\n  }\n}\n", ["house(no-loop-variable-reassign)"]],

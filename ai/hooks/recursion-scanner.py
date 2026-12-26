@@ -12,8 +12,6 @@ NAMED_TYPES = (*FUNCTION_TYPES, ast.ClassDef, ast.ExceptHandler)
 COMPREHENSION_TYPES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 CAPTURE_TYPES = (ast.MatchAs, ast.MatchStar)
 CONVENTIONAL_NAMES = {"_", *RECEIVER_NAMES}
-BODY_OWNER_TYPES = (*FUNCTION_TYPES, ast.For, ast.AsyncFor, ast.While)
-FEWEST_WRAPPED_STATEMENTS = 3
 TRY_TYPES = (ast.Try, ast.TryStar) if sys.version_info >= (3, 11) else (ast.Try,)
 EXIT_TYPES = (ast.Return, ast.Raise, ast.Break)
 CHANGING_CONDITION_TYPES = (ast.Call, ast.Attribute, ast.Subscript, ast.Await, ast.NamedExpr)
@@ -239,28 +237,6 @@ def nested_ternaries(placements: list[Placement]) -> list[dict[str, object]]:
     return [{"rule": "house(no-nested-ternary)", "line": branch.lineno, "message": "nested ternary; return early or use a lookup"} for branch in nested]
 
 
-def is_declaration(statement: ast.stmt) -> bool:
-    is_docstring = isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant)
-    return is_docstring or isinstance(statement, (ast.Assign, ast.AnnAssign))
-
-
-def is_main_guard(condition: ast.expr) -> bool:
-    return isinstance(condition, ast.Compare) and isinstance(condition.left, ast.Name) and condition.left.id == "__name__"
-
-
-def wrapped_bodies(placements: list[Placement]) -> list[dict[str, object]]:
-    rows: list[dict[str, object]] = []
-    for placement in placements:
-        if not isinstance(placement.node, BODY_OWNER_TYPES):
-            continue
-        *earlier, last = placement.node.body
-        if not isinstance(last, ast.If) or last.orelse or len(last.body) < FEWEST_WRAPPED_STATEMENTS or is_main_guard(last.test):
-            continue
-        if all(is_declaration(statement) for statement in earlier):
-            rows.append({"rule": "house(no-wrapped-body)", "line": last.lineno, "message": "the whole body sits in one if; invert it and return or continue first"})
-    return rows
-
-
 def nodes_run_by(statements: list[ast.stmt]) -> list[ast.AST]:
     found: list[ast.AST] = []
     pending: list[ast.AST] = list(statements)
@@ -405,7 +381,7 @@ def scanned_file(file_path: str) -> list[dict[str, object]]:
     try:
         with open(file_path, "rb") as source_file:
             placements = placements_in(ast.parse(source_file.read()))
-        rows = [*recursive_calls(placements), *rebound_names(placements), *nested_ternaries(placements), *wrapped_bodies(placements), *uncapped_retries(placements)]
+        rows = [*recursive_calls(placements), *rebound_names(placements), *nested_ternaries(placements), *uncapped_retries(placements)]
         return [{**row, "path": file_path} for row in rows]
     except (SyntaxError, ValueError, RecursionError, MemoryError) as unread:
         return [{"unread": f"{file_path}: {unread}"}]

@@ -139,10 +139,9 @@ export const GROWTH_RULES = [
     syntaxFor: nestingSyntaxFor,
     scanLines: scanNestingLines,
     isJudgedAlone: true,
-    why: (addedCount) => `it adds ${addedCount} net-new nested ternary branch(es) or bodies wrapped whole in one if`,
+    why: (addedCount) => `it adds ${addedCount} net-new nested ternary branch(es)`,
     fixLines: [
-      "Fix: invert the condition and return or continue first (if (deck.isEmpty) return;), then write the work unindented.",
-      "Replace a ternary inside a ternary with a lookup map or a named function that returns early.",
+      "Fix: replace a ternary inside a ternary with a lookup map or a named function that returns early.",
     ],
   }, scanDartNestingLines),
   {
