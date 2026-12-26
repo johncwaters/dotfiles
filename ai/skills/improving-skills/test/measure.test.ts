@@ -15,6 +15,7 @@ const casesFolder = path.join(sandbox, "state", "dotfiles", "skill-loop", "cases
 const env = {
   ...process.env, HOME: sandbox, XDG_STATE_HOME: path.join(sandbox, "state"), XDG_CACHE_HOME: path.join(sandbox, "cache"),
   GIT_CONFIG_GLOBAL: path.join(sandbox, "gitconfig"), PATH: `${path.join(sandbox, "bin")}:${process.env.PATH}`, RUNNER_LOG: runnerLog, SKILL_LOOP_FEWEST_FREE_BYTES: "0",
+  RUSTUP_HOME: process.env.RUSTUP_HOME ?? path.join(os.homedir(), ".rustup"),
 };
 const STUB_RUNNER = `#!/usr/bin/env node
 const fs = require("fs"), path = require("path");
