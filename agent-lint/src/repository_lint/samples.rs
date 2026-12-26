@@ -62,7 +62,9 @@ fn failures_in_a_repository(work: &WorkFolder, name: &str, project_files: &[(&st
         let path = work.path.join(format!("{name}-{part}"));
         std::fs::create_dir(&path).map(|()| path).map_err(words_of)
     };
-    let (root, runs_folder, config_folder) = (folder("root")?, folder("runs")?, folder("configs")?);
+    let root = work.isolated_slot(&format!("{name}-root"))?;
+    std::fs::create_dir(&root).map_err(words_of)?;
+    let (runs_folder, config_folder) = (folder("runs")?, folder("configs")?);
     for (file_name, text) in project_files {
         std::fs::write(root.join(file_name), text).map_err(words_of)?;
     }
@@ -81,7 +83,7 @@ fn failures_in_a_repository(work: &WorkFolder, name: &str, project_files: &[(&st
 fn failures_at_the_commit(rules: &[&'static Rule]) -> Result<Vec<String>, String> {
     let samples = linter_samples_of(rules, |stage| stage != Stage::Write);
     let (with_own_rules, others): (Vec<_>, Vec<_>) = samples.into_iter().partition(|sample| sample.rule.follows_the_repository());
-    let work = WorkFolder::create(false)?;
+    let work = WorkFolder::create()?;
     let mut failures = failures_in_a_repository(&work, "plain", &PROJECT_FILES, &others)?;
     failures.extend(failures_in_a_repository(&work, "configured", &LINTER_CONFIGS, &with_own_rules)?);
     Ok(failures)

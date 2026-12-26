@@ -1,10 +1,11 @@
-use super::{Answer, Finding, Request};
+use super::{Answer, Finding, NoteScope, Request};
 use crate::file_kind::{FileKind, FileKinds};
+use crate::judge::MAX_JUDGED_BYTES;
 use crate::language::Language;
 use crate::linters::Linter;
 use crate::module_paths::script_resolver;
 use crate::source::syntax::{Place, SyntaxTree};
-use crate::text::Lines;
+use crate::text::{Lines, read_regular_file};
 use oxc_resolver::{ResolveError, Resolver};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -14,6 +15,7 @@ use std::time::Instant;
 const READ_EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 const TYPE_POSITIONS: [&str; 3] = ["import_statement", "type_query", "nested_type_identifier"];
 const CIRCLE_CODE: &str = "house(no-import-circle)";
+const MAX_CIRCLES: usize = 10_000;
 
 #[derive(Clone)]
 struct Import {
@@ -21,12 +23,21 @@ struct Import {
     line: usize,
 }
 
+#[derive(Default)]
+struct FileImports {
+    list: Vec<Import>,
+    targets: HashSet<String>,
+}
+
 struct ImportReader<'request> {
     root: &'request Path,
     must_end_at: Instant,
+    timed_out: bool,
     resolver: Resolver,
-    imports_by_file: HashMap<String, Rc<Vec<Import>>>,
-    complaints: BTreeSet<(Option<String>, String)>,
+    imports_by_file: HashMap<String, Rc<FileImports>>,
+    complaints: BTreeSet<(NoteScope, String)>,
+    seen: HashSet<Vec<String>>,
+    circles: Vec<Circle>,
 }
 
 struct Circle {
@@ -98,7 +109,7 @@ impl ImportReader<'_> {
                 (!file_path.contains("node_modules")).then_some(file_path)
             }
             Err(failure @ (ResolveError::TsconfigLoadFailed { .. } | ResolveError::TsconfigCircularExtend(_))) => {
-                self.complaints.insert((None, failure.to_string()));
+                self.complaints.insert((NoteScope::Everything, failure.to_string()));
                 None
             }
             Err(_) => None,
@@ -108,7 +119,7 @@ impl ImportReader<'_> {
     fn read_imports(&mut self, file_path: &str) -> Vec<Import> {
         let importer = self.root.join(file_path);
         let is_read = READ_EXTENSIONS.iter().any(|extension| importer.extension().is_some_and(|written| written.eq_ignore_ascii_case(extension)));
-        let Some(text) = is_read.then(|| std::fs::read_to_string(&importer).ok()).flatten() else {
+        let Some(text) = is_read.then(|| read_regular_file(&importer, MAX_JUDGED_BYTES)).flatten() else {
             return Vec::new();
         };
         let kinds = FileKinds::of_path(file_path).with_header_of(&text);
@@ -116,7 +127,7 @@ impl ImportReader<'_> {
             return Vec::new();
         };
         let Some(written) = SyntaxTree::read(&text, &grammar, &kinds, runtime_imports) else {
-            self.complaints.insert((Some(file_path.to_owned()), format!("{file_path} cannot be parsed")));
+            self.complaints.insert((NoteScope::Path(file_path.to_owned()), format!("{file_path} cannot be parsed")));
             return Vec::new();
         };
         let mut imports: Vec<Import> = Vec::new();
@@ -127,52 +138,97 @@ impl ImportReader<'_> {
         imports
     }
 
-    fn imports_of(&mut self, file_path: &str) -> Rc<Vec<Import>> {
+    fn is_stopped(&mut self) -> bool {
+        if self.timed_out || Instant::now() > self.must_end_at {
+            self.timed_out = true;
+            self.complaints.insert((NoteScope::Everything, "it took too long".to_owned()));
+            return true;
+        }
+        if self.circles.len() >= MAX_CIRCLES {
+            self.complaints.insert((NoteScope::Advisory, "it found too many import circles".to_owned()));
+            return true;
+        }
+        false
+    }
+
+    fn imports_of(&mut self, file_path: &str) -> Rc<FileImports> {
         if let Some(known) = self.imports_by_file.get(file_path) {
             return Rc::clone(known);
         }
-        if Instant::now() > self.must_end_at {
-            self.complaints.insert((None, "it took too long".to_owned()));
+        if self.is_stopped() {
             return Rc::default();
         }
-        let imports = Rc::new(self.read_imports(file_path));
+        let list = self.read_imports(file_path);
+        let targets = list.iter().map(|import| import.file_path.clone()).collect();
+        let imports = Rc::new(FileImports { list, targets });
         self.imports_by_file.insert(file_path.to_owned(), Rc::clone(&imports));
         imports
     }
 
     fn does_import(&mut self, importer: &str, file_path: &str) -> bool {
-        self.imports_of(importer).iter().any(|import| import.file_path == file_path)
+        self.imports_of(importer).targets.contains(file_path)
     }
 
-    fn circles_through(&mut self, file_path: &str) -> Vec<Circle> {
-        let mut circles = Vec::new();
-        for Import { file_path: second, line } in self.imports_of(file_path).iter() {
-            let thirds: Vec<String> = self.imports_of(second).iter().map(|import| import.file_path.clone()).filter(|third| third != file_path).collect();
-            let direct = self.does_import(second, file_path).then(|| vec![second.clone()]);
-            let through_a_third = thirds.into_iter().filter(|third| self.does_import(third, file_path)).map(|third| vec![second.clone(), third]);
-            circles.extend(direct.into_iter().chain(through_a_third).map(|others| {
-                let mut members = [vec![file_path.to_owned()], others].concat();
-                members.sort();
-                Circle { file_path: file_path.to_owned(), line: *line, members }
-            }));
+    fn record_circle(&mut self, file_path: &str, line: usize, mut members: Vec<String>) {
+        members.sort();
+        if self.seen.insert(members.clone()) {
+            self.circles.push(Circle { file_path: file_path.to_owned(), line, members });
         }
-        circles
+    }
+
+    fn collect_from_import(&mut self, file_path: &str, second: &str, line: usize) {
+        if self.does_import(second, file_path) {
+            self.record_circle(file_path, line, vec![file_path.to_owned(), second.to_owned()]);
+        }
+        let second_imports = self.imports_of(second);
+        for third in &second_imports.list {
+            if self.is_stopped() {
+                return;
+            }
+            if third.file_path != file_path && self.does_import(&third.file_path, file_path) {
+                self.record_circle(file_path, line, vec![file_path.to_owned(), second.to_owned(), third.file_path.clone()]);
+            }
+        }
+    }
+
+    fn collect_circles(&mut self, file_path: &str, is_told: &impl Fn(&str, usize) -> bool) {
+        let first_imports = self.imports_of(file_path);
+        for Import { file_path: second, line } in &first_imports.list {
+            if self.is_stopped() {
+                return;
+            }
+            if is_told(file_path, *line) {
+                self.collect_from_import(file_path, second, *line);
+            }
+        }
     }
 }
 
 pub fn judge(request: &Request, must_end_at: Instant, is_told: impl Fn(&str, usize) -> bool, answer: &mut Answer) {
-    let mut reader = ImportReader { root: request.root, must_end_at, resolver: script_resolver(), imports_by_file: HashMap::new(), complaints: BTreeSet::new() };
-    let mut seen = HashSet::new();
-    let told = request.files.iter().flat_map(|file_path| reader.circles_through(file_path)).filter(|circle| is_told(&circle.file_path, circle.line));
-    let circles: Vec<Circle> = told.filter(|circle| seen.insert(circle.members.clone())).collect();
-    answer.findings.extend(circles.into_iter().map(|circle| Finding {
+    let mut reader = ImportReader {
+        root: request.root,
+        must_end_at,
+        timed_out: false,
+        resolver: script_resolver(),
+        imports_by_file: HashMap::new(),
+        complaints: BTreeSet::new(),
+        seen: HashSet::new(),
+        circles: Vec::new(),
+    };
+    for file_path in request.files {
+        if reader.is_stopped() {
+            break;
+        }
+        reader.collect_circles(file_path, &is_told);
+    }
+    answer.findings.extend(reader.circles.into_iter().map(|circle| Finding {
         linter: Linter::ImportCircles,
         code: CIRCLE_CODE.to_owned(),
         message: format!("{} import each other in a circle; move what they share into a file that imports none of them", circle.members.join(" and ")),
         path: circle.file_path,
         line: circle.line,
     }));
-    for (about, complaint) in &reader.complaints {
-        answer.note(request, Linter::ImportCircles, about.as_deref(), complaint);
+    for (scope, complaint) in reader.complaints {
+        answer.note_about(request, Linter::ImportCircles, scope, &complaint);
     }
 }

@@ -278,3 +278,33 @@ fn a_new_unit_test_is_refused_and_a_test_that_starts_the_program_passes() {
     let swapped = refusal_text("claude", &written("driven.test.ts", refused[0].1));
     assert!(swapped.contains("ERROR: no-unit-tests refused"), "{swapped}");
 }
+
+#[cfg(unix)]
+#[test]
+fn pipe_targets_oversized_payloads_and_huge_edits_exit_silently_without_hanging() {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("bounds-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let pipe_path = directory.join("pipe.ts");
+    assert!(Command::new("mkfifo").arg(&pipe_path).status().unwrap().success());
+    assert_silent_pass("claude", &claude_payload("Write", json!({ "file_path": pipe_path, "content": "export const ok = 1;\n" })));
+
+    let oversized = format!("[{}]", vec!["{}"; 3_000_000].join(","));
+    let mut oversized_hook = Command::new(program()).args(["hook", "pre-edit", "--agent=claude"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    oversized_hook.stdin.take().unwrap().write_all(oversized.as_bytes()).ok();
+    let oversized_output = oversized_hook.wait_with_output().unwrap();
+    assert!(oversized_output.status.success());
+    assert!(oversized_output.stdout.is_empty());
+    assert!(oversized_output.stderr.is_empty());
+
+    let seed_path = directory.join("seed.ts");
+    std::fs::write(&seed_path, "x\n").unwrap();
+    let growing_replacement = format!("{}x", "y".repeat(2000));
+    let edits: Vec<Value> = (0..700).map(|_| json!({ "old_string": "x", "new_string": growing_replacement })).collect();
+    assert_silent_pass("claude", &claude_payload("MultiEdit", json!({ "file_path": seed_path, "edits": edits })));
+
+    let big_path = directory.join("big.ts");
+    std::fs::write(&big_path, "a\n".repeat(50_000)).unwrap();
+    let patch = format!("*** Begin Patch\n*** Update File: big.ts\n@@\n{} missing\n+b\n*** End Patch", " a\n".repeat(10_000));
+    let codex_payload = json!({ "tool_name": "apply_patch", "cwd": directory, "tool_input": { "command": patch } }).to_string();
+    assert_silent_pass("codex", &codex_payload);
+}

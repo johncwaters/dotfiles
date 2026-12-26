@@ -22,6 +22,9 @@ pub struct FilePatch {
 
 const HEADERS: [(&str, Operation); 3] = [("*** Add File: ", Operation::Add), ("*** Update File: ", Operation::Update), ("*** Delete File: ", Operation::Delete)];
 const HEREDOC_OPENERS: [&str; 3] = ["<<EOF", "<<'EOF'", "<<\"EOF\""];
+const MAX_PATCH_BYTES: usize = 2 * 1024 * 1024;
+const MAX_APPLIED_BYTES: usize = 1024 * 1024;
+const MAX_LINE_COMPARISONS: usize = 2_000_000;
 const LINE_READINGS: [fn(&str, &str) -> bool; 4] =
     [|line, wanted| line == wanted, |line, wanted| line.trim_end() == wanted.trim_end(), |line, wanted| line.trim() == wanted.trim(), |line, wanted| plain_letters(line).eq(plain_letters(wanted))];
 
@@ -112,7 +115,7 @@ impl FilePatch {
         }
     }
 
-    pub fn applied_to(&self, original: &str) -> Option<String> {
+    pub fn applied_to(&self, original: &str, matcher: &mut Matcher) -> Option<String> {
         let mut lines: Vec<String> = original.split('\n').map(str::to_owned).collect();
         if lines.last().is_some_and(String::is_empty) {
             lines.pop();
@@ -121,22 +124,106 @@ impl FilePatch {
         let mut searched_from = 0;
         for hunk in &self.hunks {
             if let Some(context) = &hunk.context {
-                searched_from = position_of(&lines, std::slice::from_ref(context), searched_from, false)? + 1;
+                searched_from = matcher.position_of(&lines, std::slice::from_ref(context), searched_from, false)? + 1;
             }
-            let splice = hunk.located_in(&lines, searched_from)?;
+            let splice = hunk.located_in(&lines, searched_from, matcher)?;
             if !hunk.old_lines.is_empty() {
                 searched_from = splice.start + splice.old_count;
             }
             splices.push(splice);
         }
-        splices.sort_by_key(|splice| std::cmp::Reverse(splice.start));
-        for splice in splices {
-            let start = splice.start.min(lines.len());
-            let end = (start + splice.old_count).min(lines.len());
-            lines.splice(start..end, splice.new_lines.iter().cloned());
+        splices.sort_by_key(|splice| splice.start);
+        assembled(&lines, &splices)
+    }
+}
+
+fn append_lines(output: &mut String, added: &[String]) -> Option<()> {
+    for line in added {
+        let next_len = output.len().saturating_add(line.len()).saturating_add(1);
+        if next_len > MAX_APPLIED_BYTES {
+            return None;
         }
-        lines.push(String::new());
-        Some(lines.join("\n"))
+        output.push_str(line);
+        output.push('\n');
+    }
+    Some(())
+}
+
+fn assembled(lines: &[String], splices: &[Splice<'_>]) -> Option<String> {
+    let mut rebuilt = String::new();
+    let mut cursor = 0usize;
+    for splice in splices {
+        let start = splice.start.min(lines.len());
+        if start < cursor {
+            return None;
+        }
+        append_lines(&mut rebuilt, &lines[cursor..start])?;
+        append_lines(&mut rebuilt, splice.new_lines)?;
+        cursor = (start + splice.old_count).min(lines.len());
+    }
+    append_lines(&mut rebuilt, &lines[cursor..])?;
+    Some(rebuilt)
+}
+
+pub(crate) struct Matcher {
+    comparisons_left: usize,
+}
+
+enum MatchOutcome {
+    Matched,
+    Missed,
+    Exhausted,
+}
+
+impl Matcher {
+    pub(crate) fn new() -> Self {
+        Self { comparisons_left: MAX_LINE_COMPARISONS }
+    }
+    fn compares_equal(&mut self, line: &str, wanted: &str, reads_the_same: fn(&str, &str) -> bool) -> MatchOutcome {
+        if self.comparisons_left == 0 {
+            return MatchOutcome::Exhausted;
+        }
+        self.comparisons_left -= 1;
+        if reads_the_same(line, wanted) { MatchOutcome::Matched } else { MatchOutcome::Missed }
+    }
+
+    fn matches_at(&mut self, lines: &[String], wanted: &[String], start: usize, reads_the_same: fn(&str, &str) -> bool) -> MatchOutcome {
+        let Some(last_offset) = wanted.len().checked_sub(1) else {
+            return MatchOutcome::Matched;
+        };
+        match self.compares_equal(&lines[start + last_offset], &wanted[last_offset], reads_the_same) {
+            MatchOutcome::Matched => {}
+            other => return other,
+        }
+        for (old, line) in wanted[..last_offset].iter().zip(&lines[start..]) {
+            match self.compares_equal(line, old, reads_the_same) {
+                MatchOutcome::Matched => {}
+                other => return other,
+            }
+        }
+        MatchOutcome::Matched
+    }
+
+    fn find_with(&mut self, lines: &[String], wanted: &[String], range: std::ops::RangeInclusive<usize>, reads_the_same: fn(&str, &str) -> bool) -> Result<Option<usize>, ()> {
+        for start in range {
+            match self.matches_at(lines, wanted, start, reads_the_same) {
+                MatchOutcome::Matched => return Ok(Some(start)),
+                MatchOutcome::Missed => {}
+                MatchOutcome::Exhausted => return Err(()),
+            }
+        }
+        Ok(None)
+    }
+
+    fn position_of(&mut self, lines: &[String], wanted: &[String], from: usize, is_at_end: bool) -> Option<usize> {
+        let last_start = lines.len().checked_sub(wanted.len())?;
+        let first_start = if is_at_end { last_start } else { from };
+        for reads_the_same in LINE_READINGS {
+            if let Some(found) = self.find_with(lines, wanted, first_start..=last_start, reads_the_same).ok()? {
+                return Some(found);
+            }
+        }
+        None
     }
 }
 
@@ -146,35 +233,31 @@ struct Splice<'patch> {
     new_lines: &'patch [String],
 }
 
-fn position_of(lines: &[String], wanted: &[String], from: usize, is_at_end: bool) -> Option<usize> {
-    let last_start = lines.len().checked_sub(wanted.len())?;
-    let first_start = if is_at_end { last_start } else { from };
-    let matches_at = |start: usize, reads_the_same: fn(&str, &str) -> bool| wanted.iter().zip(&lines[start..]).all(|(old, line)| reads_the_same(line, old));
-    LINE_READINGS.iter().find_map(|reads_the_same| (first_start..=last_start).find(|start| matches_at(*start, *reads_the_same)))
-}
-
 fn without_blank_end(lines: &[String]) -> &[String] {
     lines.split_last().filter(|(last, _)| last.is_empty()).map_or(lines, |(_, earlier)| earlier)
 }
 
 impl Hunk {
-    fn located_in(&self, lines: &[String], searched_from: usize) -> Option<Splice<'_>> {
+    fn located_in(&self, lines: &[String], searched_from: usize, matcher: &mut Matcher) -> Option<Splice<'_>> {
         if self.old_lines.is_empty() {
             return Some(Splice { start: lines.len(), old_count: 0, new_lines: &self.new_lines });
         }
-        if let Some(start) = position_of(lines, &self.old_lines, searched_from, self.is_at_end) {
+        if let Some(start) = matcher.position_of(lines, &self.old_lines, searched_from, self.is_at_end) {
             return Some(Splice { start, old_count: self.old_lines.len(), new_lines: &self.new_lines });
         }
         let old_lines = without_blank_end(&self.old_lines);
         if old_lines.len() == self.old_lines.len() {
             return None;
         }
-        let start = if old_lines.is_empty() { searched_from } else { position_of(lines, old_lines, searched_from, self.is_at_end)? };
+        let start = if old_lines.is_empty() { searched_from } else { matcher.position_of(lines, old_lines, searched_from, self.is_at_end)? };
         Some(Splice { start, old_count: old_lines.len(), new_lines: without_blank_end(&self.new_lines) })
     }
 }
 
 pub fn file_patches(patch_text: &str) -> Option<Vec<FilePatch>> {
+    if patch_text.len() > MAX_PATCH_BYTES {
+        return None;
+    }
     let mut lines: Vec<&str> = patch_text.trim().lines().collect();
     let is_heredoc = lines.first().is_some_and(|first| HEREDOC_OPENERS.contains(first)) && lines.last().is_some_and(|last| last.ends_with("EOF"));
     if is_heredoc && lines.len() > 1 {

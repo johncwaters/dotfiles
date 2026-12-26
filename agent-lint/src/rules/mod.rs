@@ -28,6 +28,9 @@ mod whole_repository;
 
 use crate::rule::Rule;
 
+pub use file_length::{FileSummary, growth_of_oversized};
+pub use typed_code::is_type_aware_code;
+
 pub const ALL: &[&Rule] = &[
     &no_else::NO_ELSE,
     &no_comments::NO_COMMENTS,

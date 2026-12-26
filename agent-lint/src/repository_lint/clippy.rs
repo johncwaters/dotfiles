@@ -1,6 +1,6 @@
 use super::engine::{Bench, Silence, first_words_of};
 use super::{Answer, Finding, Request, is_under};
-use crate::language::is_test_file;
+use crate::language::{extension_of, is_test_file};
 use crate::linters::Linter;
 use crate::linters::programs::program;
 use serde_json::Value;
@@ -12,6 +12,49 @@ const MANIFEST: &str = "Cargo.toml";
 const JUDGED_BY_CLIPPY: &str = "# env-dep:CLIPPY_CONF_DIR=";
 const LEFT_OUT: &str = "this rule set leaves Rust out, since judging it runs the crate's build scripts";
 const LINT_ALLOWED_IN_TESTS: &str = "clippy::unwrap_used";
+const CRASH_CLUES: [&str; 12] = [
+    "killed by signal",
+    "(signal:",
+    "internal compiler error",
+    "thread 'rustc' panicked",
+    "we would appreciate a bug report",
+    "rustc -vv",
+    "failed to run `rustc`",
+    "no such command: clippy",
+    "cargo is not installed",
+    "segmentation fault",
+    "its answer is ",
+    "stack overflow",
+];
+const BUILD_FAILURE_CLUES: [&str; 27] = [
+    "failed to parse manifest",
+    "failed to select a version",
+    "no matching package",
+    "failed to get ",
+    "needs to be updated",
+    "is required",
+    "failed to run custom build command",
+    "could not compile",
+    "does not exist",
+    "in a workspace",
+    "virtual manifest",
+    "no targets specified",
+    "cannot find",
+    "failed to load source",
+    "failed to resolve",
+    "offline",
+    "failed to read",
+    "not a member",
+    "edition",
+    "cargo.toml",
+    "toml parse error",
+    "key with no value",
+    "is not supported by",
+    "is not installed",
+    "is unstable",
+    "expected ",
+    "rust-toolchain",
+];
 
 struct Workspace {
     root: PathBuf,
@@ -30,26 +73,44 @@ fn crate_folders(request: &Request, files: &[String]) -> BTreeSet<PathBuf> {
 }
 
 fn cargo(folder: &Path) -> Result<Command, Silence> {
-    let mut command = Command::new(program("cargo").ok_or_else(|| Silence::Crashed("cargo is not installed".to_owned()))?);
+    let mut command = Command::new(program("cargo").ok_or_else(|| Silence::Fatal("cargo is not installed".to_owned()))?);
     command.current_dir(folder).env("CARGO_NET_OFFLINE", "true").env("RUSTUP_AUTO_INSTALL", "0");
     Ok(command)
 }
 
-fn as_a_note(silence: Silence) -> Silence {
+fn is_a_crash(words: &str) -> bool {
+    let lowered = words.to_ascii_lowercase();
+    CRASH_CLUES.iter().any(|clue| lowered.contains(clue))
+}
+
+fn is_a_crate_build_failure(words: &str) -> bool {
+    let lowered = words.to_ascii_lowercase();
+    !is_a_crash(words) && BUILD_FAILURE_CLUES.iter().any(|clue| lowered.contains(clue))
+}
+
+fn build_failure_as_note(silence: Silence) -> Silence {
     match silence {
-        Silence::Crashed(words) | Silence::CannotJudge(words) => Silence::CannotJudge(words),
+        Silence::Crashed(words) if is_a_crate_build_failure(&words) => Silence::CannotJudge(words),
+        other => other,
     }
 }
 
-fn described_crate(bench: &Bench, crate_folder: &Path) -> Result<(PathBuf, Vec<String>), Silence> {
+fn described_crate(bench: &Bench, crate_folder: &Path, is_manifest_changed: bool) -> Result<(PathBuf, Vec<String>), Silence> {
     let mut command = cargo(crate_folder)?;
     command.args(["metadata", "--offline", "--no-deps", "--format-version=1"]);
-    let answer = bench.start(Linter::Clippy, command)?.answer().map_err(as_a_note)?;
+    let answer = bench.start(Linter::Clippy, command)?.answer_requiring_success().map_err(build_failure_as_note)?;
     let metadata: Value = serde_json::from_str(&answer).map_err(|failure| Silence::Crashed(failure.to_string()))?;
+    let workspace_root = PathBuf::from(metadata["workspace_root"].as_str().unwrap_or_default());
     let manifest = crate_folder.join(MANIFEST);
+    let packages = metadata["packages"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let is_workspace_root = crate_folder == workspace_root || crate_folder.canonicalize().ok().as_deref() == Some(workspace_root.as_path());
     let is_here = |package: &&Value| package["manifest_path"].as_str().map(Path::new) == Some(manifest.as_path());
-    let names = metadata["packages"].as_array().into_iter().flatten().filter(is_here).filter_map(|package| package["name"].as_str());
-    Ok((PathBuf::from(metadata["workspace_root"].as_str().unwrap_or_default()), names.map(str::to_owned).collect()))
+    let mut names: Vec<String> =
+        if is_manifest_changed && is_workspace_root { Vec::new() } else { packages.iter().filter(is_here).filter_map(|package| package["name"].as_str()).map(str::to_owned).collect() };
+    if names.is_empty() {
+        names = packages.iter().filter_map(|package| package["name"].as_str()).map(str::to_owned).collect();
+    }
+    Ok((workspace_root, names))
 }
 
 fn path_in(request: &Request, folder: &Path) -> String {
@@ -57,18 +118,21 @@ fn path_in(request: &Request, folder: &Path) -> String {
 }
 
 fn workspaces_of(request: &Request, bench: &Bench, files: &[String], answer: &mut Answer) -> Vec<Workspace> {
-    let mut crates_by_workspace: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    let mut crates_by_workspace: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
     for crate_folder in crate_folders(request, files) {
-        match described_crate(bench, &crate_folder) {
+        let relative = path_in(request, &crate_folder);
+        let manifest_path = if relative.is_empty() { MANIFEST.to_owned() } else { format!("{relative}/{MANIFEST}") };
+        let is_manifest_changed = files.iter().any(|file_path| file_path == &manifest_path);
+        match described_crate(bench, &crate_folder, is_manifest_changed) {
             Ok((workspace_root, crate_names)) => crates_by_workspace.entry(workspace_root).or_default().extend(crate_names),
-            Err(silence) => answer.keep_silence(request, Linter::Clippy, Some(&path_in(request, &crate_folder)), silence),
+            Err(silence) => answer.keep_silence(request, Linter::Clippy, Some(&relative), silence),
         }
     }
     let named = crates_by_workspace.into_iter().filter(|(_, crate_names)| !crate_names.is_empty()).enumerate();
-    let workspace = |(index, (root, crate_names)): (usize, (PathBuf, Vec<String>))| Workspace {
+    let workspace = |(index, (root, crate_names)): (usize, (PathBuf, BTreeSet<String>))| Workspace {
         path: path_in(request, &root),
         root,
-        crate_names,
+        crate_names: crate_names.into_iter().collect(),
         build_folder: request.build_folder.join(format!("workspace-{index}")),
     };
     named.map(workspace).collect()
@@ -77,13 +141,19 @@ fn workspaces_of(request: &Request, bench: &Bench, files: &[String], answer: &mu
 fn installed_clippy(request: &Request, bench: &Bench) -> Result<String, Silence> {
     let mut command = cargo(request.build_folder)?;
     command.args(["clippy", "--version"]);
-    bench.start(Linter::Clippy, command)?.answer()
+    bench.start(Linter::Clippy, command)?.answer_requiring_success()
 }
 
 fn place_of(message: &Value) -> Option<(&str, usize)> {
     let spans = message["spans"].as_array()?;
     let span = spans.iter().find(|span| span["is_primary"] == true).or_else(|| spans.first())?;
     Some((span["file_name"].as_str()?, usize::try_from(span["line_start"].as_u64()?).ok()?))
+}
+
+fn is_internal_compiler_error(message: &Value) -> bool {
+    let level = message["level"].as_str().unwrap_or_default().to_ascii_lowercase();
+    let words = message["message"].as_str().unwrap_or_default().to_ascii_lowercase();
+    level.contains("internal compiler error") || words.contains("internal compiler error")
 }
 
 fn compiler_messages(workspace: &Workspace, output: &str, complaint: &str) -> Result<Vec<Value>, Silence> {
@@ -97,9 +167,19 @@ fn compiler_messages(workspace: &Workspace, output: &str, complaint: &str) -> Re
     if has_built {
         return Ok(messages);
     }
-    let error = messages.iter().filter(|message| message["level"] == "error").find_map(|message| Some((place_of(message)?, words_of(message))));
-    let words = error.map_or_else(|| first_words_of(complaint), |((file_name, line), message)| format!("does not compile, {}:{line} {message}", workspace.root.join(file_name).display()));
-    Err(Silence::CannotJudge(words))
+    if let Some(ice) = messages.iter().find(|message| is_internal_compiler_error(message)) {
+        return Err(Silence::Fatal(words_of(ice)));
+    }
+    if is_a_crash(complaint) {
+        return Err(Silence::Fatal(first_words_of(complaint)));
+    }
+    if let Some(((file_name, line), message)) = messages.iter().filter(|message| message["level"] == "error").find_map(|message| Some((place_of(message)?, words_of(message)))) {
+        return Err(Silence::CannotJudge(format!("does not compile, {}:{line} {message}", workspace.root.join(file_name).display())));
+    }
+    if is_a_crate_build_failure(complaint) {
+        return Err(Silence::CannotJudge(first_words_of(complaint)));
+    }
+    Err(Silence::Crashed(first_words_of(complaint)))
 }
 
 fn findings_in(request: &Request, lints: &[String], workspace: &Workspace, messages: &[Value]) -> Vec<Finding> {
@@ -124,7 +204,7 @@ fn judged_workspace(request: &Request, bench: &Bench, lints: &[String], workspac
     command.args(["--", "--cap-lints", "warn"]).args(lints.iter().flat_map(|lint| ["--force-warn", lint]));
     let running = bench.start(Linter::Clippy, command)?;
     let complaint_path = running.complaint_path().to_owned();
-    let output = running.answer().map_err(as_a_note)?;
+    let output = running.answer().map_err(build_failure_as_note)?;
     let complaint = std::fs::read_to_string(complaint_path).unwrap_or_default();
     compiler_messages(workspace, &output, &complaint).map(|messages| findings_in(request, lints, workspace, &messages))
 }
@@ -149,8 +229,8 @@ fn dependency_files_under(folder: &Path) -> Vec<PathBuf> {
 fn sources_read_in(request: &Request, workspace: &Workspace) -> HashSet<String> {
     let contents = dependency_files_under(&workspace.build_folder).into_iter().filter_map(|dependency_file| std::fs::read_to_string(dependency_file).ok());
     let judged: Vec<String> = contents.filter(|dependencies| dependencies.contains(JUDGED_BY_CLIPPY)).collect();
-    let sources = judged.iter().flat_map(|dependencies| dependencies.lines()).filter_map(|line| line.strip_suffix(".rs:"));
-    let relative = |source: &str| workspace.root.join(format!("{}.rs", source.replace("\\ ", " "))).strip_prefix(request.root).ok()?.to_str().map(str::to_owned);
+    let sources = judged.iter().flat_map(|dependencies| dependencies.lines()).filter_map(|line| line.strip_suffix(':').filter(|target| extension_of(target).as_deref() == Some("rs")));
+    let relative = |source: &str| workspace.root.join(source.replace("\\ ", " ")).strip_prefix(request.root).ok()?.to_str().map(str::to_owned);
     sources.filter_map(relative).collect()
 }
 
@@ -172,10 +252,11 @@ pub fn judge(request: &Request, bench: &Bench, files: &[String], answer: &mut An
             Err(silence) => answer.keep_silence(request, Linter::Clippy, Some(&workspace.path), silence),
         }
     }
-    let unjudged_folders: Vec<String> = answer.notes.iter().filter(|note| note.linter == Linter::Clippy).filter_map(|note| note.about.clone()).collect();
+    let unjudged_folders: Vec<String> = answer.notes.iter().filter(|note| note.linter == Linter::Clippy).filter_map(|note| note.path().map(str::to_owned)).collect();
     let read_sources: HashSet<String> = workspaces.iter().flat_map(|workspace| sources_read_in(request, workspace)).collect();
     let is_explained = |file_path: &str| read_sources.contains(file_path) || unjudged_folders.iter().any(|folder| is_under(file_path, folder));
-    for unread in files.iter().filter(|file_path| request.root.join(file_path).exists() && !is_explained(file_path)) {
+    let rust_sources = files.iter().filter(|file_path| extension_of(file_path).as_deref() == Some("rs"));
+    for unread in rust_sources.filter(|file_path| request.root.join(file_path).is_file() && !is_explained(file_path)) {
         answer.note(request, Linter::Clippy, Some(unread), &format!("Clippy never read {unread}: it is outside the default build, or the Cargo config switches Clippy off"));
     }
 }

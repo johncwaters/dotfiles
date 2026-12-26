@@ -22,7 +22,7 @@ fn without_listed_types(message: &str) -> String {
     }
 }
 
-fn is_error_typed(finding: &Finding) -> bool {
+pub fn is_error_typed(finding: &Finding) -> bool {
     let message = without_listed_types(&finding.message);
     is_leaked_any(&finding.code) && WORDS_FOR_AN_ERROR_TYPE.iter().any(|words| message.contains(words))
 }
@@ -52,8 +52,11 @@ pub fn paths_with_unresolved_types(root: &Path, findings: &[Finding]) -> HashSet
     unresolved
 }
 
+pub fn is_typed_file(file_path: &str) -> bool {
+    extension_of(file_path).is_some_and(|extension| TYPED_EXTENSIONS.contains(&extension.as_str()))
+}
+
 pub fn is_proven(finding: &Finding, unresolved_paths: &HashSet<String>) -> bool {
-    let is_typed_file = || extension_of(&finding.path).is_some_and(|extension| TYPED_EXTENSIONS.contains(&extension.as_str()));
     let is_a_compiler_error = compiler_number(&finding.code).is_some();
-    !is_a_compiler_error && (!is_leaked_any(&finding.code) || (is_typed_file() && !unresolved_paths.contains(&finding.path)))
+    !is_a_compiler_error && (!is_leaked_any(&finding.code) || (is_typed_file(&finding.path) && !unresolved_paths.contains(&finding.path)))
 }

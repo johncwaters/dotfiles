@@ -3,6 +3,8 @@ use crate::language::Language::{Python, Tsx, TypeScript};
 use crate::linters::{Linted, Linter};
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
 
+const PROMISE_CODES: &[&str] = &["typescript(no-floating-promises)", "typescript(no-misused-promises)"];
+const OBJECT_TEXT_CODES: &[&str] = &["typescript(no-base-to-string)", "typescript(restrict-template-expressions)"];
 const LEAKS: &[&str] = &["typescript(no-unsafe-argument)", "typescript(no-unsafe-assignment)", "typescript(no-unsafe-call)", "typescript(no-unsafe-member-access)", "typescript(no-unsafe-return)"];
 const MISTAKES_ONLY_TYPES_SHOW: &[&str] = &[
     "typescript(await-thenable)",
@@ -27,7 +29,7 @@ pub const LOST_PROMISES: Rule = Rule {
     counted: Counted { one: "promise nobody waits for", many: "promises nobody waits for" },
     why: "its error reaches nobody and the next line runs before the work is done; a bare void only hides that",
     instead: "await it, return it, or give it a .catch that handles the error",
-    checks: &[Check::Linter(Linted::by(Linter::Oxlint, &["typescript(no-floating-promises)", "typescript(no-misused-promises)"]).after_the_edit())],
+    checks: &[Check::Linter(Linted::by(Linter::Oxlint, PROMISE_CODES).after_the_edit())],
     rewrites: &[Rewrite {
         languages: &[TypeScript, Tsx],
         refused: "async function save(title: string): Promise<string> {\n  return Promise.resolve(title);\n}\n\nexport function close(): void {\n  void save('last');\n}",
@@ -64,7 +66,7 @@ pub const OBJECT_TEXT: Rule = Rule {
     counted: Counted { one: "object turned into text", many: "objects turned into text" },
     why: "an object with no text form of its own prints as [object Object], so the message or key says nothing",
     instead: "narrow the value first, then write the field you mean, or use JSON.stringify",
-    checks: &[Check::Linter(Linted::by(Linter::Oxlint, &["typescript(no-base-to-string)", "typescript(restrict-template-expressions)"]).after_the_edit())],
+    checks: &[Check::Linter(Linted::by(Linter::Oxlint, OBJECT_TEXT_CODES).after_the_edit())],
     rewrites: &[Rewrite {
         languages: &[TypeScript, Tsx],
         refused: "export function labelOf(card: { title: string }): string {\n  return String(card);\n}",
@@ -95,3 +97,7 @@ pub const TYPE_ERRORS: Rule = Rule {
         Passing { languages: &[Python], code: "def first_of(titles: list[str]) -> str | None:\n    return titles[0] if titles else None" },
     ],
 };
+
+pub fn is_type_aware_code(code: &str) -> bool {
+    [PROMISE_CODES, LEAKS, OBJECT_TEXT_CODES, MISTAKES_ONLY_TYPES_SHOW].iter().any(|group| group.contains(&code))
+}

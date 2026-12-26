@@ -80,7 +80,7 @@ fn edits_by_repository(edited: &[EditedFile]) -> BTreeMap<PathBuf, BTreeMap<Stri
 }
 
 fn findings_in(root: &Path, files: &[String], rule_data: &RuleData, is_changed: impl Fn(&str, usize) -> bool) -> Option<Vec<Finding>> {
-    let work = WorkFolder::create(false).ok()?;
+    let work = WorkFolder::create().ok()?;
     rule_data.write_configs_to(&work.path).ok()?;
     let request = Request { root, files, whole_folders: None, compared_roots: &[root], config_folder: &work.path, build_folder: &work.path, rule_data, pace: Pace::AllAtOnce };
     let bench = Bench::new(&work.path, LINTER_DEADLINE);

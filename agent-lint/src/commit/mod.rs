@@ -12,7 +12,7 @@ use linted::linted;
 use moves::without_moved_lines;
 use serde_json::{Value, json};
 use std::path::Path;
-use trees::{Blobs, changed_files};
+use trees::{Blobs, ChangedContent};
 
 pub struct Verdict {
     refusals: Vec<Refusal>,
@@ -61,17 +61,23 @@ fn counts_of(read_here: &[RuleGrowth], by_linters: &[CodeGrowth]) -> Vec<Value> 
 pub fn verdict(repository: &Path, question: &Question) -> Result<Verdict, String> {
     let Question { base_tree, head_tree, whole_folders, rule_folder } = question;
     let rule_data = rule_folder.map_or_else(|| Ok(RuleData::built_in()), |folder| RuleData::read_from(Path::new(folder)))?;
-    let files = changed_files(repository, base_tree, head_tree)?;
-    let mut blobs = Blobs::open(repository)?;
+    let mut blobs = Blobs::open(repository, [base_tree, head_tree])?;
+    let files = blobs.changed_files()?;
     let mut growths = Vec::new();
     let mut unjudged = Vec::new();
     for changed in &files {
-        let judged = blobs.change_of(changed)?.ok_or(IS_TOO_LARGE).and_then(|change| change.growths(rules::ALL, Losses::Counted));
-        match judged {
-            Ok(found) => growths.extend(found),
-            Err(IS_TOO_LARGE) if !may_be_judged(&changed.file_path) => {}
-            Err(IS_UNREADABLE) => return Err(format!("{}: {IS_UNREADABLE}", changed.file_path)),
-            Err(reason) => unjudged.push(format!("{}: {reason}", changed.file_path)),
+        match blobs.change_of(changed)? {
+            ChangedContent::Small(change) => match change.growths(rules::ALL, Losses::Counted) {
+                Ok(found) => growths.extend(found),
+                Err(IS_UNREADABLE) => return Err(format!("{}: {IS_UNREADABLE}", changed.file_path)),
+                Err(reason) => unjudged.push(format!("{}: {reason}", changed.file_path)),
+            },
+            ChangedContent::Oversized { before, after } => {
+                growths.extend(rules::growth_of_oversized(&changed.file_path, &before, &after));
+                if may_be_judged(&changed.file_path) {
+                    unjudged.push(format!("{}: {IS_TOO_LARGE}", changed.file_path));
+                }
+            }
         }
     }
     blobs.close()?;

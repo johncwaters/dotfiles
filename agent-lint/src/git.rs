@@ -3,10 +3,27 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
 const SAFE_SETTINGS: [&str; 8] = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "hook.post-index-change.enabled=false", "-c", "safe.bareRepository=explicit"];
+const HOOK_ENVIRONMENT_NAMES: [&str; 12] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+    "GIT_SUPER_PREFIX",
+    "GIT_NAMESPACE",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_REPLACE_REF_BASE",
+];
 
 fn git_command(folder: &Path, git_arguments: &[&str]) -> Command {
     let mut command = Command::new("git");
-    command.current_dir(folder).env("GIT_NO_LAZY_FETCH", "1").args(SAFE_SETTINGS).args(git_arguments);
+    for name in HOOK_ENVIRONMENT_NAMES {
+        command.env_remove(name);
+    }
+    command.current_dir(folder).env("GIT_NO_LAZY_FETCH", "1").env("GIT_NO_REPLACE_OBJECTS", "1").args(SAFE_SETTINGS).args(git_arguments);
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     command
 }

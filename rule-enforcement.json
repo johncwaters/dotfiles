@@ -298,10 +298,11 @@
           "ai/hooks/test/diff-growth.test.mjs"
         ]
       },
-      "rust-checkouts-sit-in-the-cache": {
+      "commit-checkouts-sit-in-the-cache": {
         "kind": "check",
         "by": [
-          "ai/hooks/test/diff-growth.test.mjs"
+          "ai/hooks/test/diff-growth.test.mjs",
+          "agent-lint/tests/commit.rs"
         ]
       },
       "ignored-files-other-than-installed-packages": {

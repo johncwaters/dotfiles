@@ -23,7 +23,8 @@ pub struct FileKinds {
 }
 
 fn is_read_by_a_tool(file_path: &str) -> bool {
-    let Some(module) = file_name_of(file_path).strip_suffix(".py") else {
+    let lowered = file_name_of(file_path).to_ascii_lowercase();
+    let Some(module) = lowered.strip_suffix(".py") else {
         return false;
     };
     let is_in_a_settings_folder = Path::new(file_path).iter().any(|part| SETTINGS_FOLDERS.iter().any(|folder| part == *folder));

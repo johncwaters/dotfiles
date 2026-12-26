@@ -75,4 +75,8 @@ fn a_moved_file_is_compared_with_the_one_it_came_from_and_a_clean_or_unread_edit
     for quiet_path in ["clean.ts", "half.ts", "gone.ts"] {
         assert_eq!(answer_after("claude", &claude_edit(&repository.join(quiet_path))), Value::Null, "{quiet_path}");
     }
+    let uppercase = repository.join("UPPER.TS");
+    std::fs::write(&uppercase, COMMITTED).unwrap();
+    let upper_answer = answer_after("claude", &claude_edit(&uppercase));
+    assert!(text_in(&upper_answer).contains("UPPER.TS:2 load();"), "{upper_answer}");
 }

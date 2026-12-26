@@ -33,7 +33,7 @@ pub fn oxlint(config: &Path, has_default_rules: bool, depth: Depth) -> Option<Co
 pub fn biome() -> Option<Command> {
     let (biome, script) = biome_program()?;
     let mut command = Command::new(biome);
-    command.args(script).args(["lint", "--reporter=json", "--max-diagnostics=none", "--no-errors-on-unmatched", "--vcs-use-ignore-file=false", "--"]);
+    command.env_remove("BIOME_CONFIG_PATH").args(script).args(["lint", "--reporter=json", "--max-diagnostics=none", "--no-errors-on-unmatched", "--vcs-use-ignore-file=false", "--"]);
     Some(command)
 }
 
@@ -49,7 +49,7 @@ fn python_tool(tool: &str) -> Option<(PathBuf, Vec<String>)> {
 fn ruff_check() -> Option<Command> {
     let (ruff, opening) = python_tool("ruff")?;
     let mut command = Command::new(ruff);
-    command.env_remove("RUFF_OUTPUT_FILE").args(opening).args(["check", "--no-cache", "--output-format=json"]);
+    command.env_remove("RUFF_OUTPUT_FILE").env_remove("RUFF_CONFIG").args(opening).args(["check", "--no-cache", "--output-format=json"]);
     Some(command)
 }
 
@@ -60,16 +60,20 @@ pub fn ruff(rules: &RuffRules, codes: &[String]) -> Option<Command> {
     Some(command)
 }
 
-pub fn repository_ruff() -> Option<Command> {
+pub fn repository_ruff(isolated_config_home: &Path) -> Option<Command> {
     let mut command = ruff_check()?;
-    command.args(["--force-exclude", "--"]);
+    command.env("XDG_CONFIG_HOME", isolated_config_home).args(["--force-exclude", "--"]);
     Some(command)
 }
 
-pub fn ty() -> Option<Command> {
+pub fn ty(isolated_config_home: &Path, has_own_config: bool) -> Option<Command> {
     let (ty, opening) = python_tool("ty")?;
     let mut command = Command::new(ty);
-    command.args(opening).args(["check", "--ignore", "import-not-found", "--output-format=gitlab", "--"]);
+    command.env_remove("TY_CONFIG_FILE").env_remove("VIRTUAL_ENV").env_remove("CONDA_PREFIX").env("XDG_CONFIG_HOME", isolated_config_home).args(opening).arg("check");
+    if !has_own_config {
+        command.args(["--config-file", "/dev/null"]);
+    }
+    command.args(["--ignore", "import-not-found", "--output-format=gitlab", "--"]);
     Some(command)
 }
 

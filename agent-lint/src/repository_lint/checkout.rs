@@ -1,6 +1,6 @@
 use super::extended_configs::configs_and_what_they_extend;
 use crate::git::{git_answer, git_answer_with_index, listed_paths};
-use crate::language::file_name_of;
+use crate::language::{extension_of, file_name_of};
 use crate::linters::owners::is_a_linter_config;
 use nix::errno::Errno;
 use nix::sys::signal::kill;
@@ -13,7 +13,9 @@ use std::path::{Component, Path, PathBuf};
 const FOLDER_OPENING: &str = "agent-lint-commit-";
 const INSTALLED_PACKAGES: &str = "node_modules";
 const CARGO_LOCK: &str = "Cargo.lock";
+const CARGO_MANIFEST: &str = "Cargo.toml";
 const LINTER_IGNORE_FILE: &str = ".eslintignore";
+const BARRIER_TSCONFIG: &str = "{}\n";
 const OWNER_ONLY: u32 = 0o700;
 
 pub struct WorkFolder {
@@ -25,7 +27,7 @@ pub struct Checkouts {
     work: WorkFolder,
     pub before: PathBuf,
     pub after: PathBuf,
-    type_configs: Vec<String>,
+    added_type_configs: Vec<String>,
 }
 
 fn on(path: &Path) -> impl Fn(std::io::Error) -> String {
@@ -56,19 +58,30 @@ fn remove_leftovers(parent: &Path, own_folder: &Path) {
 }
 
 fn cache_folder() -> PathBuf {
-    let from_home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache");
-    std::env::var_os("XDG_CACHE_HOME").filter(|folder| !folder.is_empty()).map_or_else(from_home, PathBuf::from).join("agent-lint/commit")
+    let xdg = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|folder| folder.is_absolute());
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|folder| folder.is_absolute()).map(|folder| folder.join(".cache"));
+    xdg.or(home).map_or_else(std::env::temp_dir, |folder| folder.join("agent-lint/commit"))
 }
 
 impl WorkFolder {
-    pub fn create(is_out_of_reach_of_others: bool) -> Result<Self, String> {
-        let parent = if is_out_of_reach_of_others { cache_folder() } else { std::env::temp_dir() };
+    pub fn create() -> Result<Self, String> {
+        let parent = cache_folder();
         DirBuilder::new().recursive(true).mode(OWNER_ONLY).create(&parent).map_err(on(&parent))?;
         let made = mkdtemp(&parent.join(format!("{FOLDER_OPENING}{}-XXXXXX", std::process::id()))).map_err(|failure| format!("{}: {failure}", parent.display()))?;
         let lock = File::open(&made).map_err(on(&made))?;
         lock.lock().map_err(on(&made))?;
         remove_leftovers(&parent, &made);
         Ok(Self { path: made.canonicalize().map_err(on(&made))?, lock })
+    }
+
+    pub fn isolated_slot(&self, name: &str) -> Result<PathBuf, String> {
+        let slot = self.path.join(name);
+        create_dir_all(&slot).map_err(on(&slot))?;
+        let tsconfig = slot.join("tsconfig.json");
+        std::fs::write(&tsconfig, BARRIER_TSCONFIG).map_err(on(&tsconfig))?;
+        let ty_config = slot.join("ty.toml");
+        std::fs::write(&ty_config, "").map_err(on(&ty_config))?;
+        Ok(slot.join("tree"))
     }
 }
 
@@ -91,7 +104,10 @@ fn checked_out(repository: &Path, tree: &str, folder: PathBuf) -> Result<PathBuf
 }
 
 fn remove_if_present(path: &Path) -> Result<(), String> {
-    if path.symlink_metadata().is_err() {
+    let Ok(found) = path.symlink_metadata() else {
+        return Ok(());
+    };
+    if found.is_dir() {
         return Ok(());
     }
     remove_file(path).map_err(on(path))
@@ -105,18 +121,22 @@ fn has_only_real_folders(checkout: &Path, file_path: &str) -> bool {
 fn copy_files(source: &Path, destination: &Path, file_paths: &[String]) -> Result<(), String> {
     for file_path in file_paths.iter().filter(|file_path| [source, destination].iter().all(|checkout| has_only_real_folders(checkout, file_path))) {
         let (from, to) = (source.join(file_path), destination.join(file_path));
-        remove_if_present(&to)?;
-        if !from.exists() {
+        if !from.is_file() {
+            remove_if_present(&to)?;
             continue;
         }
+        if to.symlink_metadata().is_ok_and(|found| found.is_dir()) {
+            continue;
+        }
+        remove_if_present(&to)?;
         create_dir_all(to.parent().unwrap_or(destination)).map_err(on(&to))?;
         copy(&from, &to).map_err(on(&to))?;
     }
     Ok(())
 }
 
-fn is_a_type_config(file_path: &str) -> bool {
-    let name = file_name_of(file_path);
+pub fn is_a_type_config(file_path: &str) -> bool {
+    let name = file_name_of(file_path).to_ascii_lowercase();
     ["tsconfig", "jsconfig"].iter().any(|opening| name.starts_with(opening)) && name.ends_with(".json")
 }
 
@@ -174,25 +194,29 @@ fn is_safe_beside_build_scripts(ignored: &str) -> bool {
     [INSTALLED_PACKAGES, CARGO_LOCK].contains(&file_name_of(ignored))
 }
 
+fn touches_rust(file_path: &str) -> bool {
+    extension_of(file_path).as_deref() == Some("rs") || file_name_of(file_path) == CARGO_MANIFEST
+}
+
 impl Checkouts {
     pub fn of(repository: &Path, trees: [&str; 2], changed_paths: &[String]) -> Result<Self, String> {
-        let has_rust = changed_paths.iter().any(|file_path| file_path.ends_with(".rs"));
-        let work = WorkFolder::create(has_rust)?;
+        let has_rust = changed_paths.iter().any(|file_path| touches_rust(file_path));
+        let work = WorkFolder::create()?;
         let ignored = git_answer(repository, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])?;
-        let before = checked_out(repository, trees[0], work.path.join("before"))?;
-        let after = checked_out(repository, trees[1], work.path.join("after"))?;
+        let before = checked_out(repository, trees[0], work.isolated_slot("before")?)?;
+        let after = checked_out(repository, trees[1], work.isolated_slot("after")?)?;
         let earlier_paths = listed_paths(&git_answer(repository, &["ls-tree", "-r", "-z", "--name-only", trees[0]])?);
         let earlier_configs = configs_and_what_they_extend(&before, earlier_paths);
         let is_linter_config = |file_path: &String| is_a_linter_config(file_name_of(file_path)) || earlier_configs.contains(file_path);
         let (linter_configs, others): (Vec<String>, Vec<String>) = changed_paths.iter().cloned().partition(is_linter_config);
         copy_files(&before, &after, &linter_configs)?;
-        let type_configs = others.into_iter().filter(|file_path| is_a_type_config(file_path)).collect();
+        let added_type_configs = others.into_iter().filter(|file_path| is_a_type_config(file_path) && !before.join(file_path).exists()).collect();
         for checkout in [&before, &after] {
             let ignored_paths = listed_paths(&ignored);
             let entries = ignored_paths.iter().map(|entry| entry.trim_end_matches('/'));
             entries.filter(|entry| !has_rust || is_safe_beside_build_scripts(entry)).try_for_each(|entry| link_ignored(repository, checkout, entry))?;
         }
-        Ok(Self { work, before, after, type_configs })
+        Ok(Self { work, before, after, added_type_configs })
     }
 
     pub fn folder(&self, name: &str) -> Result<PathBuf, String> {
@@ -202,11 +226,14 @@ impl Checkouts {
     }
 
     pub fn with_the_later_type_configs<Judged>(&self, judge: impl FnOnce() -> Judged) -> Result<Judged, String> {
+        if self.added_type_configs.is_empty() {
+            return Ok(judge());
+        }
         let kept = self.folder("committed-configs")?;
-        copy_files(&self.before, &kept, &self.type_configs)?;
-        copy_files(&self.after, &self.before, &self.type_configs)?;
+        copy_files(&self.before, &kept, &self.added_type_configs)?;
+        copy_files(&self.after, &self.before, &self.added_type_configs)?;
         let judged = judge();
-        copy_files(&kept, &self.before, &self.type_configs)?;
+        copy_files(&kept, &self.before, &self.added_type_configs)?;
         Ok(judged)
     }
 }

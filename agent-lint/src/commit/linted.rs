@@ -1,13 +1,13 @@
 use crate::git::{git_answer, listed_paths};
-use crate::language::extension_of;
+use crate::language::{extension_of, file_name_of};
 use crate::linters::linters_for;
 use crate::linters::reports::UNPARSED_CODE;
 use crate::linters::rule_data::RuleData;
-use crate::repository_lint::checkout::Checkouts;
+use crate::repository_lint::checkout::{Checkouts, is_a_type_config};
 use crate::repository_lint::engine::Bench;
 use crate::repository_lint::growths::{CodeGrowth, growths_by_code};
 use crate::repository_lint::shown::owned_at;
-use crate::repository_lint::{Answer, Finding, Note, Pace, Request, circles, is_leaked_any, is_under, judge};
+use crate::repository_lint::{Answer, Finding, Note, NoteScope, Pace, Request, circles, is_leaked_any, is_under, judge};
 use crate::rule::Stage;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -48,18 +48,31 @@ enum Tree {
     After,
 }
 
+const PROJECT_MANIFESTS: [&str; 2] = ["package.json", "Cargo.toml"];
+const MISSING_OBJECT_CLUES: [&str; 6] = ["unable to read", "missing", "promisor", "lazy fetch", "could not read", "not a valid object"];
+
 fn may_be_linted(file_path: &str) -> bool {
-    extension_of(file_path).is_none_or(|extension| extension == "rs" || !linters_for(&extension).is_empty())
+    let is_manifest = is_a_type_config(file_path) || PROJECT_MANIFESTS.contains(&file_name_of(file_path));
+    is_manifest || extension_of(file_path).is_none_or(|extension| extension == "rs" || !linters_for(&extension).is_empty())
 }
 
 fn tracked_files_a_folder_walk_skips(repository: &Path) -> Result<Vec<String>, String> {
     Ok(listed_paths(&git_answer(repository, &["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"])?))
 }
 
+fn is_script_manifest_above(file_path: &str, whole_folders: &[String]) -> bool {
+    if !is_a_type_config(file_path) && file_name_of(file_path) != PROJECT_MANIFESTS[0] {
+        return false;
+    }
+    let folder = Path::new(file_path).parent().and_then(Path::to_str).filter(|part| !part.is_empty()).unwrap_or(".");
+    whole_folders.iter().any(|whole| is_under(whole, folder))
+}
+
 fn passes_over(changed_paths: &[String], whole_folders: &[String], tracked_but_ignored: Vec<String>) -> Vec<Pass> {
     let is_in_a_whole_folder = |file_path: &String| whole_folders.iter().any(|folder| is_under(file_path, folder));
+    let joins_whole_folder = |file_path: &String| is_in_a_whole_folder(file_path) || is_script_manifest_above(file_path, whole_folders);
     let lintable = changed_paths.iter().filter(|file_path| may_be_linted(file_path)).cloned();
-    let (in_whole_folders, others): (Vec<String>, Vec<String>) = lintable.partition(is_in_a_whole_folder);
+    let (in_whole_folders, others): (Vec<String>, Vec<String>) = lintable.partition(joins_whole_folder);
     let linted_whole = whole_folders.iter().cloned().chain(tracked_but_ignored.into_iter().filter(is_in_a_whole_folder)).collect();
     let passes = [Pass { files: in_whole_folders, whole_folders: Some(linted_whole) }, Pass { files: others, whole_folders: None }];
     passes.into_iter().filter(|pass| !pass.files.is_empty()).collect()
@@ -86,8 +99,9 @@ fn compared(before: Answer, after: Answer) -> Compared {
         let is_unread = finding.code != UNPARSED_CODE && [&unparsed_before, &unparsed_after].iter().any(|unparsed| unparsed.contains(&finding.path));
         !one_sided_notes.iter().any(|note| note.covers(finding)) && !is_unproven_leak && !is_unread
     };
+    let is_already_noted = |file_path: &&String| after.notes.iter().any(|note| note.scope == NoteScope::LeakedAnyIn((*file_path).clone()));
     let is_a_lost_leak = |finding: &&Finding| is_leaked_any(&finding.code) && after.unresolved_paths.contains(&finding.path);
-    let paths_of_lost_leaks: BTreeSet<&String> = before.findings.iter().filter(is_a_lost_leak).map(|finding| &finding.path).collect();
+    let paths_of_lost_leaks: BTreeSet<&String> = before.findings.iter().filter(is_a_lost_leak).map(|finding| &finding.path).filter(|file_path| !is_already_noted(file_path)).collect();
     let lost_leak_notes = paths_of_lost_leaks.into_iter().map(|file_path| format!("{file_path} now uses types that do not resolve, so its leaked any was not compared"));
     let unparsed_notes = unparsed_before.iter().map(|file_path| format!("{file_path} did not parse before this change"));
     let unjudged = after.notes.iter().chain(&before.notes).map(described).chain(unparsed_notes).chain(lost_leak_notes).collect();
@@ -136,6 +150,12 @@ impl Comparison<'_> {
     }
 }
 
+fn is_missing_object_error(failure: &str) -> bool {
+    let is_checkout = failure.starts_with("git read-tree failed:") || failure.starts_with("git checkout-index failed:");
+    let lowered = failure.to_ascii_lowercase();
+    is_checkout && MISSING_OBJECT_CLUES.iter().any(|clue| lowered.contains(clue))
+}
+
 fn is_a_partial_clone(repository: &Path) -> bool {
     git_answer(repository, &["config", "--get-regexp", PARTIAL_CLONE_SETTINGS]).is_ok()
 }
@@ -148,7 +168,7 @@ pub fn linted(trees: [&str; 2], changed_paths: &[String], whole_folders: &[Strin
     }
     let checkouts = match Checkouts::of(&repository, trees, changed_paths) {
         Ok(made) => made,
-        Err(_) if is_a_partial_clone(&repository) => return Ok(Linted { growths: Vec::new(), unjudged: vec![MISSES_FILES.to_owned()] }),
+        Err(failure) if is_missing_object_error(&failure) && is_a_partial_clone(&repository) => return Ok(Linted { growths: Vec::new(), unjudged: vec![MISSES_FILES.to_owned()] }),
         Err(failure) => return Err(failure),
     };
     let (runs_folder, config_folder) = (checkouts.folder("runs")?, checkouts.folder("configs")?);

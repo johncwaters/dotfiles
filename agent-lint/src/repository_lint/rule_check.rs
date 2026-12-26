@@ -10,9 +10,11 @@ const CLEAN_FILES: [(&str, &str); 2] = [("sample.ts", "export const one = 1;\n")
 
 pub fn rules_that_do_not_run(rule_folder: &Path) -> Result<Vec<String>, String> {
     let rule_data = RuleData::read_from(rule_folder)?;
-    let work = WorkFolder::create(false)?;
+    let work = WorkFolder::create()?;
     let folder = |name: &str| std::fs::create_dir(work.path.join(name)).map(|()| work.path.join(name)).map_err(|failure| failure.to_string());
-    let (root, runs_folder, config_folder) = (folder("root")?, folder("runs")?, folder("configs")?);
+    let root = work.isolated_slot("root")?;
+    std::fs::create_dir(&root).map_err(|failure| failure.to_string())?;
+    let (runs_folder, config_folder) = (folder("runs")?, folder("configs")?);
     rule_data.write_configs_to(&config_folder).map_err(|failure| failure.to_string())?;
     for (name, text) in CLEAN_FILES {
         std::fs::write(root.join(name), text).map_err(|failure| failure.to_string())?;

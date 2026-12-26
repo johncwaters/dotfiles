@@ -16,7 +16,7 @@ code must stay writable (`tests/after_edit.rs`).
   ignored folders and ran a session out of memory.
 - A crate that does not build or a file a linter cannot read is reported as not judged and leaves both sides of the
   comparison, since partial output reads as clean and problems that vanish that way would pay for new ones.
-- Rust checkouts sit in the cache home, since Cargo obeys configs in every parent folder and other accounts can
+- Commit checkouts sit in the cache home, since linters walk every parent folder for configs and other accounts can
   write to the shared temp folder.
 - Ignored files other than installed packages are left out when Rust changed, since HEAD's build script would write
   through the link into the live checkout.

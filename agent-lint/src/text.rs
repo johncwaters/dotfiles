@@ -1,5 +1,10 @@
+use nix::fcntl::OFlag;
 use std::borrow::Cow;
+use std::fs::OpenOptions;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 
 pub fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
@@ -48,7 +53,10 @@ impl<'text> Lines<'text> {
 
 pub fn plain_text(text: &str) -> Cow<'_, str> {
     let without_mark = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if without_mark.contains("\r\n") { Cow::Owned(without_mark.replace("\r\n", "\n")) } else { Cow::Borrowed(without_mark) }
+    if !without_mark.contains('\r') {
+        return Cow::Borrowed(without_mark);
+    }
+    Cow::Owned(without_mark.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
 pub fn floor_boundary(text: &str, offset: usize) -> usize {
@@ -75,4 +83,14 @@ pub fn fingerprint_of(text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     hasher.finish()
+}
+
+pub fn read_regular_file(path: &Path, max_bytes: usize) -> Option<String> {
+    let file = OpenOptions::new().read(true).custom_flags(OFlag::O_NONBLOCK.bits()).open(path).ok()?;
+    if !file.metadata().is_ok_and(|found| found.is_file()) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let size = file.take(max_bytes as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (size <= max_bytes).then(|| String::from_utf8_lossy(&bytes).into_owned())
 }

@@ -2,7 +2,7 @@ use super::commands::command_at_a_write;
 use super::workspace::{Side, Workspace, linted_path};
 use super::{LintedFile, Linter};
 use crate::memory::{lent, with_a_processor_limit_for_children};
-use nix::sys::signal::{Signal, kill};
+use crate::repository_lint::engine::kill_with_descendants;
 use nix::unistd::Pid;
 use std::fs::File;
 use std::process::{Child, Stdio};
@@ -15,7 +15,7 @@ const MAX_PROCESSOR_SECONDS: u64 = 10;
 
 pub struct Runs {
     linters: Vec<Linter>,
-    still_running: Arc<Mutex<Vec<Pid>>>,
+    still_running: Arc<Mutex<Vec<(Linter, Pid)>>>,
     are_all_done: Receiver<()>,
     started_at: Instant,
 }
@@ -37,18 +37,27 @@ fn process_id_of(child: &Child) -> Option<Pid> {
     i32::try_from(child.id()).ok().map(Pid::from_raw)
 }
 
+fn kill_remaining(still_running: &Mutex<Vec<(Linter, Pid)>>) -> Vec<Linter> {
+    let remaining: Vec<(Linter, Pid)> = std::mem::take(&mut *still_running.lock().unwrap_or_else(PoisonError::into_inner));
+    for (_, process_id) in &remaining {
+        kill_with_descendants(process_id.as_raw());
+    }
+    remaining.into_iter().map(|(linter, _)| linter).collect()
+}
+
 impl Runs {
     pub fn start(workspace: &Workspace, files: &[LintedFile]) -> Option<Self> {
         let started_at = Instant::now();
         let (linters, children): (Vec<Linter>, Vec<Child>) = Linter::ALL.into_iter().filter_map(|linter| Some((linter, started_linter(linter, workspace, files)?))).unzip();
-        let still_running = Arc::new(Mutex::new(children.iter().filter_map(process_id_of).collect::<Vec<Pid>>()));
+        let running_pairs: Vec<(Linter, Pid)> = linters.iter().zip(&children).filter_map(|(linter, child)| Some((*linter, process_id_of(child)?))).collect();
+        let still_running = Arc::new(Mutex::new(running_pairs));
         let watched_processes = Arc::clone(&still_running);
         let (all_done, are_all_done) = sync_channel(1);
         let watched = std::thread::Builder::new().spawn(move || {
             for mut child in children {
                 let ended = process_id_of(&child);
                 child.wait().ok()?;
-                watched_processes.lock().unwrap_or_else(PoisonError::into_inner).retain(|process_id| Some(*process_id) != ended);
+                watched_processes.lock().unwrap_or_else(PoisonError::into_inner).retain(|(_, process_id)| Some(*process_id) != ended);
             }
             all_done.send(()).ok()
         });
@@ -56,11 +65,13 @@ impl Runs {
     }
 
     pub fn finished(self, workspace: &Workspace) -> Vec<(Linter, String)> {
-        if self.are_all_done.recv_timeout(ANSWER_DEADLINE.saturating_sub(self.started_at.elapsed())).is_err() {
-            for process_id in self.still_running.lock().unwrap_or_else(PoisonError::into_inner).iter() {
-                kill(*process_id, Signal::SIGKILL).unwrap_or_default();
-            }
-        }
-        self.linters.iter().filter_map(|linter| Some((*linter, workspace.output_of(*linter)?))).collect()
+        let timed_out = if self.are_all_done.recv_timeout(ANSWER_DEADLINE.saturating_sub(self.started_at.elapsed())).is_err() { kill_remaining(&self.still_running) } else { Vec::new() };
+        self.linters.iter().filter(|linter| !timed_out.contains(linter)).filter_map(|linter| Some((*linter, workspace.output_of(*linter)?))).collect()
+    }
+}
+
+impl Drop for Runs {
+    fn drop(&mut self) {
+        let _ = kill_remaining(&self.still_running);
     }
 }

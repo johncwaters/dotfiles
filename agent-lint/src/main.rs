@@ -25,7 +25,7 @@ use agent::Agent;
 use commit::Question;
 use judge::Refusal;
 use serde_json::{Value, json};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -34,6 +34,7 @@ const USAGE: &str = "usage: agent-lint hook <pre-edit|post-edit> --agent=<claude
        agent-lint check-rules <folder>
        agent-lint rules --json | tools --json | self-test [--linters] | doctor | version";
 const COULD_NOT_RUN: u8 = 2;
+const MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 
 fn printed_with(exit_code: ExitCode, text: &str) -> ExitCode {
     if writeln!(std::io::stdout(), "{text}").is_err() {
@@ -59,8 +60,14 @@ fn words_after(agent: Agent, payload: &Value) -> Option<Value> {
     agent.words_after_an_edit(payload, &joined_texts(judge::refused_edits(&agent.edited_files(payload), rules::ALL)))
 }
 
+fn read_hook_payload() -> Option<String> {
+    let mut bytes = Vec::new();
+    let size = std::io::stdin().take(MAX_PAYLOAD_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (size <= MAX_PAYLOAD_BYTES).then(|| String::from_utf8(bytes).ok())?
+}
+
 fn answer_hook(agent_flag: &str, answer_to: fn(Agent, &Value) -> Option<Value>) -> ExitCode {
-    let (Some(agent), Ok(payload_text)) = (Agent::from_flag(agent_flag), std::io::read_to_string(std::io::stdin())) else {
+    let (Some(agent), Some(payload_text)) = (Agent::from_flag(agent_flag), read_hook_payload()) else {
         return ExitCode::SUCCESS;
     };
     let Ok(Some(answer)) = std::panic::catch_unwind(|| answer_to(agent, &serde_json::from_str(&payload_text).ok()?)) else {

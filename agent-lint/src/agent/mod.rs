@@ -5,10 +5,15 @@ mod patch;
 
 use crate::judge::{FileChange, MAX_JUDGED_BYTES, Replaced};
 use crate::repository_lint::after_edit::EditedFile;
+use nix::fcntl::OFlag;
 use serde_json::{Value, json};
-use std::fs::File;
+use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+
+const MAX_REPLAY_WORK_BYTES: usize = 16 * MAX_JUDGED_BYTES;
+const MAX_UNMATCHED_PARTS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agent {
@@ -33,7 +38,7 @@ pub enum Baseline {
 }
 
 fn with_plain_line_ends(text: &str) -> String {
-    text.replace("\r\n", "\n")
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 impl Replacement {
@@ -120,11 +125,19 @@ pub fn path_under(working_directory: Option<&str>, file_path: &str) -> String {
 }
 
 pub fn read_baseline(file_path: &str) -> Baseline {
+    let opened = OpenOptions::new().read(true).custom_flags(OFlag::O_NONBLOCK.bits()).open(file_path);
+    let file = match opened {
+        Ok(file) => file,
+        Err(failure) if failure.kind() == ErrorKind::NotFound => return Baseline::Missing,
+        Err(_) => return Baseline::Unreadable,
+    };
+    if !file.metadata().is_ok_and(|found| found.is_file()) {
+        return Baseline::Unreadable;
+    }
     let mut bytes = Vec::new();
-    match File::open(file_path).and_then(|file| file.take(MAX_JUDGED_BYTES as u64 + 1).read_to_end(&mut bytes)) {
+    match file.take(MAX_JUDGED_BYTES as u64 + 1).read_to_end(&mut bytes) {
         Ok(size) if size > MAX_JUDGED_BYTES => Baseline::TooLarge,
         Ok(_) => Baseline::Text(with_plain_line_ends(&String::from_utf8_lossy(&bytes))),
-        Err(failure) if failure.kind() == ErrorKind::NotFound => Baseline::Missing,
         Err(_) => Baseline::Unreadable,
     }
 }
@@ -169,26 +182,50 @@ fn text_with_other_quotes<'text>(text: &'text str, wanted: &str) -> Option<&'tex
     Some(&text[start..end])
 }
 
+fn has_curly_quotes(text: &str) -> bool {
+    text.contains(['\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}'])
+}
+
+fn matched_target<'text>(text: &'text str, wanted: &'text str) -> Option<&'text str> {
+    if text.contains(wanted) {
+        return Some(wanted);
+    }
+    if !has_curly_quotes(text) && !has_curly_quotes(wanted) {
+        return None;
+    }
+    text_with_other_quotes(text, wanted)
+}
+
 fn replayed(baseline: &str, replacements: &[Replacement]) -> Replay {
     let mut text = baseline.to_owned();
+    let mut work_bytes = 0usize;
     for replacement in replacements {
+        let step_cost = text.len().max(replacement.old.len()).max(replacement.new.len()).max(1024);
+        work_bytes = work_bytes.saturating_add(step_cost);
+        if work_bytes > MAX_REPLAY_WORK_BYTES {
+            return Replay::TooLarge;
+        }
         if replacement.old.is_empty() && text.is_empty() {
+            if replacement.new.len() > MAX_JUDGED_BYTES {
+                return Replay::TooLarge;
+            }
             text.clone_from(&replacement.new);
             continue;
         }
         if replacement.old.is_empty() {
             return Replay::Unmatched;
         }
-        let found = if text.contains(&replacement.old) { Some(replacement.old.as_str()) } else { text_with_other_quotes(&text, &replacement.old) };
-        let Some(old) = found else {
+        let Some(old) = matched_target(&text, &replacement.old) else {
             if replacement.is_every_occurrence {
                 continue;
             }
             return Replay::Unmatched;
         };
         let limit = if replacement.is_every_occurrence { usize::MAX } else { 1 };
-        let supplied_size = text.matches(old).take(limit).count().saturating_mul(replacement.new.len());
-        if supplied_size > MAX_JUDGED_BYTES {
+        let count = text.matches(old).take(limit).count();
+        let next_len = text.len().saturating_sub(count.saturating_mul(old.len())).saturating_add(count.saturating_mul(replacement.new.len()));
+        work_bytes = work_bytes.saturating_add(next_len.saturating_sub(step_cost));
+        if next_len > MAX_JUDGED_BYTES || work_bytes > MAX_REPLAY_WORK_BYTES {
             return Replay::TooLarge;
         }
         text = text.replacen(old, &replacement.new, limit);
@@ -209,6 +246,10 @@ pub fn edited(file_path: String, replacements: Vec<Replacement>) -> Option<FileC
         Replay::Text(after) if is_known && !(baseline.is_empty() && after.is_empty()) => return Some(FileChange { supplied, ..FileChange::whole(file_path, baseline, after) }),
         Replay::TooLarge => return None,
         Replay::Text(_) | Replay::Unmatched => {}
+    }
+    let parts_bytes: usize = replacements.iter().map(|replacement| replacement.old.len().saturating_add(replacement.new.len())).sum();
+    if replacements.len() > MAX_UNMATCHED_PARTS || parts_bytes > MAX_JUDGED_BYTES {
+        return None;
     }
     let whole_content = if baseline.is_empty() { first_new } else { baseline };
     let parts = replacements.into_iter().map(|replacement| Replaced { before: replacement.old, after: replacement.new }).collect();
