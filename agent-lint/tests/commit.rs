@@ -63,17 +63,20 @@ fn a_comment_moved_to_another_file_passes_and_one_put_in_the_place_of_another_is
 }
 
 #[test]
-fn a_file_that_costs_too_much_to_read_is_named_and_the_others_are_still_judged() {
+fn a_file_that_costs_too_much_to_read_stops_the_commit_that_adds_it_and_not_the_one_that_mends_it() {
     let repository = empty_repository("costly");
     let base_tree = tree_of(&repository, &[("deck.ts", "start();\n")]);
     let tangled = "a<".repeat(500_000);
     let unending = format!("\"\"\"{}", "\\a".repeat(500_000));
     let head_tree = tree_of(&repository, &[("deck.ts", BRANCH), ("tangled.ts", &tangled), ("unending.kt", &unending)]);
-    let refused = judged(&repository, &base_tree, &head_tree);
-    assert_eq!(refused.status.code(), Some(1), "{}", String::from_utf8_lossy(&refused.stderr));
+    let stopped = judged(&repository, &base_tree, &head_tree);
+    assert_eq!(stopped.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&stopped.stderr).trim(), "ERROR: agent-lint could not judge this commit: tangled.ts: it cannot be parsed: it is broken, or takes too much time or memory");
+    let mended_tree = tree_of(&repository, &[("deck.ts", BRANCH), ("tangled.ts", "start();\n"), ("unending.kt", &unending)]);
+    let refused = judged(&repository, &head_tree, &mended_tree);
+    assert_eq!(refused.status.code(), Some(0), "{}", String::from_utf8_lossy(&refused.stderr));
     let verdict: Value = serde_json::from_slice(&refused.stdout).unwrap();
-    assert_eq!(verdict["refusals"][0]["files"], serde_json::json!(["deck.ts"]));
-    assert_eq!(verdict["unjudged"], serde_json::json!(["tangled.ts: it cannot be parsed: it is broken, or takes too much time or memory"]));
+    assert_eq!(verdict["unjudged"], serde_json::json!(["tangled.ts: its earlier version cannot be parsed, so nothing shows what this change adds"]));
 }
 
 #[test]

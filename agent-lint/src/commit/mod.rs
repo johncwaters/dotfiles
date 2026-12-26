@@ -2,7 +2,7 @@ mod moves;
 mod trees;
 
 use crate::build::SOURCE_HASH;
-use crate::judge::{IS_TOO_LARGE, Losses, Refusal, refused_commit};
+use crate::judge::{IS_TOO_LARGE, IS_UNREADABLE, Losses, Refusal, refused_commit};
 use crate::language::may_be_judged;
 use crate::rules;
 use moves::without_moved_lines;
@@ -36,6 +36,7 @@ pub fn verdict(repository: &Path, base_tree: &str, head_tree: &str) -> Result<Ve
         match judged {
             Ok(found) => growths.extend(found),
             Err(IS_TOO_LARGE) if !may_be_judged(&changed.file_path) => {}
+            Err(IS_UNREADABLE) => return Err(format!("{}: {IS_UNREADABLE}", changed.file_path)),
             Err(reason) => unjudged.push(format!("{}: {reason}", changed.file_path)),
         }
     }

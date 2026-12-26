@@ -11,7 +11,8 @@ const MAX_SHOWN_CHARACTERS: usize = 100;
 pub const MAX_JUDGED_BYTES: usize = 1024 * 1024;
 const MAX_NAMED_FILES: usize = 3;
 pub const IS_TOO_LARGE: &str = "it is larger than 1 MiB";
-const IS_UNREADABLE: &str = "it cannot be parsed: it is broken, or takes too much time or memory";
+pub const IS_UNREADABLE: &str = "it cannot be parsed: it is broken, or takes too much time or memory";
+const WAS_UNREADABLE: &str = "its earlier version cannot be parsed, so nothing shows what this change adds";
 
 pub struct Replaced {
     pub before: String,
@@ -95,7 +96,7 @@ impl FileChange {
             if has_nothing_to_compare {
                 return Ok(Vec::new());
             }
-            let before = reader.findings_by_rule(&part.before, rules).ok_or(IS_UNREADABLE)?;
+            let before = reader.findings_by_rule(&part.before, rules).ok_or(WAS_UNREADABLE)?;
             for ((rule, growth), (found_before, found_after)) in rules.iter().zip(&mut growths).zip(before.iter().zip(&after)) {
                 growth.absorb(Growth::between(found_before, found_after, rule.counting));
             }

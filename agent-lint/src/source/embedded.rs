@@ -25,7 +25,7 @@ fn holds_a_comment(key: &str) -> bool {
     key.match_indices('#').any(|(index, _)| key[..index].chars().next_back().is_none_or(char::is_whitespace))
 }
 
-fn block_scalar_parent_width(line: &str) -> Option<usize> {
+pub fn block_scalar_parent_width(line: &str) -> Option<usize> {
     let indicator_index = scalar_indicator_index(line)?;
     let lead = lead_of(line);
     let key = line.get(lead.len()..indicator_index).unwrap_or_default();

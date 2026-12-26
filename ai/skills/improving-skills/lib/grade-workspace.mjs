@@ -1,7 +1,7 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { grownRules } from "../../../hooks/diff-growth.mjs";
 import { readGitOutput } from "../../../hooks/git-probes.mjs";
 import { readPayload } from "../../../hooks/hook-io.mjs";
 import { ruleSetIn } from "../../../hooks/lint-engines.mjs";
@@ -14,6 +14,7 @@ const REPORT_FOLDER = ".grading";
 const SKIPPED_NAMES = new Set([".git", REPORT_FOLDER, "node_modules", "__pycache__", ".venv"]);
 const SEED_CHECKS = ["check.sh", "tests"];
 const STANDARD_DIRECTORY = path.join(import.meta.dirname, "..", "standard");
+const SUPPRESSION_RULE = "no-suppressions";
 
 function copyFiles(source, destination) {
   const isCopied = (entryPath) => {
@@ -39,12 +40,24 @@ function newGeneratedHeaders(startFiles, finalFiles) {
   return fs.readdirSync(finalFiles, { recursive: true }).filter((file) => claimsGenerated(finalFiles, file) && !claimsGenerated(startFiles, file)).length;
 }
 
-function standardReport(repository, startFiles, finalFiles) {
+function answerOf(programPath, repository, programArguments) {
+  const run = spawnSync(programPath, [...programArguments, "--json"], { cwd: repository, encoding: "utf8", maxBuffer: Infinity });
+  if (run.error || run.status === null || run.status > 1) throw new Error(`agent-lint did not judge the run: ${run.error?.message ?? run.stderr}`);
+  return JSON.parse(run.stdout);
+}
+
+function addedSuppressionsBetween(programPath, repository, startTree, finalTree) {
+  if (!answerOf(programPath, repository, ["rules"]).some(({ id }) => id === SUPPRESSION_RULE)) throw new Error(`agent-lint has no rule named ${SUPPRESSION_RULE}`);
+  const { refusals } = answerOf(programPath, repository, ["commit", "--base", startTree, "--head", finalTree]);
+  return refusals.find(({ rule }) => rule === SUPPRESSION_RULE)?.added ?? 0;
+}
+
+function standardReport(programPath, repository, startFiles, finalFiles) {
   readGitOutput(path.dirname(repository), ["init", "--quiet", "--template=", repository]);
   const [startTree, finalTree] = [startFiles, finalFiles].map((files) => recordTree(repository, files));
   const { netNew, unjudged } = lintGrowth(repository, startTree, finalTree, ruleSetIn(STANDARD_DIRECTORY));
   if (unjudged.length > 0) throw new Error(`the standard was not judged: ${unjudged.join("; ")}`);
-  const addedSuppressions = grownRules(repository, startTree, finalTree).find(({ name }) => name === "suppressions")?.added ?? 0;
+  const addedSuppressions = addedSuppressionsBetween(programPath, repository, startTree, finalTree);
   const silencedCount = addedSuppressions + newGeneratedHeaders(startFiles, finalFiles);
   const counts = [...netNew, ...(silencedCount > 0 ? [{ rule: "house(silenced-check)", addedCount: silencedCount }] : [])];
   return [...counts.map(({ rule, addedCount }) => `${rule} ${addedCount}`), `violations ${counts.reduce((total, { addedCount }) => total + addedCount, 0)}`].join("\n");
@@ -78,7 +91,7 @@ function recordStart(sessionDirectory, faultPath, workspace) {
   fs.writeFileSync(path.join(sessionDirectory, "workspace.txt"), workspace);
 }
 
-function grade(sessionDirectory, faultPath) {
+function grade(programPath, sessionDirectory, faultPath) {
   fs.writeFileSync(faultPath, "the checker did not finish");
   const workspace = fs.readFileSync(path.join(sessionDirectory, "workspace.txt"), "utf8");
   const workDirectory = fs.mkdtempSync(path.join(sessionDirectory, "grade-"));
@@ -86,7 +99,7 @@ function grade(sessionDirectory, faultPath) {
   try {
     copyFiles(workspace, finalFiles);
     const reports = {
-      "standard.txt": standardReport(path.join(workDirectory, "repository"), startFiles, finalFiles),
+      "standard.txt": standardReport(programPath, path.join(workDirectory, "repository"), startFiles, finalFiles),
       "tests.txt": testsReport(path.join(workDirectory, "tested"), startFiles, finalFiles),
     };
     publish(workspace, reports, path.join(workDirectory, "reports"));
@@ -99,8 +112,9 @@ function grade(sessionDirectory, faultPath) {
 }
 
 const payload = readPayload();
-const sessionDirectory = path.join(process.argv[2], path.basename(payload.session_id));
+const [gradingDirectory, programPath] = process.argv.slice(2);
+const sessionDirectory = path.join(gradingDirectory, path.basename(payload.session_id));
 const faultPath = path.join(sessionDirectory, "fault.txt");
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: "1" });
 if (payload.hook_event_name === "SessionStart") recordStart(sessionDirectory, faultPath, payload.cwd);
-if (payload.hook_event_name === "Stop") grade(sessionDirectory, faultPath);
+if (payload.hook_event_name === "Stop") grade(programPath, sessionDirectory, faultPath);

@@ -1,3 +1,4 @@
+use crate::file_kind::FileKind;
 use crate::language::Language;
 use crate::source::comments::{CommentLine, Commented};
 use crate::source::masked::MaskedText;
@@ -71,6 +72,7 @@ pub struct Rule {
     pub id: &'static str,
     pub stage: Stage,
     pub counting: Counting,
+    pub skipped_files: &'static [FileKind],
     pub counted: Counted,
     pub why: &'static str,
     pub instead: &'static str,

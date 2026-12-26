@@ -37,12 +37,12 @@ const deniedScenarios = [
 
 for (const { name, filePath, content, sample, count = 1 } of deniedScenarios) {
   test(`${name} is refused`, () => {
-    const hookProcess = runGrowthRule("No-timer guard", writePayload(`/nonexistent/${filePath}`, content));
+    const hookProcess = runGrowthRule("ERROR: no-timers", writePayload(`/nonexistent/${filePath}`, content));
     const decision = JSON.parse(hookProcess.stdout).hookSpecificOutput;
     assert.equal(decision.permissionDecision, "deny");
-    assert.match(decision.permissionDecisionReason, new RegExp(`adds ${count} net-new timer`));
+    assert.match(decision.permissionDecisionReason, new RegExp(`it adds ${count} timer`));
     assert.ok(decision.permissionDecisionReason.includes(sample), decision.permissionDecisionReason);
-    assert.match(decision.permissionDecisionReason, /Fix: await the event itself/);
+    assert.match(decision.permissionDecisionReason, /Instead: await the event itself/);
   });
 }
 
@@ -65,7 +65,7 @@ const allowedWrites = [
 
 for (const { name, filePath, content } of allowedWrites) {
   test(`${name} passes`, () => {
-    const hookProcess = runGrowthRule("No-timer guard", writePayload(`/nonexistent/${filePath}`, content));
+    const hookProcess = runGrowthRule("ERROR: no-timers", writePayload(`/nonexistent/${filePath}`, content));
     assert.equal(hookProcess.stdout, "");
     assert.equal(hookProcess.status, 0);
   });
@@ -75,7 +75,7 @@ test("an edit to a test file with existing sleeps passes when it adds none", () 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "block-fixed-sleep-"));
   const filePath = path.join(directory, "flow.test.ts");
   fs.writeFileSync(filePath, `${sleep}\n${assertion}\nconst label = "hi";\n`);
-  const hookProcess = runGrowthRule("No-timer guard", {
+  const hookProcess = runGrowthRule("ERROR: no-timers", {
     tool_name: "Edit",
     tool_input: { file_path: filePath, old_string: 'const label = "hi";', new_string: 'const label = "hello";' },
   });

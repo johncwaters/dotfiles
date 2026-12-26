@@ -6,13 +6,12 @@ function writePayload(fileName, content) {
   return { tool_name: "Write", tool_input: { file_path: `/nonexistent/${fileName}`, content } };
 }
 
-function decisionOf(payload, agentArguments = []) {
-  const hookProcess = runGrowthRule("Suppression guard", payload, {}, process.cwd(), agentArguments);
+function decisionOf(payload) {
+  const hookProcess = runGrowthRule("ERROR: no-suppressions", payload);
   assert.equal(hookProcess.status, 0);
   if (!hookProcess.stdout) return { decision: "allow", reason: "" };
-  const output = JSON.parse(hookProcess.stdout);
-  if (output.decision) return output;
-  return { decision: output.hookSpecificOutput.permissionDecision, reason: output.hookSpecificOutput.permissionDecisionReason };
+  const { permissionDecision, permissionDecisionReason } = JSON.parse(hookProcess.stdout).hookSpecificOutput;
+  return { decision: permissionDecision, reason: permissionDecisionReason };
 }
 
 test("net-new lint, type and test suppressions are denied in every language the comment scanner reads", () => {
@@ -45,7 +44,7 @@ test("net-new lint, type and test suppressions are denied in every language the 
   for (const [fileName, content] of silencedWrites) {
     const { decision, reason } = decisionOf(writePayload(fileName, content));
     assert.equal(decision, "deny", content);
-    assert.match(reason, /Suppression guard/);
+    assert.match(reason, /^ERROR: no-suppressions refused this write/);
   }
 });
 
@@ -72,13 +71,4 @@ test("suppressions inside strings or already in the file pass", () => {
   assert.equal(decisionOf(keptSuppression).decision, "allow");
   const secondDirectiveOnSameLine = { ...keptSuppression, tool_input: { ...keptSuppression.tool_input, new_string: "parse(b); // @ts-ignore eslint-disable-line" } };
   assert.equal(decisionOf(secondDirectiveOnSameLine).decision, "deny");
-});
-
-test("an agy edit in chunks adding a suppression is denied in agy's reply shape", () => {
-  const agyEdit = {
-    hookEventName: "PreToolUse",
-    conversationId: "agy-conversation",
-    toolCall: { name: "replace_file_content", args: { TargetFile: "/nonexistent/parse.ts", ReplacementChunks: [{ TargetContent: "parse();", ReplacementContent: "// @ts-nocheck" }] } },
-  };
-  assert.equal(decisionOf(agyEdit, ["--agent=agy"]).decision, "deny");
 });

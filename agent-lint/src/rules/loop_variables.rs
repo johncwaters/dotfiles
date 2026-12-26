@@ -7,6 +7,7 @@ pub const LOOP_VARIABLES: Rule = Rule {
     id: "no-loop-variable-overwrite",
     stage: Stage::Write,
     counting: Counting::NetGrowth,
+    skipped_files: &[],
     counted: Counted { one: "overwritten loop variable", many: "overwritten loop variables" },
     why: "the loop owns that name, so a body that changes it hides which item a line works on or how often the loop runs",
     instead: "give the new value its own name, or iterate the right items",

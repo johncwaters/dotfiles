@@ -64,6 +64,13 @@ convergesMoreThanTheAiTopic() {
   [[ "$1" != ai/test.sh ]] && grep -qF 'cp -R "$repoRoot/."' "$repoRoot/$1"
 }
 
+selectBehaviorSuiteWhenItNamesTheChange() {
+  local mentionedName
+  for mentionedName in "${mentionedNames[@]}"; do
+    ! suiteMentions ai/test/behavior.sh "$mentionedName" || selectedSuites[ai/test/behavior.sh]=1
+  done
+}
+
 selectReachedSuites() {
   local suite mentionedName
   while IFS= read -r suite; do
@@ -82,6 +89,7 @@ while IFS=$'\t' read -r changeStatus changedPath; do
 done
 ((${#mentionedNames[@]} > 0)) || selectEverySuite
 selectReachedSuites
+selectBehaviorSuiteWhenItNamesTheChange
 if [[ -n "${selectedSuites[ai/test.sh]:-}" ]]; then
   unset 'selectedSuites[ai/test/behavior.sh]'
 fi

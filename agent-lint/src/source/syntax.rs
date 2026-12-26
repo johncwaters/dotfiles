@@ -1,4 +1,5 @@
 use super::grammar_gaps::text_the_grammar_reads;
+use crate::file_kind::{FileKind, FileKinds};
 use crate::memory::peak_bytes;
 use crate::rule::Check;
 use std::num::NonZeroU16;
@@ -15,6 +16,7 @@ pub struct SyntaxTree<'source> {
     parent_indexes: Vec<usize>,
     field_ids: Vec<Option<NonZeroU16>>,
     grammar: &'source Grammar,
+    file_kinds: &'source FileKinds,
 }
 
 #[derive(Clone, Copy)]
@@ -58,18 +60,18 @@ fn parsed_before(deadline: Instant, text: &str, grammar: &Grammar) -> Option<Tre
 }
 
 impl<'source> SyntaxTree<'source> {
-    pub fn read<Answer>(text: &str, grammar: &Grammar, answer: impl for<'tree> FnOnce(&'tree SyntaxTree<'tree>) -> Answer) -> Option<Answer> {
+    pub fn read<Answer>(text: &str, grammar: &Grammar, file_kinds: &FileKinds, answer: impl for<'tree> FnOnce(&'tree SyntaxTree<'tree>) -> Answer) -> Option<Answer> {
         let deadline = Instant::now() + MAX_PARSE_TIME;
         let parsed = parsed_before(deadline, text, grammar)?;
-        let tree = SyntaxTree::walked(text, parsed.root_node(), grammar);
+        let tree = SyntaxTree::walked(text, parsed.root_node(), grammar, file_kinds);
         let Some(parsed_again) = text_the_grammar_reads(&tree).and_then(|readable| parsed_before(deadline, &readable, grammar)) else {
             return Some(answer(&tree));
         };
-        Some(answer(&SyntaxTree::walked(text, parsed_again.root_node(), grammar)))
+        Some(answer(&SyntaxTree::walked(text, parsed_again.root_node(), grammar, file_kinds)))
     }
 
-    fn walked(text: &'source str, root: Node<'source>, grammar: &'source Grammar) -> Self {
-        let mut tree = Self { text, nodes: Vec::new(), parent_indexes: Vec::new(), field_ids: Vec::new(), grammar };
+    fn walked(text: &'source str, root: Node<'source>, grammar: &'source Grammar, file_kinds: &'source FileKinds) -> Self {
+        let mut tree = Self { text, nodes: Vec::new(), parent_indexes: Vec::new(), field_ids: Vec::new(), grammar, file_kinds };
         let mut open_indexes = Vec::new();
         let mut cursor = root.walk();
         let mut has_more = true;
@@ -137,6 +139,10 @@ impl<'source> Place<'source> {
         self.tree.nodes[self.index]
     }
 
+    pub fn is_in_a_file_of(self, kind: FileKind) -> bool {
+        self.tree.file_kinds.include(kind)
+    }
+
     pub fn kind(self) -> &'source str {
         self.node().kind()
     }
@@ -151,6 +157,10 @@ impl<'source> Place<'source> {
 
     pub fn text(self) -> &'source str {
         &self.tree.text[self.node().byte_range()]
+    }
+
+    pub fn text_before(self) -> &'source str {
+        &self.tree.text[..self.start()]
     }
 
     pub fn parent(self) -> Option<Self> {
@@ -206,5 +216,5 @@ impl<'source> Place<'source> {
 }
 
 pub fn has_syntax_errors(text: &str, grammar: &Grammar) -> bool {
-    SyntaxTree::read(text, grammar, |tree| tree.is_broken()).unwrap_or(true)
+    SyntaxTree::read(text, grammar, &FileKinds::unnamed(), |tree| tree.is_broken()).unwrap_or(true)
 }

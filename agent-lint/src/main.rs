@@ -2,6 +2,7 @@ mod agent;
 mod build;
 mod commit;
 mod crash_log;
+mod file_kind;
 mod generated;
 mod growth;
 mod judge;

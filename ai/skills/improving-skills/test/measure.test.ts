@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { linterLocations } from "../lib/rules-run.ts";
+import { builtProgramPath, linterLocations } from "../lib/rules-run.ts";
 
 const SKILL_DIRECTORY = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "skill-measure-test-"));
@@ -202,10 +202,11 @@ test("the checker scores a run against the start it recorded, whatever the run d
   const workspace = path.join(sandbox, "workspace");
   const grading = path.join(sandbox, "grading");
   const faultPath = path.join(grading, "s1", "fault.txt");
+  const programPath = builtProgramPath();
   const git = (...args: string[]): string => execFileSync("git", args, { cwd: workspace, env, encoding: "utf8" });
   const inWorkspace = (file: string): string => path.join(workspace, file);
   const runChecker = (event: string, changedLocations: Record<string, string> = {}): void => {
-    const finished = spawnSync("node", [path.join(SKILL_DIRECTORY, "lib", "grade-workspace.mjs"), grading], { cwd: workspace, env: { ...env, ...linterLocations(), ...changedLocations }, input: JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: workspace }), encoding: "utf8" });
+    const finished = spawnSync("node", [path.join(SKILL_DIRECTORY, "lib", "grade-workspace.mjs"), grading, programPath], { cwd: workspace, env: { ...env, ...linterLocations(), ...changedLocations }, input: JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: workspace }), encoding: "utf8" });
     assert.equal(finished.status, 0, finished.stderr);
   };
   const reports = (): string[] => {

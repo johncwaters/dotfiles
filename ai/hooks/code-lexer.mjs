@@ -61,10 +61,6 @@ export function languageOf(filePath) {
   return LANGUAGE_BY_EXTENSION.get(path.extname(String(filePath)).toLowerCase()) ?? null;
 }
 
-export function isScriptPath(filePath) {
-  return languageOf(filePath) === SCRIPT;
-}
-
 function lineEndsByWord(text) {
   const endsByWord = new Map();
   for (const { 0: line, 1: word, index } of text.matchAll(/^[ \t]*([\w-]+)[ \t]*$/gm)) {
@@ -131,33 +127,14 @@ export function* nonCodeSpansOf(text, { codeToken, quotedToken, quote }) {
   }
 }
 
-export function maskNonCode(text, language, { quoteFill = "_", isKeepingComments = false } = {}) {
+export function maskNonCode(text, language) {
   const codeParts = [];
   let codeStart = 0;
   for (const { start, end, isComment } of nonCodeSpansOf(text, language)) {
-    if (isComment && isKeepingComments) continue;
-    codeParts.push(text.slice(codeStart, start), text.slice(start, end).replace(/[^\n]/g, isComment ? " " : quoteFill));
+    codeParts.push(text.slice(codeStart, start), text.slice(start, end).replace(/[^\n]/g, isComment ? " " : "_"));
     codeStart = end;
   }
   return [...codeParts, text.slice(codeStart)].join("");
-}
-
-export function codeLinesOf(text, language) {
-  const shownLines = text.split("\n");
-  return maskNonCode(text, language, { quoteFill: " " }).split("\n")
-    .map((code, index) => ({ line: shownLines[index], code }))
-    .filter(({ code }) => code.trim() !== "");
-}
-
-export function enclosingBracketIndexBefore(code, index, longestLookBack) {
-  let depth = 0;
-  for (let position = index - 1; position >= Math.max(0, index - longestLookBack); position--) {
-    if (")]}".includes(code[position])) depth++;
-    if (!"([{".includes(code[position])) continue;
-    if (depth === 0) return position;
-    depth--;
-  }
-  return -1;
 }
 
 export function shownLineAt(text, index) {

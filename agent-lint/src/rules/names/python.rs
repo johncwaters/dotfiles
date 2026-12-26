@@ -1,14 +1,45 @@
 use super::binding::{Binding, Holds};
+use super::number::is_plain_number;
+use crate::file_kind::FileKind;
 use crate::source::syntax::Place;
 
 const PARAMETER_LISTS: [&str; 2] = ["parameters", "lambda_parameters"];
 const MAX_TARGET_PARTS: usize = 32;
+const CONSTRUCTOR: &str = "__init__";
 const LOOPS: [&str; 2] = ["for_statement", "for_in_clause"];
+
+fn holds_a_plain_number(holder: Place) -> bool {
+    holder.field("right").or(holder.field("value")).is_some_and(|value| is_plain_number(value.text()))
+}
+
+fn is_in_a_derived_class(member: Place) -> bool {
+    let undecorated = member.parent().filter(|parent| parent.kind() == "decorated_definition").unwrap_or(member);
+    let class = undecorated.parent().and_then(Place::parent).filter(|owner| owner.kind() == "class_definition");
+    class.is_some_and(|owner| owner.field("superclasses").is_some())
+}
+
+fn is_read_by_a_tool(assignment: Place) -> bool {
+    let is_in_a_function = || std::iter::successors(assignment.parent(), |outer| outer.parent()).any(|outer| outer.kind() == "function_definition");
+    assignment.kind() == "assignment" && assignment.is_in_a_file_of(FileKind::ToolSettings) && !is_in_a_function()
+}
+
+fn is_named_by_its_caller(holder: Place) -> bool {
+    let Some(parent) = holder.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "expression_statement" => is_in_a_derived_class(parent),
+        "parameters" if holder.is_in_a_file_of(FileKind::Test) => true,
+        "parameters" => parent.parent().is_some_and(|method| method.field("name").is_some_and(|name| name.text() != CONSTRUCTOR) && is_in_a_derived_class(method)),
+        _ => false,
+    }
+}
 
 fn held_by(holder: Place) -> Holds {
     match holder.field("type").map(Place::text) {
         Some("bool") => Holds::Truth,
-        Some("int" | "float") => Holds::Number,
+        Some("int" | "float") if !is_read_by_a_tool(holder) => Holds::Number,
+        None if holds_a_plain_number(holder) && !is_read_by_a_tool(holder) && !is_named_by_its_caller(holder) => Holds::Number,
         _ => Holds::Anything,
     }
 }

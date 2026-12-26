@@ -16,6 +16,7 @@ pub const NO_COMMENTS: Rule = Rule {
     id: "no-comments",
     stage: Stage::Write,
     counting: Counting::EveryNewLine,
+    skipped_files: &[],
     counted: Counted { one: "comment line", many: "comment lines" },
     why: "a comment restates the code or goes stale beside it, and no tool checks that it is still true",
     instead: "delete it and let a name carry the reason, with test intent in the test's name; \

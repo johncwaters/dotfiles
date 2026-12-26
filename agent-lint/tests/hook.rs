@@ -140,6 +140,19 @@ fn the_program_caps_its_own_memory_before_it_reads_a_payload() {
 }
 
 #[test]
+fn a_duration_named_by_the_tool_or_the_caller_that_reads_it_passes_and_any_other_is_refused() {
+    let written = |file_name: &str, content: &str| claude_payload("Write", json!({ "file_path": format!("/nonexistent/{file_name}"), "content": content }));
+    let stand_in = "def fake_open(address, timeout=10):\n    return address\n";
+    for settings_file in ["gunicorn.conf.py", "settings/parts/mail.py", "settings_local.py", "hypercorn_config.py", "conf/production.py"] {
+        assert_silent_pass("claude", &written(settings_file, "timeout = 30\n"));
+        assert!(refusal_text("claude", &written(settings_file, stand_in)).contains("durations-name-their-unit"));
+    }
+    assert_silent_pass("claude", &written("tests/test_deck.py", stand_in));
+    assert!(refusal_text("claude", &written("tests/test_deck.py", "timeout = 30\n")).contains("durations-name-their-unit"));
+    assert!(refusal_text("claude", &written("deck.py", "timeout = 30\n")).contains("durations-name-their-unit"));
+}
+
+#[test]
 fn a_fragment_that_does_not_parse_is_still_refused_for_its_else() {
     let fragment = json!({ "file_path": "/nonexistent/deck.ts", "old_string": "start();", "new_string": "} else {" });
     assert!(refusal_text("claude", &claude_payload("Edit", fragment)).contains("it adds 1 else branch;"));

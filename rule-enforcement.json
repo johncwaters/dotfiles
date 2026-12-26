@@ -165,8 +165,9 @@
       "code_style_no_use_effect": {
         "kind": "check",
         "by": [
-          "ai/hooks/edit-judge.mjs",
-          "ai/hooks/diff-growth.mjs"
+          "agent-lint/src/rules/effect_hooks.rs",
+          "ai/skills/landing/lib/stamp.ts",
+          "ai/hooks/test/block-use-effect.test.mjs"
         ]
       },
       "code_style_comments": {
@@ -191,6 +192,10 @@
       "code_limits": {
         "kind": "check",
         "by": [
+          "agent-lint/src/rules/timers.rs",
+          "agent-lint/src/rules/loose_types.rs",
+          "agent-lint/src/rules/risky_rust.rs",
+          "agent-lint/src/rules/suppressions.rs",
           "ai/hooks/growth-rules.mjs",
           "ai/hooks/lint-growth.mjs",
           "ai/hooks/clippy-engine.mjs",
@@ -215,7 +220,7 @@
         "by": [
           "ai/hooks/validate-spec.mjs",
           "ai/hooks/guard-workflow.mjs",
-          "ai/hooks/edit-judge.mjs"
+          "agent-lint/src/rules/suppressions.rs"
         ]
       },
       "docs_must_be_enforceable": {

@@ -16,12 +16,14 @@ pub struct CodeLine {
 }
 
 pub struct MaskedText<'text> {
+    pub language: Language,
+    pub is_test_file: bool,
+    pub text: &'text str,
     pub code: String,
-    text: &'text str,
     spans: Vec<Span>,
 }
 
-fn masked(text: &str, spans: &[Span], string_fill: char) -> String {
+fn masked<'span>(text: &str, spans: impl IntoIterator<Item = &'span Span>, string_fill: char) -> String {
     let mut code = String::with_capacity(text.len());
     for span in spans {
         code.push_str(&text[code.len()..span.range.start]);
@@ -32,9 +34,17 @@ fn masked(text: &str, spans: &[Span], string_fill: char) -> String {
 }
 
 impl<'text> MaskedText<'text> {
-    pub fn read(text: &'text str, language: Language) -> Self {
-        let spans = if language == Language::Shell { shell::spans_in(text) } else { lexer::spans_in(text, language) };
-        Self { code: masked(text, &spans, '_'), text, spans }
+    pub fn of(text: &'text str, spans: Vec<Span>, language: Language, is_test_file: bool) -> Self {
+        Self { language, is_test_file, text, code: masked(text, &spans, '_'), spans }
+    }
+
+    pub fn read(text: &'text str, language: Language, is_test_file: bool) -> Self {
+        let spans = if language.is_shell() { shell::spans_in(text) } else { lexer::spans_in(text, language) };
+        Self::of(text, spans, language, is_test_file)
+    }
+
+    pub fn code_and_comments(&self) -> String {
+        masked(self.text, self.spans.iter().filter(|span| !span.is_comment), '_')
     }
 
     pub fn lines_with_code(&self) -> Vec<CodeLine> {

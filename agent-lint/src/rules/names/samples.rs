@@ -27,8 +27,16 @@ pub const BOOLEAN_REWRITES: &[Rewrite] = &[
 ];
 
 pub const DURATION_REWRITES: &[Rewrite] = &[
-    Rewrite { languages: &[TypeScript, Tsx], refused: "const timeout = 5000;", write: "const timeoutMs = 5000;" },
+    Rewrite { languages: &[TypeScript, Tsx], refused: "export const requestTimeout = 5000;", write: "export const requestTimeoutMs = 5000;" },
+    Rewrite { languages: &[TypeScript, Tsx], refused: "class Client {\n  private retryDelay = 5000;\n}", write: "class Client {\n  private retryDelayMs = 5000;\n}" },
+    Rewrite { languages: &[Python], refused: "RETRY_DELAY = 5", write: "RETRY_DELAY_SECONDS = 5" },
     Rewrite { languages: &[Python], refused: "def load(retry_delay: int = 5):\n    pass", write: "def load(retry_delay_seconds: int = 5):\n    pass" },
+    Rewrite {
+        languages: &[Python],
+        refused: "class Client(Base):\n    def __init__(self, timeout=5):\n        pass",
+        write: "class Client(Base):\n    def __init__(self, timeout_seconds=5):\n        pass",
+    },
+    Rewrite { languages: &[Python], refused: "ERROR_TOAST_DURATION = 5000", write: "ERROR_TOAST_DURATION_MS = 5000" },
     Rewrite { languages: &[Rust], refused: "const TIMEOUT: u64 = 30;", write: "const TIMEOUT_SECONDS: u64 = 30;" },
 ];
 
@@ -57,7 +65,9 @@ pub const ASSERTING: &[Passing] = &[
 ];
 
 pub const MEASURED: &[Passing] = &[
-    Passing { languages: &[TypeScript, Tsx], code: "export const maxDuration = 60;\nconst timeout = readTimeout();" },
-    Passing { languages: &[Python], code: "retry_delay_seconds = 5\ntimeout = 5" },
+    Passing { languages: &[TypeScript, Tsx], code: "export const maxDuration = 60;\nexport const streamTimeout = 5_000;\nconst timeout = readTimeout();" },
+    Passing { languages: &[Python], code: "retry_delay = read_delay()\n\nclass ExitCode(IntEnum):\n    TIMEOUT = 124\n\nEXIT_TIMEOUT = 124\nHTTP_504_GATEWAY_TIMEOUT = 504" },
+    Passing { languages: &[Python], code: "class Lock(BaseLock):\n    @override\n    def acquire(self, blocking=True, timeout=-1):\n        pass" },
+    Passing { languages: &[TypeScript, Tsx], code: "class Page extends Player {\n  duration = 60;\n}" },
     Passing { languages: &[Rust], code: "fn load(timeout_ms: u64, delay: Duration) {}" },
 ];

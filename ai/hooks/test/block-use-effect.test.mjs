@@ -28,7 +28,7 @@ const deniedScenarios = [
 
 for (const scenario of deniedScenarios) {
   test(scenario.name, () => {
-    const hookProcess = runGrowthRule("No-useEffect guard", scenario.payload);
+    const hookProcess = runGrowthRule("ERROR: no-effect-hooks", scenario.payload);
     const decision = JSON.parse(hookProcess.stdout).hookSpecificOutput;
     assert.equal(decision.permissionDecision, "deny");
     assert.ok(decision.permissionDecisionReason.includes(scenario.sample));
@@ -44,7 +44,7 @@ const allowedWrites = [
 
 for (const scenario of allowedWrites) {
   test(scenario.name, () => {
-    const hookProcess = runGrowthRule("No-useEffect guard", writePayload(scenario.extension, scenario.content));
+    const hookProcess = runGrowthRule("ERROR: no-effect-hooks", writePayload(scenario.extension, scenario.content));
     assert.equal(hookProcess.stdout, "");
     assert.equal(hookProcess.status, 0);
   });
@@ -54,7 +54,7 @@ test("an edit to a file with existing useEffect calls passes when it adds none",
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "block-use-effect-"));
   const filePath = path.join(directory, "component.tsx");
   fs.writeFileSync(filePath, `${effect}\nconst greeting = "hi";\n`);
-  const hookProcess = runGrowthRule("No-useEffect guard", {
+  const hookProcess = runGrowthRule("ERROR: no-effect-hooks", {
     tool_name: "Edit",
     tool_input: { file_path: filePath, old_string: 'const greeting = "hi";', new_string: 'const greeting = "hello";' },
   });

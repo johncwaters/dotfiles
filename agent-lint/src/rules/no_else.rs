@@ -10,6 +10,7 @@ pub const NO_ELSE: Rule = Rule {
     id: "no-else",
     stage: Stage::Write,
     counting: Counting::NetGrowth,
+    skipped_files: &[],
     counted: Counted { one: "else branch", many: "else branches" },
     why: "an else hides the happy path inside a branch",
     instead: "invert the condition and leave early, then write the work unindented; \

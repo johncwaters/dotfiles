@@ -11,6 +11,7 @@ pub const BUTTON_LABELS: Rule = Rule {
     id: "constant-button-labels",
     stage: Stage::Write,
     counting: Counting::NetGrowth,
+    skipped_files: &[],
     counted: Counted { one: "button whose label carries state", many: "buttons whose labels carry state" },
     why: "a label that turns into a progress word, a count, a spinner or another text hides what a press does and moves the button under the pointer",
     instead: "give the button one constant action label, disable it while it is busy, \

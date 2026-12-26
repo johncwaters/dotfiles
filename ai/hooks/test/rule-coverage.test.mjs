@@ -152,12 +152,12 @@ const situations = [
     allowed: [["a.go", "func run() { for { select { case <-done: return } } }"], ["a.py", "for turn, row in zip(itertools.count(), rows):\n    step(row)"]],
   },
   {
-    title: "No-any guard",
+    title: "ERROR: no-loose-types",
     denied: [["a.ts", "const deck = load() as unknown as Deck;"], ["a.js", "/** @type {any} */\nexport const deck = load();"], ["a.dart", "dynamic deck = load();"], ["a.dart", "void run(int size, {required dynamic deck}) {}"], ["a.dart", "final dynamic deck = load();"], ["a.dart", "void run(int size, dynamic deck) {}"]],
     allowed: [["a.ts", "const deck: unknown = load();\nconst help = 'as unknown as Deck';"], ["a.js", "/** @type {Deck} */\nexport const deck = load();"], ["a.dart", "Map<String, dynamic> row = load();"]],
   },
   {
-    title: "No-timer guard",
+    title: "ERROR: no-timers",
     denied: [["page.html", "<script>\nsetTimeout(start, 500);\n</script>"], ["a.test.ts", "cy.wait(500);"], ["a.kt", "Thread.sleep(500)"], ["a.swift", "Thread.sleep(forTimeInterval: 1)"],
       [".github/workflows/a.yml", "steps:\n  - run: sleep 5"],
       [".github/workflows/a.yml", "steps:\n  - name: Wait\n    run: \"make deck && sleep 5\""],
@@ -174,12 +174,12 @@ const situations = [
       ["a.test.ts", "cy.wait('@deck');"], ["page.html", "<pre>setTimeout(start, 500);</pre>"]],
   },
   {
-    title: "Suppression guard",
+    title: "ERROR: no-suppressions",
     denied: [["a.test.ts", "test.todo('ships');"], ["a.rs", "#[expect(dead_code)]\nfn run() {}"], ["a.rs", "#[cfg_attr(test, allow(dead_code))]\nfn run() {}"], ["a.rs", "#[test]\n#[ignore]\nfn runs() {}"], ["a_test.dart", "test('ships', run, skip: true);"], ["a.dart", "try { run(); } on StateError {}"], ["a.kt", "try { run() } catch (error: Exception) {}"], ["a.py", "with contextlib.suppress(Exception):\n    run()"]],
     allowed: [["a.py", "with contextlib.suppress(FileNotFoundError):\n    run()"], ["test_page.py", "def page(size: int, skip: int = 0) -> None:\n    pass"], ["a.ts", "const directive = '@ts-ignore';"]],
   },
   {
-    title: "Rust safety guard",
+    title: "ERROR: no-risky-rust",
     denied: [["a.rs", "let kept = ManuallyDrop::new(deck);"], ["a.rs", "let name: &'static str = title.leak();"]],
     allowed: [["a.rs", "let name = leak_report.title();"]],
   },

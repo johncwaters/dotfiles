@@ -6,7 +6,8 @@ const COMPARISONS: [&str; 10] = ["===", "!==", "==", "!=", "<", "<=", ">", ">=",
 const NAMED_FUNCTIONS: [&str; 5] = ["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "function_signature"];
 const SIGNATURES_WITHOUT_BODY: [&str; 4] = ["call_signature", "method_signature", "construct_signature", "abstract_method_signature"];
 const TYPES_THAT_DICTATE: [&str; 3] = ["function_type", "constructor_type", "function_signature"];
-const LITERALS: [&str; 3] = ["true", "false", "number"];
+const TRUTH_LITERALS: [&str; 2] = ["true", "false"];
+const NAMES_A_FRAMEWORK_READS: [&str; 2] = ["maxDuration", "streamTimeout"];
 const TEST_CALLS: [&str; 2] = ["test", "t.test"];
 
 fn is_plain_truth(value: Place) -> bool {
@@ -57,8 +58,13 @@ fn is_counting(declaration: Place) -> bool {
 
 fn declared<'source>(name: Place<'source>, declarator: Place<'source>) -> Option<Binding<'source>> {
     let declaration = declarator.parent()?;
-    let is_exported_literal = declaration.parent().is_some_and(|parent| parent.kind() == "export_statement") && declarator.field("value").is_some_and(|value| LITERALS.contains(&value.kind()));
-    let holds = if is_exported_literal { Holds::Anything } else { held_by(declarator) };
+    let is_exported = declaration.parent().is_some_and(|parent| parent.kind() == "export_statement");
+    let is_a_truth_literal = declarator.field("value").is_some_and(|value| TRUTH_LITERALS.contains(&value.kind()));
+    let holds = match held_by(declarator) {
+        Holds::Truth if is_exported && is_a_truth_literal => Holds::Anything,
+        Holds::Number if is_exported && NAMES_A_FRAMEWORK_READS.contains(&name.text()) => Holds::Anything,
+        written => written,
+    };
     Some(Binding::of(name.text()).holding(holds).counting(is_counting(declaration)))
 }
 
@@ -84,9 +90,19 @@ fn walked<'source>(name: Place<'source>, for_loop: Place<'source>) -> Option<Bin
     Some(Binding::of(name.text()).counting(keyword.kind() != "const"))
 }
 
-fn is_dictated_by_the_owner(member: Place) -> bool {
-    let is_in_an_object = member.parent().is_some_and(|owner| owner.kind() == "object");
-    is_in_an_object || member.children().any(|part| part.kind() == "override_modifier")
+fn has_a_base_class(member: Place) -> bool {
+    let class = member.parent().and_then(Place::parent);
+    class.is_some_and(|owner| owner.children().any(|part| part.kind() == "class_heritage"))
+}
+
+fn member<'source>(name: Place<'source>, holder: Place<'source>) -> Option<Binding<'source>> {
+    let is_in_an_object = holder.parent().is_some_and(|owner| owner.kind() == "object");
+    if is_in_an_object || holder.children().any(|part| part.kind() == "override_modifier") {
+        return None;
+    }
+    let is_a_plain_number = holder.field("value").is_some_and(|value| is_plain_number(value.text()));
+    let holds = if is_a_plain_number && !has_a_base_class(holder) { Holds::Number } else { Holds::Anything };
+    Some(Binding::of(name.text()).holding(holds))
 }
 
 pub fn binding_at(name: Place) -> Option<Binding> {
@@ -99,7 +115,7 @@ pub fn binding_at(name: Place) -> Option<Binding> {
         "arrow_function" if name.is_field("parameter") => (!is_test_context(name.text(), holder)).then_some(named),
         "catch_clause" if name.is_field("parameter") => Some(named),
         "for_in_statement" if name.is_field("left") => walked(name, holder),
-        "method_definition" | "public_field_definition" if name.is_field("name") => (!is_dictated_by_the_owner(holder)).then_some(named),
+        "method_definition" | "public_field_definition" if name.is_field("name") => member(name, holder),
         kind if NAMED_FUNCTIONS.contains(&kind) && name.is_field("name") => Some(named),
         _ => None,
     }

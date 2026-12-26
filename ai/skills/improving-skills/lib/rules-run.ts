@@ -57,14 +57,16 @@ export const linterLocations = (): Record<string, string> => ({
   PYTHONUSERBASE: execFileSync(pythonBin(), ["-m", "site", "--user-base"], { encoding: "utf8" }).trim(),
 });
 
+export const builtProgramPath = (): string => execFileSync("bash", [path.join(PROGRAM_DIRECTORY, "build.sh")], { encoding: "utf8" }).trim();
+
 const gradingDirectory = (bundleDirectory: string): string => path.join(bundleDirectory, "..", "grading");
 
 export function addRuleHooks(bundleDirectory: string): void {
   const locations = Object.entries(linterLocations()).map(([name, location]) => `${name}=${JSON.stringify(location)}`).join(" ");
   const hookRunning = (scriptPath: string, timeout: number, argument = ""): { hooks: object[] } => ({ hooks: [{ type: "command", command: `${locations} node ${JSON.stringify(scriptPath)} ${argument}`.trim(), timeout }] });
   const editHook = (scriptName: string): object => ({ matcher: "Write|Edit|MultiEdit", ...hookRunning(path.join(bundleDirectory, "hooks", scriptName), 30) });
-  const checkerHook = hookRunning(CHECKER_PATH, CHECKER_SECONDS, JSON.stringify(gradingDirectory(bundleDirectory)));
-  const programPath = execFileSync("bash", [path.join(PROGRAM_DIRECTORY, "build.sh")], { encoding: "utf8" }).trim();
+  const programPath = builtProgramPath();
+  const checkerHook = hookRunning(CHECKER_PATH, CHECKER_SECONDS, `${JSON.stringify(gradingDirectory(bundleDirectory))} ${JSON.stringify(programPath)}`);
   const programHook = { matcher: "Write|Edit|MultiEdit", hooks: [{ type: "command", command: `${JSON.stringify(programPath)} hook pre-edit --agent=claude`, timeout: 5 }] };
   const hooks = { SessionStart: [checkerHook], PreToolUse: [programHook, editHook("edit-judge.mjs")], PostToolUse: [editHook("note-lint.mjs")], Stop: [checkerHook] };
   fs.writeFileSync(path.join(bundleDirectory, "hooks", "hooks.json"), JSON.stringify({ hooks }));

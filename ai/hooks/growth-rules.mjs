@@ -1,11 +1,9 @@
 import { dartButtonsIn, dartSyntaxFor, scanDartButtonLines, scanDartLimitLines, scanDartNameLines, scanDartNestingLines } from "./dart-scanner.mjs";
 import { judgedCodeOf, judgedPathOf } from "./judged-code.mjs";
 import { functionSizeSyntaxFor, scanExcessFunctionLines } from "./lint-engines.mjs";
-import { effectHookSyntaxFor, endlessLoopSyntaxFor, looseTypeSyntaxFor, riskyRustSyntaxFor, scanLooseTypeLines, scanPatternLines } from "./pattern-scanner.mjs";
+import { endlessLoopSyntaxFor, scanPatternLines } from "./pattern-scanner.mjs";
 import { fileSizeSyntaxFor, scanExcessFileLines } from "./size-scanner.mjs";
-import { scanSuppressionLines, suppressionSyntaxFor } from "./suppression-scanner.mjs";
 import { nestingSyntaxFor, scanNestingLines } from "./syntax-scanner.mjs";
-import { scanTimerLines, timerSyntaxFor } from "./timer-scanner.mjs";
 
 function shownSample(sample) {
   return sample.trim().slice(0, 100);
@@ -25,17 +23,6 @@ function coveringDart(rule, scanDartLines) {
 
 export const GROWTH_RULES = [
   {
-    name: "useEffect",
-    title: "No-useEffect guard",
-    syntaxFor: effectHookSyntaxFor,
-    scanLines: scanPatternLines,
-    why: (addedCount) => `it adds ${addedCount} net-new effect hook call(s)`,
-    fixLines: [
-      "Fix: compute derived values during render (useMemo only if measured slow); run side effects in the event handler that causes them; fetch through the app's data layer or loader; subscribe to external stores with useSyncExternalStore; reset state with a key.",
-      "Existing calls are not counted; there is no escape comment.",
-    ],
-  },
-  {
     name: "buttonLabels",
     title: "Button-label guard",
     syntaxFor: dartSyntaxFor,
@@ -49,29 +36,6 @@ export const GROWTH_RULES = [
     ],
   },
   {
-    name: "timers",
-    title: "No-timer guard",
-    syntaxFor: timerSyntaxFor,
-    scanLines: scanTimerLines,
-    why: (addedCount) => `it adds ${addedCount} net-new timer(s), constant sleep(s), or loop(s) that read the clock, which guess when something happens and break when the guess is wrong`,
-    fixLines: [
-      "Fix: await the event itself: the promise the operation returns, an emitted event, a file watch, transitionend, a process exit, or in a test a recorded call resolving a deferred.",
-      "To bound an outside call, pass it a deadline: AbortSignal.timeout, a client's timeout option, asyncio.timeout, or timeout(1). To retry one, cap the attempts and await a length the other side or a backoff sets.",
-      "A schedule nothing emits, such as a heartbeat, belongs to the platform's scheduler; with none, stop and report it. Existing timers are not counted.",
-    ],
-  },
-  {
-    name: "suppressions",
-    title: "Suppression guard",
-    syntaxFor: suppressionSyntaxFor,
-    scanLines: scanSuppressionLines,
-    why: (addedCount) => `it adds ${addedCount} net-new check suppression(s), empty catch handler(s), or focused or skipped test(s)`,
-    fixLines: [
-      "Fix: find the root cause of the lint, type, or test failure and fix it instead of silencing the check; handle, report, or rethrow a caught error.",
-      "Blocked by a real upstream bug: change how the code uses the dependency, or stop and report the issue; no link or reason excuses a suppression.",
-    ],
-  },
-  {
     name: "vagueNames",
     title: "Naming guard",
     syntaxFor: dartSyntaxFor,
@@ -81,16 +45,6 @@ export const GROWTH_RULES = [
       "Fix: name what the value is in domain words (remainingRetryBudget, parsedInvoice); i and j pass only as for-loop counters, _ passes as a discard and $ as a framework handle.",
       "Write words out (error, previousEntry, request); start a boolean with is, has, can, or should (isSettled); end a duration in its unit (timeoutMs, delay_seconds).",
       "Destructured names pass, since they mirror the source's own field names.",
-    ],
-  },
-  {
-    name: "looseTypes",
-    title: "No-any guard",
-    syntaxFor: looseTypeSyntaxFor,
-    scanLines: scanLooseTypeLines,
-    why: (addedCount) => `it adds ${addedCount} net-new any type(s) or double cast(s) through unknown, which switch the type checker off for every value they touch`,
-    fixLines: [
-      "Fix: write the real type, a generic parameter, or a Protocol; for a value from outside, take unknown (object in Python) and narrow it with a check or a schema.",
     ],
   },
   coveringDart({
@@ -112,16 +66,6 @@ export const GROWTH_RULES = [
     why: (addedCount) => `it adds ${addedCount} net-new loop(s) with no end condition`,
     fixLines: [
       "Fix: iterate the collection, stream, or async iterator that feeds the loop, put the real end condition in the header, or cap the attempts.",
-    ],
-  },
-  {
-    name: "riskyRust",
-    title: "Rust safety guard",
-    syntaxFor: riskyRustSyntaxFor,
-    scanLines: scanPatternLines,
-    why: (addedCount) => `it adds ${addedCount} net-new unsafe block(s), macro definition(s), unbounded channel(s), or deliberate leak(s)`,
-    fixLines: [
-      "Fix: use the safe API or a maintained crate that wraps it; write a function or a generic instead of macro_rules!; give the channel a capacity; let ownership drop the value.",
     ],
   },
   {

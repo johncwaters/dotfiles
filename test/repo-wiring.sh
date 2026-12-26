@@ -603,6 +603,8 @@ for installerChange in "A ai/skills/landing/new.ts" "D ai/skills/landing/SKILL.m
   check "$installerChange runs the sandboxed installs" \
     grep -qx ai/test.sh <<< "$(suitesReachedBy M ai/skills/landing/SKILL.md "${installerChange% *}" "${installerChange#* }")"
 done
+check "a coding rule edit runs the hook tests that prove the rule" \
+  grep -qx ai/test/behavior.sh <<< "$(suitesReachedBy M agent-lint/src/rules/timers.rs)"
 check "a glimmervoid settings change reaches devbox, which reads them" \
   grep -qx devbox/test.sh <<< "$(suitesReachedBy M glimmervoid/settings.json)"
 

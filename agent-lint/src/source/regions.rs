@@ -1,5 +1,6 @@
 use super::syntax::SyntaxTree;
-use super::{embedded, lexer, markup, notebook};
+use super::{embedded, lexer, markup, notebook, workflow_steps};
+use crate::file_kind::FileKinds;
 use crate::generated::has_generated_header;
 use crate::language::{Language, extension_of};
 use std::borrow::Cow;
@@ -28,8 +29,16 @@ fn is_submission_template(file_path: &str) -> bool {
 fn quoted_markup_in(script: &str, language: Language) -> Option<Region<'static>> {
     let may_build_buttons = script.contains('<') && BUTTON_SPELLINGS.iter().any(|spelling| script.contains(spelling));
     let grammar = language.grammar().filter(|_| may_build_buttons)?;
-    let quoted_ranges = SyntaxTree::read(script, &grammar, |tree| tree.outermost_ranges_of(&QUOTED_KINDS))?;
+    let quoted_ranges = SyntaxTree::read(script, &grammar, &FileKinds::unnamed(), |tree| tree.outermost_ranges_of(&QUOTED_KINDS))?;
     Some(Region { language: Language::QuotedMarkup, text: Cow::Owned(markup::only(script, &quoted_ranges)) })
+}
+
+fn regions_inside(text: &str, file_language: Language) -> Vec<Region<'static>> {
+    match file_language {
+        Language::Php => page_markup_regions(text),
+        Language::Yaml => workflow_steps::commands_in(text).into_iter().map(|command| Region { language: Language::WorkflowStep, text: Cow::Owned(command) }).collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn page_markup_regions(text: &str) -> Vec<Region<'static>> {
@@ -76,7 +85,6 @@ impl Host {
             return notebook::code_in(text).map(|code| vec![Region { language: Language::Notebook, text: Cow::Owned(code) }]);
         }
         let code = Region { language: self.file_language, text: embedded::without_embedded_text(text, self.file_language) };
-        let page_markup = if self.file_language == Language::Php { page_markup_regions(text) } else { Vec::new() };
-        Some(std::iter::once(code).chain(page_markup).collect())
+        Some(std::iter::once(code).chain(regions_inside(text, self.file_language)).collect())
     }
 }

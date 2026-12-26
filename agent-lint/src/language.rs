@@ -43,6 +43,7 @@ pub enum Language {
     Dockerfile,
     IgnoreFile,
     Yaml,
+    WorkflowStep,
     Toml,
     Jsonc,
     Conf,
@@ -54,6 +55,8 @@ pub enum Language {
     Notebook,
     QuotedMarkup,
 }
+
+const TEST_FOLDERS: [&str; 5] = ["test", "tests", "__tests__", "spec", "e2e"];
 
 struct Known {
     language: Language,
@@ -106,6 +109,7 @@ const KNOWN_LANGUAGES: &[Known] = &[
     known(Language::Dockerfile, "dockerfile", &["dockerfile"]),
     known(Language::IgnoreFile, "ignore file", &[]),
     known(Language::Yaml, "yaml", &["yml", "yaml"]),
+    known(Language::WorkflowStep, "workflow step", &[]),
     known(Language::Toml, "toml", &["toml"]),
     known(Language::Jsonc, "jsonc", &["jsonc", "json5"]),
     known(Language::Conf, "conf", &["conf"]),
@@ -157,6 +161,10 @@ impl Language {
             Self::Go => Some(tree_sitter_go::LANGUAGE.into()),
             _ => None,
         }
+    }
+
+    pub fn is_shell(self) -> bool {
+        matches!(self, Self::Shell | Self::WorkflowStep)
     }
 
     fn of_extension(extension: &str) -> Option<Self> {
@@ -214,6 +222,14 @@ impl Language {
 
 pub fn extension_of(file_path: &str) -> Option<String> {
     Path::new(file_path).extension().and_then(|extension| extension.to_str()).filter(|extension| !extension.is_empty()).map(str::to_ascii_lowercase)
+}
+
+pub fn is_test_file(file_path: &str) -> bool {
+    let lowered = file_path.to_ascii_lowercase();
+    let (folders, file_name) = lowered.rsplit_once('/').unwrap_or(("", &lowered));
+    let is_named_for_tests = ["test.", "spec."].iter().any(|marker| file_name.match_indices(marker).any(|(start, _)| file_name[..start].ends_with(['.', '_', '-'])));
+    let is_python_test = file_name.ends_with(".py") && (file_name.starts_with("test_") || file_name == "conftest.py");
+    is_named_for_tests || is_python_test || folders.split('/').any(|folder| TEST_FOLDERS.contains(&folder))
 }
 
 pub fn file_name_of(file_path: &str) -> &str {
