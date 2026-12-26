@@ -93,13 +93,23 @@ const situations = [
   },
   {
     title: "Naming guard",
-    denied: [["a.ts", "class Deck {\n  data = 1;\n}"], ["a.dart", "final data = load();"], ["a.dart", "void run(bool paid) {}"], ["a.dart", "const int timeout = 500;"], ["a.dart", "rows.map((r) => r.id);"]],
-    allowed: [["a.ts", "class Deck {\n  cards = 1;\n}"], ["a.dart", "for (var i = 0; i < rows.length; i++) {\n  step(rows[i]);\n}\nfinal timeout = Duration(seconds: 1);\nfinal bool isPaid = true;"], ["a.dart", "typedef Toggle = void Function(bool selected);\nfinal void Function(bool selected) onPicked;"], ["a.dart", "class Key {\n  @override\n  void run(bool paid) {}\n}"]],
+    denied: [["a.dart", "final data = load();"], ["a.dart", "void run(bool paid) {}"], ["a.dart", "const int timeout = 500;"], ["a.dart", "rows.map((r) => r.id);"]],
+    allowed: [["a.dart", "for (var i = 0; i < rows.length; i++) {\n  step(rows[i]);\n}\nfinal timeout = Duration(seconds: 1);\nfinal bool isPaid = true;"], ["a.dart", "typedef Toggle = void Function(bool selected);\nfinal void Function(bool selected) onPicked;"], ["a.dart", "class Key {\n  @override\n  void run(bool paid) {}\n}"]],
   },
   {
     title: "Button-label guard",
     denied: [["a.dart", "final save = TextButton(onPressed: run, child: Text(isSaving ? 'Saving' : 'Save'));"], ["a.dart", "final open = FilledButton(onPressed: run, child: Text('Open ${rows.length}'));"], ["a.dart", "final open = ActionChip(onPressed: run, label: Text('Open ${rows.length}'));"]],
     allowed: [["a.dart", "final save = TextButton(onPressed: isSaving ? null : run, child: const Text('Save'));"]],
+  },
+  {
+    title: "ERROR: no-loop-variable-overwrite",
+    denied: [
+      ["loop.ts", "export function run(rows: string[]): void {\n  for (let row of rows) {\n    row = row.trim();\n  }\n}\n"],
+      ["swap.ts", "export function spans(pairs: [number, number][]): number[] {\n  const widths: number[] = [];\n  for (let [low, high] of pairs) {\n    if (low > high) [low, high] = [high, low];\n    widths.push(high - low);\n  }\n  return widths;\n}\n"],
+    ],
+    allowed: [
+      ["sum.ts", "export function sum(rows: string[]): number {\n  let total = 0;\n  for (const row of rows) {\n    total += row.length;\n  }\n  return total;\n}\n"],
+    ],
   },
   {
     title: "ERROR: no-else",
@@ -200,8 +210,6 @@ test("the stamp's linters judge scripts without an extension and the forms no ed
     "sync-deck": ["#!/usr/bin/env python3\ndef label(is_paid: bool, is_late: bool) -> int:\n    return 1 if is_paid else 2 if is_late else 3\n", ["house(no-nested-ternary)"]],
     "swallow.py": ["try:\n    print(1)\nexcept ValueError:\n    pass\n", ["S110"]],
     "shadow.py": ["def run(list: str, id: int) -> str:\n    return list * id\n", ["A002"]],
-    "loop.ts": ["export function run(rows: string[]): void {\n  for (let row of rows) {\n    row = row.trim();\n  }\n}\n", ["house(no-loop-variable-reassign)"]],
-    "swap.ts": ["export function spans(pairs: [number, number][]): number[] {\n  const widths: number[] = [];\n  for (let [low, high] of pairs) {\n    if (low > high) [low, high] = [high, low];\n    widths.push(high - low);\n  }\n  return widths;\n}\n", ["house(no-loop-variable-reassign)"]],
     "pages.ts": ["export function pages(text: string): string[] {\n  const parts: string[] = [];\n  for (let offset = 0; offset < text.length; ) {\n    parts.push(text.slice(offset, offset + 9));\n    offset += 9;\n  }\n  return parts;\n}\n", []],
     "rows.py": ["def numbers(rows: list[str]) -> list[int]:\n    parsed: list[int] = []\n    for row in rows:\n        try:\n            parsed.append(int(row))\n        except ValueError:\n            continue\n    return parsed\n", []],
     "imported.py": ["from os import open\n\nopen(\"a\", 0)\nprint(sorted([[1]], key=lambda list: len(list)))\n", ["A004", "A006"]],

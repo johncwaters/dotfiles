@@ -1,5 +1,6 @@
 pub mod comments;
 mod embedded;
+mod grammar_gaps;
 pub mod lexer;
 mod markup;
 pub mod masked;

@@ -1,7 +1,7 @@
 use crate::language::Language;
 use crate::source::comments::{CommentLine, Commented};
 use crate::source::masked::MaskedText;
-use crate::source::syntax::Place;
+use crate::source::syntax::{Place, SyntaxTree};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -18,6 +18,7 @@ impl Stage {
 
 pub enum Check {
     Nodes { languages: &'static [Language], node_kinds: &'static [&'static str], counts: fn(Place) -> bool },
+    Tree { languages: &'static [Language], offsets: for<'tree> fn(&'tree SyntaxTree<'tree>) -> Vec<usize> },
     Text { languages: &'static [Language], offsets: fn(&MaskedText) -> Vec<usize> },
     Comments { languages: &'static [Language], lines: for<'text> fn(&Commented<'text>) -> Vec<CommentLine<'text>> },
 }
@@ -31,14 +32,21 @@ pub enum Counting {
 impl Check {
     pub fn languages(&self) -> &'static [Language] {
         match self {
-            Self::Nodes { languages, .. } | Self::Text { languages, .. } | Self::Comments { languages, .. } => languages,
+            Self::Nodes { languages, .. } | Self::Tree { languages, .. } | Self::Text { languages, .. } | Self::Comments { languages, .. } => languages,
         }
     }
 
     pub fn counts_place(&self, place: Place) -> bool {
         match self {
             Self::Nodes { counts, .. } => counts(place),
-            Self::Text { .. } | Self::Comments { .. } => false,
+            Self::Tree { .. } | Self::Text { .. } | Self::Comments { .. } => false,
+        }
+    }
+
+    pub fn offsets_in_tree<'tree>(&self, tree: &'tree SyntaxTree<'tree>) -> Vec<usize> {
+        match self {
+            Self::Tree { offsets, .. } => offsets(tree),
+            Self::Nodes { .. } | Self::Text { .. } | Self::Comments { .. } => Vec::new(),
         }
     }
 }

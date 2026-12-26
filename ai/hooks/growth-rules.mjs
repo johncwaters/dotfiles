@@ -1,8 +1,6 @@
-import { buttonLabelSyntaxFor, scanStatefulButtonLines, statefulButtonReason } from "./button-labels.mjs";
-import { dartSyntaxFor, scanDartLimitLines, scanDartNameLines, scanDartNestingLines } from "./dart-scanner.mjs";
+import { dartButtonsIn, dartSyntaxFor, scanDartButtonLines, scanDartLimitLines, scanDartNameLines, scanDartNestingLines } from "./dart-scanner.mjs";
 import { judgedCodeOf, judgedPathOf } from "./judged-code.mjs";
 import { functionSizeSyntaxFor, scanExcessFunctionLines } from "./lint-engines.mjs";
-import { namingSyntaxFor, scanVagueNameLines } from "./name-scanner.mjs";
 import { effectHookSyntaxFor, endlessLoopSyntaxFor, looseTypeSyntaxFor, riskyRustSyntaxFor, scanLooseTypeLines, scanPatternLines } from "./pattern-scanner.mjs";
 import { fileSizeSyntaxFor, scanExcessFileLines } from "./size-scanner.mjs";
 import { scanSuppressionLines, suppressionSyntaxFor } from "./suppression-scanner.mjs";
@@ -14,7 +12,7 @@ function shownSample(sample) {
 }
 
 function shownButton(sample) {
-  return `${statefulButtonReason(sample)}: ${sample.replace(/\s+/g, " ").trim().slice(0, 140)}`;
+  return `${dartButtonsIn(sample)[0]?.reason}: ${sample.replace(/\s+/g, " ").trim().slice(0, 140)}`;
 }
 
 function coveringDart(rule, scanDartLines) {
@@ -40,8 +38,8 @@ export const GROWTH_RULES = [
   {
     name: "buttonLabels",
     title: "Button-label guard",
-    syntaxFor: buttonLabelSyntaxFor,
-    scanLines: scanStatefulButtonLines,
+    syntaxFor: dartSyntaxFor,
+    scanLines: scanDartButtonLines,
     isReadingWholeFile: true,
     showSample: shownButton,
     why: (addedCount) => `it adds ${addedCount} button(s) whose label carries state`,
@@ -73,19 +71,18 @@ export const GROWTH_RULES = [
       "Blocked by a real upstream bug: change how the code uses the dependency, or stop and report the issue; no link or reason excuses a suppression.",
     ],
   },
-  coveringDart({
+  {
     name: "vagueNames",
     title: "Naming guard",
-    syntaxFor: namingSyntaxFor,
-    scanLines: scanVagueNameLines,
-    isJudgedAlone: true,
+    syntaxFor: dartSyntaxFor,
+    scanLines: scanDartNameLines,
     why: (addedCount) => `it adds ${addedCount} net-new binding(s) with a vague or shortened name, a boolean that asserts nothing, or a duration without its unit`,
     fixLines: [
       "Fix: name what the value is in domain words (remainingRetryBudget, parsedInvoice); i and j pass only as for-loop counters, _ passes as a discard and $ as a framework handle.",
       "Write words out (error, previousEntry, request); start a boolean with is, has, can, or should (isSettled); end a duration in its unit (timeoutMs, delay_seconds).",
       "Destructured names pass, since they mirror the source's own field names.",
     ],
-  }, scanDartNameLines),
+  },
   {
     name: "looseTypes",
     title: "No-any guard",

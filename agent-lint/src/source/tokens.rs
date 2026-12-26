@@ -76,6 +76,7 @@ pub fn tokens_of(language: Language) -> &'static [Token] {
         Language::GdScript | Language::Python | Language::Starlark | Language::Notebook => PYTHON,
         Language::Ruby | Language::HashText => HASH,
         Language::Perl => PERL,
+        Language::QuotedMarkup => &[],
         Language::Php => PHP,
         Language::Zig => ZIG,
         Language::Css => STYLE,

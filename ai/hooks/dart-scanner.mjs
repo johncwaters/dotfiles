@@ -1,9 +1,8 @@
 import { shownLineAt } from "./code-lexer.mjs";
 import { bracketPartnersIn, dartFunctionsIn, maskedDart, measuredFunctionsIn, overriddenParameterRanges, partsBetween } from "./dart-functions.mjs";
 import { extensionOf } from "./judged-code.mjs";
-import { isVagueName } from "./name-scanner.mjs";
+import { isUnclearBinding, isVagueName } from "./name-scanner.mjs";
 import { hasGeneratedHeader, isGeneratedPath, isSizeExemptPath } from "./size-scanner.mjs";
-import { isUnclearBinding } from "./unclear-names.mjs";
 
 const LIMITS = [
   { measureOf: ({ lineCount }) => lineCount, max: 60, unit: "lines", isWaivedInTests: true },
@@ -141,4 +140,8 @@ export function dartButtonsIn(content) {
     const reason = DART_LABEL_CHECKS.find(({ isStateful }) => labels.some(isStateful))?.reason;
     return reason ? [{ reason, elementText: source.slice(index, closeIndex + 1) }] : [];
   });
+}
+
+export function scanDartButtonLines(content) {
+  return dartButtonsIn(content).map(({ elementText }) => elementText);
 }

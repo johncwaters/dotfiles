@@ -52,6 +52,7 @@ pub enum Language {
     Markdown,
     Mdx,
     Notebook,
+    QuotedMarkup,
 }
 
 struct Known {
@@ -114,6 +115,7 @@ const KNOWN_LANGUAGES: &[Known] = &[
     known(Language::Markdown, "markdown", &["md", "markdown"]),
     known(Language::Mdx, "mdx", &["mdx"]),
     known(Language::Notebook, "notebook", &["ipynb"]),
+    known(Language::QuotedMarkup, "markup in a page's script", &[]),
 ];
 
 const LANGUAGES_BY_FILE_NAME: &[(Language, &[&str])] = &[

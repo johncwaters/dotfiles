@@ -6,13 +6,17 @@ import { test } from "node:test";
 import { makeOwnedRepository, runGrowthRule } from "./harness.mjs";
 
 const ownedRepository = makeOwnedRepository("block-vague-names-owned-");
+const NAMING_RULES = ["no-vague-names", "booleans-assert", "durations-name-their-unit"];
 
-function decisionOf(filePath, content) {
-  const hookProcess = runGrowthRule("Naming guard", { tool_name: "Write", tool_input: { file_path: filePath, content } });
+function decisionOf(rule, filePath, content) {
+  const hookProcess = runGrowthRule(`ERROR: ${rule}`, { tool_name: "Write", tool_input: { file_path: filePath, content } });
   assert.equal(hookProcess.status, 0);
-  if (!hookProcess.stdout) return { decision: "allow", reason: "" };
-  const { permissionDecision, permissionDecisionReason } = JSON.parse(hookProcess.stdout).hookSpecificOutput;
-  return { decision: permissionDecision, reason: permissionDecisionReason };
+  if (!hookProcess.stdout) return "allow";
+  return JSON.parse(hookProcess.stdout).hookSpecificOutput.permissionDecision;
+}
+
+function refusingRulesOf(fileName, content) {
+  return NAMING_RULES.filter((rule) => decisionOf(rule, path.join(ownedRepository, fileName), content) === "deny");
 }
 
 test("vague and single-letter bindings in an owned repo are denied in JavaScript, TypeScript, Python and Rust", () => {
@@ -40,15 +44,11 @@ test("vague and single-letter bindings in an owned repo are denied in JavaScript
     ["load.rs", "fn load() { let data = fetch(); }"],
     ["load.rs", "fn load(rows: &[Row]) { rows.iter().map(|x| x.total); }"],
     ["load.rs", "fn load() { match row { Ok(row) => 1, Err(e) => 2 }; }"],
-    ["load.rs", "fn load(ready: bool, timeout: u64) {}"],
-    ["load.rs", "fn load() { let timeout = 30_u64; }"],
-    ["load.rs", "fn load() { let ready = !(rows == 1 && cards == 2); }"],
+    ["load.vue", "<script setup lang=\"ts\">\nconst data = fetchInvoices();\n</script>"],
+    ["load.ts", "class Deck {\n  data = 1;\n}"],
+    ["load.tsx", "export type Cards = import('./deck').Deck<string>;\nconst data = fetchInvoices();"],
   ];
-  for (const [fileName, content] of vagueWrites) {
-    const { decision, reason } = decisionOf(path.join(ownedRepository, fileName), content);
-    assert.equal(decision, "deny", content);
-    assert.match(reason, /Naming guard/);
-  }
+  for (const [fileName, content] of vagueWrites) assert.equal(refusingRulesOf(fileName, content).includes("no-vague-names"), true, content);
 });
 
 test("domain names, loop counters, destructuring, strings and keyword arguments pass", () => {
@@ -67,24 +67,24 @@ test("domain names, loop counters, destructuring, strings and keyword arguments 
     ["load.rs", "impl Load for Deck { fn load(&self, is_ready: bool, timeout_ms: u64) { for i in 0..3 { self.data.push(\"let data = 1\"); } } }"],
     ["load.rs", "fn load() { let mask = !(alignment - 1); let mut checksum = !0u32; }"],
     ["load.rs", "fn load() { match color { Color::Red => 1, Card { name, .. } => 2 }; }"],
+    ["load.ts", "class Deck {\n  cards = 1;\n}"],
+    ["load.vue", "<script>\nexport default { data() { return { cards: [] }; } };\n</script>"],
   ];
-  for (const [fileName, content] of namedWrites) {
-    assert.equal(decisionOf(path.join(ownedRepository, fileName), content).decision, "allow", content);
-  }
+  for (const [fileName, content] of namedWrites) assert.deepEqual(refusingRulesOf(fileName, content), [], content);
 });
 
 test("a vague name kept by an edit passes, and one added in a repo the carbon unit does not own is denied", () => {
-  const keptName = runGrowthRule("Naming guard", {
+  const keptName = runGrowthRule("ERROR: no-vague-names", {
     tool_name: "Edit",
     tool_input: { file_path: path.join(ownedRepository, "missing.ts"), old_string: "const data = load(a);", new_string: "const data = load(b);" },
   });
   assert.equal(keptName.stdout, "");
   const foreignRepository = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "block-vague-names-foreign-")));
-  assert.equal(decisionOf(path.join(foreignRepository, "load.ts"), "const data = load();").decision, "deny");
+  assert.equal(decisionOf("no-vague-names", path.join(foreignRepository, "load.ts"), "const data = load();"), "deny");
 });
 
 test("an agy write adding a vague name to an owned repo is denied in agy's reply shape", () => {
-  const agyWrite = runGrowthRule("Naming guard", {
+  const agyWrite = runGrowthRule("ERROR: no-vague-names", {
     hookEventName: "PreToolUse",
     conversationId: "agy-conversation",
     toolCall: { name: "write_file", args: { Path: path.join(ownedRepository, "load.ts"), Content: "const tmp = 1;" } },
@@ -94,17 +94,20 @@ test("an agy write adding a vague name to an owned repo is denied in agy's reply
 
 test("shortened words, booleans that assert nothing, and durations without a unit are denied", () => {
   const unclearWrites = [
-    ["load.ts", "const prevEntry = entries.at(-1);"],
-    ["load.ts", "try { run(); } catch (err) { report(err); }"],
-    ["load.ts", "let settled = false;"],
-    ["load.ts", "function loadInvoices(strict: boolean) {}"],
-    ["load.ts", "const sameOwner = invoice.owner === account.id;"],
-    ["load.js", "const timeout = 5000;"],
-    ["load.ts", "const sameStatus = order.status === \"paid\" && !order.lateAt;"],
-    ["load.py", "def load_invoices(retry_delay: int = 5):\n    pass"],
-    ["load.py", "def load_invoices(strict: bool = False):\n    pass"],
+    ["load.ts", "const prevEntry = entries.at(-1);", ["no-vague-names"]],
+    ["load.ts", "try { run(); } catch (err) { report(err); }", ["no-vague-names"]],
+    ["load.ts", "let settled = false;", ["booleans-assert"]],
+    ["load.ts", "function loadInvoices(strict: boolean) {}", ["booleans-assert"]],
+    ["load.ts", "const sameOwner = invoice.owner === account.id;", ["booleans-assert"]],
+    ["load.js", "const timeout = 5000;", ["durations-name-their-unit"]],
+    ["load.ts", "const sameStatus = order.status === \"paid\" && !order.lateAt;", ["booleans-assert"]],
+    ["load.py", "def load_invoices(retry_delay: int = 5):\n    pass", ["durations-name-their-unit"]],
+    ["load.py", "def load_invoices(strict: bool = False):\n    pass", ["booleans-assert"]],
+    ["load.rs", "fn load(ready: bool, timeout: u64) {}", ["booleans-assert", "durations-name-their-unit"]],
+    ["load.rs", "fn load() { let timeout = 30_u64; }", ["durations-name-their-unit"]],
+    ["load.rs", "fn load() { let ready = !(rows == 1 && cards == 2); }", ["booleans-assert"]],
   ];
-  for (const [fileName, content] of unclearWrites) assert.equal(decisionOf(path.join(ownedRepository, fileName), content).decision, "deny", content);
+  for (const [fileName, content, refusingRules] of unclearWrites) assert.deepEqual(refusingRulesOf(fileName, content), refusingRules, content);
 });
 
 test("asserting booleans, durations with units, and values that only contain a comparison pass", () => {
@@ -123,5 +126,5 @@ test("asserting booleans, durations with units, and values that only contain a c
     ["load.py", "is_strict: bool = False\nretry_delay_seconds = 5"],
     ["settings.py", "DEBUG = True\n\nclass Meta:\n    abstract = True"],
   ];
-  for (const [fileName, content] of clearWrites) assert.equal(decisionOf(path.join(ownedRepository, fileName), content).decision, "allow", content);
+  for (const [fileName, content] of clearWrites) assert.deepEqual(refusingRulesOf(fileName, content), [], content);
 });

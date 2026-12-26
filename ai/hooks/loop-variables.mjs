@@ -49,25 +49,9 @@ function targetNamesOf(change) {
   return namesIn(change.field("left") ?? change.field("argument"));
 }
 
-function loopVariableNamesOf(loop) {
-  if (loop.kind() === "for_in_statement") return loop.field("kind")?.text() === "let" ? namesIn(loop.field("left")) : [];
-  const declaredNames = nodesOfKinds(loop.field("initializer"), ["variable_declarator"]).flatMap((declarator) => namesIn(declarator.field("name")));
-  const steppedNames = new Set(nodesOfKinds(loop.field("increment"), CHANGE_KINDS).flatMap(targetNamesOf));
-  return declaredNames.filter((name) => steppedNames.has(name));
-}
-
 function changesIn(body) {
   const nestedLoops = nodesOfKinds(body, ["for_in_statement"]).filter((loop) => !loop.field("kind"));
   return [...nodesOfKinds(body, CHANGE_KINDS), ...nestedLoops];
-}
-
-export function overwrittenLoopVariablesIn(root) {
-  return nodesOfKinds(root, LOOP_KINDS).flatMap((loop) => {
-    const loopNames = new Set(loopVariableNamesOf(loop));
-    if (loopNames.size === 0) return [];
-    return changesIn(loop.field("body")).flatMap((change) => targetNamesOf(change).filter((name) => loopNames.has(name))
-      .map((name) => ({ rule: "house(no-loop-variable-reassign)", line: change.range().start.line + 1, message: `${name} is a loop variable; give the new value its own name or iterate the right items` })));
-  });
 }
 
 function rangeOf(node) {

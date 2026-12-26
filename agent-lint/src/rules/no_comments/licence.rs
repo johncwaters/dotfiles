@@ -30,7 +30,7 @@ static LEGAL_TERMS: Pattern = Pattern::new(concat!(
     r"|\bas[- ]is\W+(?:basis|without|with no)|(?:provided|distributed|available|offered|supplied)\W+as[- ]is\b|in no event (?:shall|will|are|is|does|can|unless)|disclaims? (?:all|any)|disclaimed|(?:following|above) disclaimer",
     r"|(?:for|any|consequential|incidental|special|punitive|exemplary|other) damages|damages (?:arising|resulting|however)|endorse or promote|(?:above|this) notice (?:may|must|shall|appears|and)|following conditions",
     r"|terms and conditions|terms of (?:use|service|the (?:gnu|mozilla|apache|mit|bsd|eclipse))|(?:under|to|by|with|accept) (?:the |these )?(?:same )?terms\b",
-    r"|may not be (?:\w+, ){0,3}(?:or )?(?:copied|modified|distributed)|carrying such notice|AUTHORS file|\bauthors?:|^\W*(?:originally |first )?written (?:by|in)\b",
+    r"|may not be (?:\w+, ){0,3}(?:or )?(?:copied|modified|distributed)|carrying such notice|AUTHORS file|\bauthors?:|^\W*(?:originally |first )?written (?:by|in)\b|^\W*original (?:source|work|code|project):\s+\S+\s*$",
     r"|you may not use this file|copy of the (?:MPL|GPL|LGPL|AGPL)|misrepresented|altered source|origin of this software|acknowledge?ment in the product|(?:required|permitted|allowed|prohibited) by (?:applicable )?law",
 ));
 static FINISHED_GRANT: Pattern =

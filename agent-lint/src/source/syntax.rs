@@ -1,6 +1,8 @@
+use super::grammar_gaps::text_the_grammar_reads;
 use crate::memory::peak_bytes;
 use crate::rule::Check;
-use std::ops::ControlFlow;
+use std::num::NonZeroU16;
+use std::ops::{ControlFlow, Range};
 use std::time::{Duration, Instant};
 use tree_sitter::{Language as Grammar, Node, ParseOptions, ParseState, Parser, Tree, TreeCursor};
 
@@ -11,6 +13,7 @@ pub struct SyntaxTree<'source> {
     pub text: &'source str,
     nodes: Vec<Node<'source>>,
     parent_indexes: Vec<usize>,
+    field_ids: Vec<Option<NonZeroU16>>,
     grammar: &'source Grammar,
 }
 
@@ -18,6 +21,12 @@ pub struct SyntaxTree<'source> {
 pub struct Place<'source> {
     tree: &'source SyntaxTree<'source>,
     index: usize,
+}
+
+impl PartialEq for Place<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index && std::ptr::eq(self.tree, other.tree)
+    }
 }
 
 fn climb_to_next_sibling(cursor: &mut TreeCursor, open_indexes: &mut Vec<usize>) -> bool {
@@ -38,10 +47,9 @@ pub fn is_known_kind(grammar: &Grammar, node_kind: &str) -> bool {
     kind_ids(grammar, node_kind).iter().any(|kind_id| *kind_id != 0)
 }
 
-fn parsed_within_bounds(text: &str, grammar: &Grammar) -> Option<Tree> {
+fn parsed_before(deadline: Instant, text: &str, grammar: &Grammar) -> Option<Tree> {
     let mut parser = Parser::new();
     parser.set_language(grammar).ok()?;
-    let deadline = Instant::now() + MAX_PARSE_TIME;
     let allowed_peak_bytes = peak_bytes().max(MAX_PARSE_BYTES);
     let is_within_bounds = || Instant::now() < deadline && peak_bytes() <= allowed_peak_bytes;
     let mut stop_outside_bounds = |_: &ParseState| if is_within_bounds() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) };
@@ -51,18 +59,24 @@ fn parsed_within_bounds(text: &str, grammar: &Grammar) -> Option<Tree> {
 
 impl<'source> SyntaxTree<'source> {
     pub fn read<Answer>(text: &str, grammar: &Grammar, answer: impl for<'tree> FnOnce(&'tree SyntaxTree<'tree>) -> Answer) -> Option<Answer> {
-        let parsed = parsed_within_bounds(text, grammar)?;
-        Some(answer(&SyntaxTree::walked(text, parsed.root_node(), grammar)))
+        let deadline = Instant::now() + MAX_PARSE_TIME;
+        let parsed = parsed_before(deadline, text, grammar)?;
+        let tree = SyntaxTree::walked(text, parsed.root_node(), grammar);
+        let Some(parsed_again) = text_the_grammar_reads(&tree).and_then(|readable| parsed_before(deadline, &readable, grammar)) else {
+            return Some(answer(&tree));
+        };
+        Some(answer(&SyntaxTree::walked(text, parsed_again.root_node(), grammar)))
     }
 
     fn walked(text: &'source str, root: Node<'source>, grammar: &'source Grammar) -> Self {
-        let mut tree = Self { text, nodes: Vec::new(), parent_indexes: Vec::new(), grammar };
+        let mut tree = Self { text, nodes: Vec::new(), parent_indexes: Vec::new(), field_ids: Vec::new(), grammar };
         let mut open_indexes = Vec::new();
         let mut cursor = root.walk();
         let mut has_more = true;
         while has_more {
             let index = tree.nodes.len();
             tree.nodes.push(cursor.node());
+            tree.field_ids.push(cursor.field_id());
             tree.parent_indexes.push(open_indexes.last().copied().unwrap_or(index));
             if cursor.goto_first_child() {
                 open_indexes.push(index);
@@ -86,13 +100,27 @@ impl<'source> SyntaxTree<'source> {
         checks_by_kind_id
     }
 
+    pub fn is_broken(&self) -> bool {
+        self.nodes.first().is_some_and(Node::has_error)
+    }
+
     pub fn places(&'source self) -> impl Iterator<Item = Place<'source>> {
         (0..self.nodes.len()).map(|index| Place { tree: self, index })
     }
 
+    pub fn outermost_ranges_of(&'source self, node_kinds: &[&str]) -> Vec<Range<usize>> {
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        for range in self.places().filter(|place| node_kinds.contains(&place.kind())).map(Place::range) {
+            if ranges.last().is_none_or(|earlier| earlier.end <= range.start) {
+                ranges.push(range);
+            }
+        }
+        ranges
+    }
+
     pub fn offsets_by_check(&'source self, checks: &[Option<&Check>]) -> Vec<Vec<usize>> {
         let checks_by_kind_id = self.checks_by_kind_id(checks);
-        let mut offsets_by_check = vec![Vec::new(); checks.len()];
+        let mut offsets_by_check: Vec<Vec<usize>> = checks.iter().map(|check| check.map_or_else(Vec::new, |known| known.offsets_in_tree(self))).collect();
         for (index, node) in self.nodes.iter().enumerate() {
             let place = Place { tree: self, index };
             let interested = checks_by_kind_id.get(usize::from(node.kind_id())).map(Vec::as_slice).unwrap_or_default();
@@ -115,6 +143,10 @@ impl<'source> Place<'source> {
 
     pub fn start(self) -> usize {
         self.node().start_byte()
+    }
+
+    pub fn range(self) -> Range<usize> {
+        self.node().byte_range()
     }
 
     pub fn text(self) -> &'source str {
@@ -145,19 +177,34 @@ impl<'source> Place<'source> {
     }
 
     pub fn children(self) -> impl Iterator<Item = Self> {
-        std::iter::successors(self.child_at(self.index + 1), |child| child.next_sibling())
+        std::iter::successors(self.first_child(), |child| child.next_sibling())
     }
 
     pub fn is_named(self) -> bool {
         self.node().is_named()
     }
 
+    pub fn first_child(self) -> Option<Self> {
+        self.child_at(self.index + 1)
+    }
+
+    pub fn within(self) -> impl Iterator<Item = Self> {
+        (self.index..self.index + self.node().descendant_count()).map(move |index| Self { tree: self.tree, index })
+    }
+
+    pub fn is_field(self, field_name: &str) -> bool {
+        self.tree.field_ids[self.index].and_then(|field_id| self.tree.grammar.field_name_for_id(field_id.get())) == Some(field_name)
+    }
+
     pub fn field(self, field_name: &str) -> Option<Self> {
-        let wanted = self.node().child_by_field_name(field_name)?;
-        self.children().find(|child| child.node().id() == wanted.id())
+        self.children().find(|child| child.is_field(field_name))
+    }
+
+    pub fn operator(self) -> Option<&'source str> {
+        self.field("operator").map(Self::text)
     }
 }
 
 pub fn has_syntax_errors(text: &str, grammar: &Grammar) -> bool {
-    SyntaxTree::read(text, grammar, |tree| tree.nodes.first().is_some_and(Node::has_error)).unwrap_or(true)
+    SyntaxTree::read(text, grammar, |tree| tree.is_broken()).unwrap_or(true)
 }

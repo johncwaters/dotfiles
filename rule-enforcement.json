@@ -180,6 +180,8 @@
       "code_style_naming": {
         "kind": "check",
         "by": [
+          "agent-lint/src/rules/names.rs",
+          "agent-lint/src/rules/loop_variables.rs",
           "ai/hooks/edit-judge.mjs",
           "ai/hooks/recursion-scanner.py",
           "ai/hooks/test/block-vague-names.test.mjs",
@@ -203,6 +205,7 @@
       "ui_button_labels": {
         "kind": "check",
         "by": [
+          "agent-lint/src/rules/button_labels.rs",
           "ai/hooks/edit-judge.mjs",
           "ai/hooks/test/block-button-labels.test.mjs"
         ]

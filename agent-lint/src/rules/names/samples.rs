@@ -1,0 +1,63 @@
+use crate::language::Language::{Python, Rust, Tsx, TypeScript};
+use crate::rule::{Passing, Rewrite};
+
+pub const VAGUE_REWRITES: &[Rewrite] = &[
+    Rewrite {
+        languages: &[TypeScript, Tsx],
+        refused: "const data = fetchInvoices();\nrows.map((x) => x.total);",
+        write: "const unpaidInvoices = fetchInvoices();\nrows.map((invoice) => invoice.total);",
+    },
+    Rewrite {
+        languages: &[Python],
+        refused: "result = fetch_invoices()\nfor x in result:\n    send(x)",
+        write: "unpaid_invoices = fetch_invoices()\nfor invoice in unpaid_invoices:\n    send(invoice)",
+    },
+    Rewrite { languages: &[Python], refused: "match event:\n    case Paid() as res:\n        send(res)", write: "match event:\n    case Paid() as payment:\n        send(payment)" },
+    Rewrite {
+        languages: &[Rust],
+        refused: "fn load() {\n    let data = fetch();\n    data.iter().map(|x| x.total);\n}",
+        write: "fn load() {\n    let unpaid_invoices = fetch();\n    unpaid_invoices.iter().map(|invoice| invoice.total);\n}",
+    },
+];
+
+pub const BOOLEAN_REWRITES: &[Rewrite] = &[
+    Rewrite { languages: &[TypeScript, Tsx], refused: "let settled = false;", write: "let isSettled = false;" },
+    Rewrite { languages: &[Python], refused: "def load(strict: bool = False):\n    pass", write: "def load(is_strict: bool = False):\n    pass" },
+    Rewrite { languages: &[Rust], refused: "fn load(ready: bool) {}", write: "fn load(is_ready: bool) {}" },
+];
+
+pub const DURATION_REWRITES: &[Rewrite] = &[
+    Rewrite { languages: &[TypeScript, Tsx], refused: "const timeout = 5000;", write: "const timeoutMs = 5000;" },
+    Rewrite { languages: &[Python], refused: "def load(retry_delay: int = 5):\n    pass", write: "def load(retry_delay_seconds: int = 5):\n    pass" },
+    Rewrite { languages: &[Rust], refused: "const TIMEOUT: u64 = 30;", write: "const TIMEOUT_SECONDS: u64 = 30;" },
+];
+
+pub const NAMED: &[Passing] = &[
+    Passing { languages: &[TypeScript, Tsx], code: "for (let i = 0; i < rows.length; i++) { for (let j = 0; j < i; j++) {} }" },
+    Passing { languages: &[TypeScript, Tsx], code: "const { data } = await client.get(url);\nconst render = ({ data }) => data.title;" },
+    Passing { languages: &[TypeScript, Tsx], code: "const label = 'const data = 1';\nconst sizes = { data: 1 };" },
+    Passing { languages: &[TypeScript, Tsx], code: "test('loads', { timeout: limit() }, async (t) => { await t.test('part', t => t.plan(1)); });" },
+    Passing { languages: &[TypeScript, Tsx], code: "export default { data() { return { deck: null }; } };" },
+    Passing { languages: &[TypeScript, Tsx], code: "class Hack extends Rule {\n  override result(): number {\n    return 1;\n  }\n}" },
+    Passing { languages: &[Python], code: "for i in range(rows):\n    send(payload=rows[i], data=None)" },
+    Passing { languages: &[Python], code: "for i, (low, high) in enumerate(pairs):\n    send(i, low, high)" },
+    Passing { languages: &[TypeScript, Tsx, Python], code: "π = 3.14" },
+    Passing { languages: &[Python], code: "class Reply:\n    data: bytes" },
+    Passing { languages: &[Rust], code: "impl Load for Deck {\n    fn data(&self) {\n        for i in 0..3 {\n            self.data.push(i);\n        }\n    }\n}" },
+    Passing { languages: &[Rust], code: "fn load() {\n    match color {\n        Color::Red => 1,\n        Card { data, .. } => 2,\n    };\n}" },
+];
+
+pub const ASSERTING: &[Passing] = &[
+    Passing { languages: &[TypeScript, Tsx], code: "const hasOwner = invoice.owner !== null;\nconst crossesPage = mark.end > page.end;" },
+    Passing { languages: &[TypeScript, Tsx], code: "const label = isPaid === true ? paidLabel : dueLabel;\nconst badge = createBadge(cards.length > 9, theme);" },
+    Passing { languages: &[TypeScript, Tsx], code: "export const prerender = true;" },
+    Passing { languages: &[TypeScript], code: "type Listener = (open: boolean) => void;" },
+    Passing { languages: &[Python], code: "DEBUG = True\n\nclass Meta:\n    abstract = True" },
+    Passing { languages: &[Rust], code: "fn load() {\n    let mask = !(alignment - 1);\n    let mut checksum = !0u32;\n}" },
+];
+
+pub const MEASURED: &[Passing] = &[
+    Passing { languages: &[TypeScript, Tsx], code: "export const maxDuration = 60;\nconst timeout = readTimeout();" },
+    Passing { languages: &[Python], code: "retry_delay_seconds = 5\ntimeout = 5" },
+    Passing { languages: &[Rust], code: "fn load(timeout_ms: u64, delay: Duration) {}" },
+];

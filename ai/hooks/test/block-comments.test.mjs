@@ -179,6 +179,7 @@ test("directives a tool reads and a licence header pass", () => {
     ["a.go", "//go:build linux\npackage main"],
     ["a.rs", "// Copyright 2026 The Authors.\n//\n// Licensed under the Apache License, Version 2.0\nfn main() {}"],
     ["a.js", "/*\n * SPDX-License-Identifier: MIT\n */\nrun();"],
+    ["a.rs", "// Copyright (c) 2014 The Authors\n// Licensed under the MIT License\n// Original source: https://example.com/deck\nfn main() {}"],
     ["a.bat", "@rem Copyright 2015 the original author or authors.\n@rem\n@rem Licensed under the Apache License, Version 2.0\n\nstart"],
     ["b.ts", "const page = import(\n  /* webpackChunkName: \"page\" */ \"./page\"\n);"],
     ["a.py", "# /// script\n# requires-python = \">=3.12\"\n# dependencies = [\n#   \"httpx\",\n# ]\n# ///\nrun()"],

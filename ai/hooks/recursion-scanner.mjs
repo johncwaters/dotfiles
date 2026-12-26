@@ -3,7 +3,7 @@ import { callsInCycles } from "./call-cycles.mjs";
 import { dartRecursiveCallsIn } from "./dart-recursion.mjs";
 import { goRecursiveCallsIn } from "./go-recursion.mjs";
 import { extensionOf, judgedCodeOf, judgedPathOf } from "./judged-code.mjs";
-import { overwrittenLoopVariablesIn, uncappedRetriesIn } from "./loop-variables.mjs";
+import { uncappedRetriesIn } from "./loop-variables.mjs";
 import { entryOf, framesAround, nestedInFrames } from "./nested-frames.mjs";
 import { rustRecursiveCallsIn } from "./rust-recursion.mjs";
 import { parserFor } from "./syntax-parser.mjs";
@@ -193,7 +193,7 @@ function recursiveCallsIn(root, languageName) {
 function rowsIn(syntaxRoot, languageName, filePath) {
   if (languageName === "rust") return rustRecursiveCallsIn(syntaxRoot, filePath);
   if (languageName === "go") return goRecursiveCallsIn(syntaxRoot);
-  return [...recursiveCallsIn(syntaxRoot, languageName), ...overwrittenLoopVariablesIn(syntaxRoot), ...uncappedRetriesIn(syntaxRoot)];
+  return [...recursiveCallsIn(syntaxRoot, languageName), ...uncappedRetriesIn(syntaxRoot)];
 }
 
 function scannedFile(filePath) {

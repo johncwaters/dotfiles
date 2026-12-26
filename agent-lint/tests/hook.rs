@@ -147,7 +147,7 @@ fn a_fragment_that_does_not_parse_is_still_refused_for_its_else() {
 
 #[test]
 fn writes_that_add_no_else_and_calls_the_hook_cannot_read_pass_silently() {
-    let exempt = "fn size(ready: bool) -> u8 {\n    let Some(deck) = load() else { return 0; };\n    if ready { deck.wide } else { deck.narrow }\n}\n";
+    let exempt = "fn size(is_ready: bool) -> u8 {\n    let Some(deck) = load() else { return 0; };\n    if is_ready { deck.wide } else { deck.narrow }\n}\n";
     assert_silent_pass("claude", &claude_payload("Write", json!({ "file_path": "/nonexistent/deck.rs", "content": exempt })));
     assert_silent_pass("claude", &claude_payload("Write", json!({ "file_path": "/nonexistent/notes.md", "content": "or else" })));
     assert_silent_pass("claude", &claude_payload("Bash", json!({ "command": "if a; then b; else c; fi" })));
