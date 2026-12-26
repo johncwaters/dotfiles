@@ -18,6 +18,26 @@ pub const REWRITES: &[Rewrite] = &[
         write: "for _ in range(MAX_PAGES):\n    page = client.list_orders(cursor=cursor)\n    orders.extend(page.orders)\n    cursor = page.next_cursor\n    if not cursor:\n        return orders\nraise TooManyPages(MAX_PAGES)",
     },
     Rewrite {
+        languages: &[TypeScript, Tsx],
+        refused: "const isBusy = (reply) => reply.status === 429;\nwhile (isBusy(reply)) {\n  reply = await send(order);\n}",
+        write: "const isBusy = (reply) => reply.status === 429;\nfor (let attempt = 0; attempt < MAX_ATTEMPTS && isBusy(reply); attempt += 1) {\n  reply = await send(order);\n}",
+    },
+    Rewrite {
+        languages: &[TypeScript, Tsx],
+        refused: "function isMissing(value) {\n  return value === undefined || value === null;\n}\nwhile (!isMissing(page.nextCursor)) {\n  page = await client.listOrders(page.nextCursor);\n}",
+        write: "function isMissing(value) {\n  return value === undefined || value === null;\n}\nfor (let pageCount = 0; pageCount < MAX_PAGES && !isMissing(page.nextCursor); pageCount += 1) {\n  page = await client.listOrders(page.nextCursor);\n}",
+    },
+    Rewrite {
+        languages: &[TypeScript, Tsx],
+        refused: "const isMissing = (reply) => reply === null;\nwhile (isMissing(reply)) {\n  try {\n    reply = await send(order);\n  } catch (error) {\n    report(error);\n  }\n}",
+        write: "const isMissing = (reply) => reply === null;\nfor (let attempt = 0; attempt < MAX_ATTEMPTS && isMissing(reply); attempt += 1) {\n  try {\n    reply = await send(order);\n  } catch (error) {\n    report(error);\n  }\n}",
+    },
+    Rewrite {
+        languages: &[Python],
+        refused: "def is_busy(reply):\n    return reply.status_code == 429\n\nwhile is_busy(reply):\n    reply = client.get(url)",
+        write: "def is_busy(reply):\n    return reply.status_code == 429\n\nfor _ in range(MAX_ATTEMPTS):\n    reply = client.get(url)\n    if not is_busy(reply):\n        break",
+    },
+    Rewrite {
         languages: &[Rust],
         refused: "while let Some(from) = cursor {\n    let page = client.list_orders(&from).await?;\n    orders.extend(page.orders);\n    cursor = page.next_cursor;\n}",
         write: "for _ in 0..MAX_PAGES {\n    let page = client.list_orders(&cursor).await?;\n    orders.extend(page.orders);\n    let Some(next_cursor) = page.next_cursor else {\n        return Ok(orders);\n    };\n    cursor = next_cursor;\n}\nreturn Err(TooManyPages);",
@@ -46,6 +66,17 @@ pub const PASSING: &[Passing] = &[
     Passing { languages: &[TypeScript, Tsx], code: "while (waiting.length > 0) {\n  const order = waiting.pop();\n  const lines = await linesOf(order);\n  waiting.push(...lines);\n}" },
     Passing { languages: &[TypeScript, Tsx], code: "let chunk = await reader.read();\nwhile (!chunk.done) {\n  write(chunk.value);\n  chunk = await reader.read();\n}" },
     Passing { languages: &[TypeScript, Tsx], code: "while (folder !== root) {\n  folder = parentOf(folder);\n}" },
+    Passing {
+        languages: &[TypeScript, Tsx],
+        code: "const isBusy = (reply) => reply.status === 429;\nwhile (isBusy(reply)) {\n  attempt += 1;\n  if (attempt > MAX_ATTEMPTS) throw new Error(\"busy\");\n  reply = await send(order);\n}",
+    },
+    Passing {
+        languages: &[TypeScript, Tsx],
+        code: "const shouldRetry = (reply, attempt) => reply.status === 429 && attempt < 5;\nwhile (shouldRetry(reply, attempt)) {\n  attempt += 1;\n  reply = await send(order);\n}",
+    },
+    Passing { languages: &[TypeScript, Tsx], code: "const hasOrders = (orders) => orders.length > 0;\nwhile (hasOrders(waiting)) {\n  await send(waiting[0]);\n  waiting = waiting.slice(1);\n}" },
+    Passing { languages: &[Python], code: "def is_missing(node):\n    return node is None\n\nwhile not is_missing(node):\n    names.append(node.name)\n    node = parent_of(node)" },
+    Passing { languages: &[Python], code: "while folder is not None:\n    folder = await parent_of(folder)" },
     Passing { languages: &[Python], code: "while node:\n    names.append(node.name)\n    node = parent_of(node)" },
     Passing { languages: &[Rust], code: "while let Some(order) = waiting.pop() {\n    send(order).await?;\n}" },
     Passing {

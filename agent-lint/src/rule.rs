@@ -1,6 +1,6 @@
 use crate::file_kind::FileKind;
 use crate::language::Language;
-use crate::linters::Linted;
+use crate::linters::{Linted, Linter};
 use crate::source::comments::{CommentLine, Commented};
 use crate::source::masked::MaskedText;
 use crate::source::syntax::{Place, SyntaxTree};
@@ -8,12 +8,16 @@ use crate::source::syntax::{Place, SyntaxTree};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
     Write,
+    AfterEdit,
+    Commit,
 }
 
 impl Stage {
     pub fn name(self) -> &'static str {
         match self {
             Self::Write => "write",
+            Self::AfterEdit => "after-edit",
+            Self::Commit => "commit",
         }
     }
 }
@@ -116,6 +120,10 @@ impl Rule {
 
     pub fn check_for(&self, language: Language) -> Option<&Check> {
         self.checks.iter().find(|check| !matches!(check, Check::Linter(_)) && check.languages().contains(&language))
+    }
+
+    pub fn follows_the_repository(&self) -> bool {
+        self.checks.iter().any(|check| matches!(check, Check::Linter(linted) if linted.linter == Linter::Biome))
     }
 
     pub fn rewrite_for(&self, language: Language) -> Option<&Rewrite> {

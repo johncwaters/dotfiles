@@ -1,10 +1,14 @@
+mod linted;
 mod moves;
 mod trees;
 
 use crate::build::SOURCE_HASH;
-use crate::judge::{IS_TOO_LARGE, IS_UNREADABLE, Losses, Refusal, refused_commit};
+use crate::judge::{IS_TOO_LARGE, IS_UNREADABLE, Losses, Refusal, RuleGrowth, refused_commit};
 use crate::language::may_be_judged;
+use crate::linters::rule_data::RuleData;
+use crate::repository_lint::growths::{CodeGrowth, joined};
 use crate::rules;
+use linted::linted;
 use moves::without_moved_lines;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -13,6 +17,28 @@ use trees::{Blobs, changed_files};
 pub struct Verdict {
     refusals: Vec<Refusal>,
     unjudged: Vec<String>,
+    counts: Vec<Value>,
+}
+
+pub struct Question<'words> {
+    pub base_tree: &'words str,
+    pub head_tree: &'words str,
+    pub whole_folders: Vec<String>,
+    pub rule_folder: Option<&'words str>,
+}
+
+impl<'words> Question<'words> {
+    pub fn of([base_tree, head_tree]: [&'words str; 2], options: &[&'words str]) -> Option<Self> {
+        let mut question = Self { base_tree, head_tree, whole_folders: Vec::new(), rule_folder: None };
+        for option in options.chunks(2) {
+            match option {
+                ["--whole", folder] => question.whole_folders.push((*folder).to_owned()),
+                ["--rules", folder] => question.rule_folder = Some(folder),
+                _ => return None,
+            }
+        }
+        Some(question)
+    }
 }
 
 impl Verdict {
@@ -22,11 +48,19 @@ impl Verdict {
 
     pub fn to_json(&self) -> Value {
         let described = self.refusals.iter().map(|refusal| json!({ "rule": refusal.rule.id, "files": refusal.file_paths, "added": refusal.added, "lines": refusal.shown, "text": refusal.text }));
-        json!({ "source": SOURCE_HASH, "refusals": described.collect::<Vec<_>>(), "unjudged": self.unjudged })
+        json!({ "source": SOURCE_HASH, "refusals": described.collect::<Vec<_>>(), "unjudged": self.unjudged, "counts": self.counts })
     }
 }
 
-pub fn verdict(repository: &Path, base_tree: &str, head_tree: &str) -> Result<Verdict, String> {
+fn counts_of(read_here: &[RuleGrowth], by_linters: &[CodeGrowth]) -> Vec<Value> {
+    let own_counts = rules::ALL.iter().map(|rule| (rule.id, rule.id, read_here.iter().filter(|growth| growth.rule.id == rule.id).map(|growth| growth.added).sum::<i64>()));
+    let linted_counts = by_linters.iter().map(|growth| (growth.rule.id, growth.code.as_str(), growth.added));
+    own_counts.chain(linted_counts).filter(|(.., added)| *added > 0).map(|(rule, code, added)| json!({ "rule": rule, "code": code, "added": added })).collect()
+}
+
+pub fn verdict(repository: &Path, question: &Question) -> Result<Verdict, String> {
+    let Question { base_tree, head_tree, whole_folders, rule_folder } = question;
+    let rule_data = rule_folder.map_or_else(|| Ok(RuleData::built_in()), |folder| RuleData::read_from(Path::new(folder)))?;
     let files = changed_files(repository, base_tree, head_tree)?;
     let mut blobs = Blobs::open(repository)?;
     let mut growths = Vec::new();
@@ -41,5 +75,10 @@ pub fn verdict(repository: &Path, base_tree: &str, head_tree: &str) -> Result<Ve
         }
     }
     blobs.close()?;
-    Ok(Verdict { refusals: refused_commit(&without_moved_lines(growths), rules::ALL), unjudged })
+    let read_here = without_moved_lines(growths);
+    let changed_paths: Vec<String> = files.into_iter().map(|changed| changed.file_path).collect();
+    let by_linters = linted([base_tree, head_tree], &changed_paths, whole_folders, &rule_data)?;
+    unjudged.extend(by_linters.unjudged);
+    let counts = counts_of(&read_here, &by_linters.growths);
+    Ok(Verdict { refusals: refused_commit(&joined(read_here, by_linters.growths), rules::ALL), unjudged, counts })
 }

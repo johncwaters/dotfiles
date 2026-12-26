@@ -2,6 +2,31 @@ const VAGUE_NAMES: &[&str] = &["data", "tmp", "temp", "info", "result", "res", "
 const ABBREVIATIONS: &[&str] = &["cnt", "idx", "btn", "msg", "err", "ctx", "cfg", "num", "arr", "fn", "cb", "req", "opts", "prev", "curr", "cur", "evt", "el", "elem", "tok", "impl", "mgr"];
 const ASSERTION_WORDS: &[&str] = &["is", "are", "was", "were", "has", "have", "had", "can", "could", "should", "will", "would", "does", "did", "do", "must", "carries", "exists"];
 const DURATION_WORDS: &[&str] = &["timeout", "delay", "duration", "interval", "ttl", "elapsed", "latency", "cooldown", "debounce"];
+const UNIT_WORDS: &[&str] = &[
+    "ms",
+    "milliseconds",
+    "millis",
+    "msec",
+    "msecs",
+    "seconds",
+    "secs",
+    "sec",
+    "minutes",
+    "mins",
+    "hours",
+    "hrs",
+    "days",
+    "weeks",
+    "months",
+    "years",
+    "microseconds",
+    "micros",
+    "ns",
+    "nanoseconds",
+    "nanos",
+    "ticks",
+    "frames",
+];
 const CODE_WORDS: &[&str] = &["error", "errno", "exit"];
 const HTTP_STATUS_DIGITS: usize = 3;
 const MIN_VERB_LETTERS: usize = 4;
@@ -48,7 +73,7 @@ fn is_a_numbered_code(name: &str) -> bool {
 }
 
 pub fn is_duration_without_a_unit(name: &str) -> bool {
-    if is_a_numbered_code(name) {
+    if is_a_numbered_code(name) || words_of(name).iter().any(|word| UNIT_WORDS.contains(&word.as_str())) {
         return false;
     }
     let lowered = name.to_ascii_lowercase();

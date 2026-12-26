@@ -2,6 +2,9 @@ use std::env::{split_paths, var_os};
 use std::path::{Path, PathBuf};
 
 const GLOBAL_PACKAGE_FOLDERS: [&str; 2] = ["/usr/local/lib/node_modules", "/usr/lib/node_modules"];
+const OXLINT_SCRIPT: &str = "oxlint/bin/oxlint";
+const TYPE_CHECKER_SCRIPT: &str = "oxlint-tsgolint/bin/tsgolint.js";
+const BIOME_SCRIPT: &str = "@biomejs/biome/bin/biome";
 
 fn home() -> PathBuf {
     var_os("HOME").map(PathBuf::from).unwrap_or_default()
@@ -19,28 +22,59 @@ fn from_mise(tool: &str) -> Option<PathBuf> {
     folders.map(|folder| folder.join(tool)).find(|program| program.is_file())
 }
 
+fn every_program_on_the_path(program_name: &str) -> Vec<PathBuf> {
+    let search_path = var_os("PATH").unwrap_or_default();
+    split_paths(&search_path).filter(|folder| folder.is_absolute()).map(|folder| folder.join(program_name)).filter(|program| program.is_file()).collect()
+}
+
 fn on_the_path(program_name: &str) -> Option<PathBuf> {
-    let search_path = var_os("PATH")?;
-    split_paths(&search_path).filter(|folder| folder.is_absolute()).map(|folder| folder.join(program_name)).find(|program| program.is_file())
+    every_program_on_the_path(program_name).into_iter().next()
+}
+
+fn is_a_mise_shim(program: &Path) -> bool {
+    program.canonicalize().is_ok_and(|real_path| real_path.ends_with("mise"))
 }
 
 pub fn program(tool: &str) -> Option<PathBuf> {
     from_mise(tool).or_else(|| on_the_path(tool))
 }
 
+pub fn program_without_a_shim(tool: &str) -> Option<PathBuf> {
+    from_mise(tool).or_else(|| every_program_on_the_path(tool).into_iter().find(|program| !is_a_mise_shim(program)))
+}
+
 pub fn python() -> Option<PathBuf> {
     var_os("PYTHON_BIN").map(PathBuf::from).filter(|chosen| chosen.is_file()).or_else(|| on_the_path("python3"))
 }
 
-fn package_folders(node: &Path) -> Vec<PathBuf> {
+fn package_folders(node: &Path, mise_tool: &str) -> Vec<PathBuf> {
     let beside_node = node.canonicalize().ok().and_then(|real_path| Some(real_path.parent()?.parent()?.join("lib/node_modules")));
-    let install = mise_install_of("npm-oxlint");
+    let install = mise_install_of(mise_tool);
     let prefix = var_os("npm_config_prefix").map(|folder| PathBuf::from(folder).join("lib/node_modules"));
     let folders = [Some(install.join("node_modules")), Some(install.join("lib/node_modules")), beside_node, prefix, Some(home().join(".npm-global/lib/node_modules"))];
     folders.into_iter().flatten().chain(GLOBAL_PACKAGE_FOLDERS.map(PathBuf::from)).collect()
 }
 
+fn packaged_script(node: &Path, mise_tool: &str, script: &str) -> Option<PathBuf> {
+    package_folders(node, mise_tool).into_iter().map(|folder| folder.join(script)).find(|candidate| candidate.is_file())
+}
+
 pub fn oxlint_script(node: &Path) -> Option<PathBuf> {
-    let installed = package_folders(node).into_iter().map(|folder| folder.join("oxlint/bin/oxlint")).find(|script| script.is_file());
-    installed.or_else(|| on_the_path("oxlint")?.canonicalize().ok().filter(|script| script.ends_with("oxlint/bin/oxlint")))
+    let on_the_search_path = || on_the_path("oxlint")?.canonicalize().ok().filter(|script| script.ends_with(OXLINT_SCRIPT));
+    packaged_script(node, "npm-oxlint", OXLINT_SCRIPT).or_else(on_the_search_path)
+}
+
+pub fn type_checker_script(node: &Path) -> Option<PathBuf> {
+    let beside_oxlint = || Some(oxlint_script(node)?.ancestors().nth(3)?.join(TYPE_CHECKER_SCRIPT)).filter(|script| script.is_file());
+    packaged_script(node, "npm-oxlint-tsgolint", TYPE_CHECKER_SCRIPT).or_else(beside_oxlint)
+}
+
+pub fn biome_program() -> Option<(PathBuf, Option<PathBuf>)> {
+    let chosen = || var_os("BIOME_BIN").map(PathBuf::from).filter(|biome| biome.is_file()).map(|biome| (biome, None));
+    let packaged = || {
+        let node = program("node")?;
+        let script = packaged_script(&node, "npm-biomejs-biome", BIOME_SCRIPT)?;
+        Some((node, Some(script)))
+    };
+    chosen().or_else(packaged).or_else(|| Some((on_the_path("biome")?, None)))
 }

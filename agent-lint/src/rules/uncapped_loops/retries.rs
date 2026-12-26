@@ -1,4 +1,5 @@
 use super::facts::{Change, LoopFacts, encloses};
+use super::replies::HARMLESS_BUILTINS;
 use crate::source::syntax::Place;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -7,32 +8,6 @@ const MAX_TRIES_READ: usize = 8;
 const EMPTY_VALUES: [&str; 3] = ["null", "undefined", "None"];
 const EQUALITIES: [&str; 4] = ["===", "==", "is", "is not"];
 const HARMLESS_OWNERS: [&str; 8] = ["console", "Math", "Object", "Array", "JSON", "String", "Number", "Boolean"];
-const HARMLESS_BUILTINS: [&str; 24] = [
-    "len",
-    "str",
-    "int",
-    "float",
-    "bool",
-    "dict",
-    "list",
-    "set",
-    "tuple",
-    "min",
-    "max",
-    "sum",
-    "sorted",
-    "abs",
-    "print",
-    "isinstance",
-    "getattr",
-    "hasattr",
-    "repr",
-    "range",
-    "enumerate",
-    "zip",
-    "any",
-    "all",
-];
 
 struct Attempt<'facts, 'source> {
     facts: &'facts LoopFacts<'source>,
@@ -47,15 +22,18 @@ struct Attempt<'facts, 'source> {
 fn condition_names<'source>(facts: &LoopFacts<'source>) -> HashSet<&'source str> {
     let syntax = facts.syntax;
     let is_changing = |part: Place| syntax.is_call(part) || syntax.is_await(part) || syntax.members.contains(&part.kind()) || syntax.changes.iter().any(|shape| shape.kind == part.kind());
-    if facts.condition.within().any(is_changing) {
+    if facts.condition_parts().any(|part| is_changing(part) && !facts.is_followed_call(part)) {
         return HashSet::new();
     }
-    syntax.names_read_in(facts.condition).collect()
+    facts.condition_parts().filter(|part| syntax.is_name_or_path_read(*part)).map(Place::text).collect()
 }
 
 fn awaited_names<'source>(facts: &LoopFacts<'source>) -> HashSet<&'source str> {
     let mut names = HashSet::new();
-    for part in facts.condition.within() {
+    for part in facts.condition_parts() {
+        if facts.is_followed_call(part) {
+            names.extend(part.field("arguments").into_iter().flat_map(|given| facts.syntax.names_read_in(given)));
+        }
         if facts.syntax.not_operators.contains(&part.kind()) && part.operator().is_none_or(|operator| operator == "!") {
             names.extend(part.field("argument").map(Place::text));
         }

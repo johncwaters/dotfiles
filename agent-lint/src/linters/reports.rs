@@ -3,8 +3,11 @@ use super::workspace::Side;
 use serde_json::Value;
 use std::collections::HashSet;
 
-const RUFF_SYNTAX_CODE: &str = "invalid-syntax";
-const SHELL_CODES_OF_UNREAD_FILES: [u64; 6] = [1070, 1071, 1072, 1073, 1088, 1089];
+pub const UNPARSED_CODE: &str = "invalid-syntax";
+pub const UNSUPPORTED_SHELL_CODE: &str = "unsupported-shell";
+pub const REJECTED_TYPE_CONFIG_CODE: &str = "typescript(tsconfig-error)";
+const SHELL_CODES_OF_UNPARSED_FILES: [u64; 5] = [1070, 1072, 1073, 1088, 1089];
+const SHELL_CODE_OF_AN_UNSUPPORTED_SHELL: u64 = 1071;
 
 pub struct Finding {
     pub side: Side,
@@ -20,59 +23,96 @@ pub struct Reading {
     unread_files: HashSet<(Side, usize)>,
 }
 
-struct Row<'output> {
-    linted_path: &'output Value,
-    line: &'output Value,
-    code: Option<String>,
-    message: &'output Value,
+pub struct Row {
+    pub path: String,
+    pub line: usize,
+    pub code: String,
+    pub message: String,
 }
 
-fn oxlint_row(diagnostic: &Value) -> Row<'_> {
-    Row { linted_path: &diagnostic["filename"], line: &diagnostic["labels"][0]["span"]["line"], code: diagnostic["code"].as_str().map(str::to_owned), message: &diagnostic["message"] }
+fn text_at(holder: &Value, pointer: &str) -> String {
+    holder.pointer(pointer).and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
-fn ruff_row(diagnostic: &Value) -> Row<'_> {
-    let code = diagnostic["code"].as_str().filter(|code| *code != RUFF_SYNTAX_CODE).map(str::to_owned);
-    Row { linted_path: &diagnostic["filename"], line: &diagnostic["location"]["row"], code, message: &diagnostic["message"] }
+fn code_at(holder: &Value, pointer: &str) -> String {
+    holder.pointer(pointer).and_then(Value::as_str).unwrap_or(UNPARSED_CODE).to_owned()
 }
 
-fn python_scope_row(row: &Value) -> Row<'_> {
-    Row { linted_path: &row["path"], line: &row["line"], code: row["rule"].as_str().map(str::to_owned), message: &row["message"] }
+fn line_at(holder: &Value, pointer: &str) -> usize {
+    holder.pointer(pointer).and_then(Value::as_u64).and_then(|number| usize::try_from(number).ok()).unwrap_or(1)
 }
 
-fn shellcheck_row(comment: &Value) -> Row<'_> {
-    let code = comment["code"].as_u64().filter(|number| !SHELL_CODES_OF_UNREAD_FILES.contains(number)).map(|number| format!("SC{number}"));
-    Row { linted_path: &comment["file"], line: &comment["line"], code, message: &comment["message"] }
+fn oxlint_row(diagnostic: &Value) -> Row {
+    let code = code_at(diagnostic, "/code");
+    let message = text_at(diagnostic, "/message");
+    let explained = if code == REJECTED_TYPE_CONFIG_CODE { format!("{message}: {}", text_at(diagnostic, "/help")) } else { message };
+    Row { path: text_at(diagnostic, "/filename"), line: line_at(diagnostic, "/labels/0/span/line"), code, message: explained }
 }
 
-fn rows_of(linter: Linter, output: &Value) -> Option<Vec<Row<'_>>> {
-    let (rows, row_of): (&Value, fn(&Value) -> Row) = match linter {
-        Linter::Oxlint => (&output["diagnostics"], oxlint_row),
-        Linter::Ruff => (output, ruff_row),
-        Linter::PythonScopes => (output, python_scope_row),
-        Linter::ShellCheck => (&output["comments"], shellcheck_row),
+fn ruff_row(diagnostic: &Value) -> Row {
+    Row { path: text_at(diagnostic, "/filename"), line: line_at(diagnostic, "/location/row"), code: code_at(diagnostic, "/code"), message: text_at(diagnostic, "/message") }
+}
+
+fn python_scope_row(row: &Value) -> Row {
+    let unread = text_at(row, "/unread");
+    let message = if unread.is_empty() { text_at(row, "/message") } else { unread };
+    Row { path: text_at(row, "/path"), line: line_at(row, "/line"), code: code_at(row, "/rule"), message }
+}
+
+fn shellcheck_row(comment: &Value) -> Row {
+    let code = match comment["code"].as_u64().unwrap_or_default() {
+        SHELL_CODE_OF_AN_UNSUPPORTED_SHELL => UNSUPPORTED_SHELL_CODE.to_owned(),
+        unparsed if SHELL_CODES_OF_UNPARSED_FILES.contains(&unparsed) => UNPARSED_CODE.to_owned(),
+        number => format!("SC{number}"),
     };
-    Some(rows.as_array()?.iter().map(row_of).collect())
+    Row { path: text_at(comment, "/file"), line: line_at(comment, "/line"), code, message: text_at(comment, "/message") }
 }
 
-fn line_number(line: &Value) -> usize {
-    line.as_u64().and_then(|number| usize::try_from(number).ok()).unwrap_or(1)
+fn biome_row(diagnostic: &Value) -> Row {
+    Row { path: text_at(diagnostic, "/location/path"), line: line_at(diagnostic, "/location/start/line"), code: text_at(diagnostic, "/category"), message: text_at(diagnostic, "/message") }
+}
+
+fn is_a_biome_lint(diagnostic: &Value) -> bool {
+    text_at(diagnostic, "/category").starts_with("lint/") && text_at(diagnostic, "/severity") != "info"
+}
+
+fn ty_row(diagnostic: &Value) -> Row {
+    let check_name = text_at(diagnostic, "/check_name");
+    let message = text_at(diagnostic, "/description").replacen(&format!("{check_name}: "), "", 1);
+    Row { path: text_at(diagnostic, "/location/path"), line: line_at(diagnostic, "/location/positions/begin/line"), code: format!("ty({check_name})"), message }
+}
+
+pub fn rows_of(linter: Linter, output_text: &str) -> Option<Vec<Row>> {
+    let output: Value = serde_json::from_str(output_text).ok()?;
+    let (list, row_of): (&Value, fn(&Value) -> Row) = match linter {
+        Linter::Oxlint => (&output["diagnostics"], oxlint_row),
+        Linter::Biome => (&output["diagnostics"], biome_row),
+        Linter::Ruff | Linter::RepositoryRuff => (&output, ruff_row),
+        Linter::PythonScopes => (&output, python_scope_row),
+        Linter::ShellCheck => (&output["comments"], shellcheck_row),
+        Linter::Ty => (&output, ty_row),
+        Linter::Clippy | Linter::ImportCircles => return None,
+    };
+    let is_judged = |diagnostic: &&Value| linter != Linter::Biome || is_a_biome_lint(diagnostic);
+    let mut rows: Vec<Row> = list.as_array()?.iter().filter(is_judged).map(row_of).collect();
+    for row in &mut rows {
+        row.message.truncate(row.message.find('\n').unwrap_or(row.message.len()));
+    }
+    Some(rows)
 }
 
 impl Reading {
     pub fn of(linter: Linter, output_text: &str) -> Option<Self> {
-        let output: Value = serde_json::from_str(output_text).ok()?;
         let mut reading = Self { linter, findings: Vec::new(), unread_files: HashSet::new() };
-        for row in rows_of(linter, &output)? {
-            let Some((side, file_index)) = row.linted_path.as_str().and_then(Side::of_linted_path) else {
+        for Row { path, line, code, message } in rows_of(linter, output_text)? {
+            let Some((side, file_index)) = Side::of_linted_path(&path) else {
                 continue;
             };
-            let Some(code) = row.code else {
+            if [UNPARSED_CODE, UNSUPPORTED_SHELL_CODE].contains(&code.as_str()) {
                 reading.unread_files.insert((side, file_index));
                 continue;
-            };
-            let message = row.message.as_str().unwrap_or_default().lines().next().unwrap_or_default().to_owned();
-            reading.findings.push(Finding { side, file_index, line: line_number(row.line), code, message });
+            }
+            reading.findings.push(Finding { side, file_index, line, code, message });
         }
         Some(reading)
     }

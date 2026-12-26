@@ -7,6 +7,32 @@ use std::collections::HashSet;
 
 pub const MAX_PLACES_READ: usize = 1000;
 const MAX_CALLEE_BYTES: usize = 80;
+pub const HARMLESS_BUILTINS: [&str; 24] = [
+    "len",
+    "str",
+    "int",
+    "float",
+    "bool",
+    "dict",
+    "list",
+    "set",
+    "tuple",
+    "min",
+    "max",
+    "sum",
+    "sorted",
+    "abs",
+    "print",
+    "isinstance",
+    "getattr",
+    "hasattr",
+    "repr",
+    "range",
+    "enumerate",
+    "zip",
+    "any",
+    "all",
+];
 const SPREADS: [&str; 3] = ["spread_element", "list_splat", "dictionary_splat"];
 const ARGUMENT_LISTS: [&str; 2] = ["arguments", "argument_list"];
 const JOINING_OPERATORS: [&str; 2] = ["+", "|"];
@@ -56,6 +82,10 @@ pub fn parts_outside_drains<'source>(syntax: &LoopSyntax, value: Option<Place<'s
         }
         !is_drained_inside
     })
+}
+
+pub fn is_fetched(syntax: &LoopSyntax, part: Place) -> bool {
+    syntax.is_call(part) && !is_draining(part) && part.field("function").is_some_and(is_fetching)
 }
 
 fn is_fetching(callee: Place) -> bool {

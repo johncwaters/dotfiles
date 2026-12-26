@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { lintFindings } from "../lint-engines.mjs";
 import { removeAll, runGrowthRule } from "./harness.mjs";
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "rule-coverage-"));
@@ -292,15 +292,21 @@ test("the stamp's linters judge scripts without an extension and the forms no ed
     "rows.py": ["def numbers(rows: list[str]) -> list[int]:\n    parsed: list[int] = []\n    for row in rows:\n        try:\n            parsed.append(int(row))\n        except ValueError:\n            continue\n    return parsed\n", []],
     "imported.py": ["from os import open\n\nopen(\"a\", 0)\nprint(sorted([[1]], key=lambda list: len(list)))\n", ["A004", "A006"]],
     "card.vue": ["<script setup lang=\"ts\">\nconst run = (callback: Function): void => { callback(); };\nrun(() => 1);\n</script>\n", ["typescript(no-unsafe-function-type)"]],
-    "callback.ts": ["export const run = (callback: Function): void => { callback(); };\n", ["typescript(no-unsafe-function-type)"]],
+    "callback.ts": ["export const run = (callback: Function): void => { callback(); };\n", ["typescript(no-unsafe-call)", "typescript(no-unsafe-function-type)"]],
     "sum.ts": ["export function sum(rows: string[]): number {\n  let total = 0;\n  for (const row of rows) {\n    total += row.length;\n  }\n  return total;\n}\n", []],
     "guarded.py": ["def run(is_paid: bool) -> None:\n    if not is_paid:\n        return\n    print(1)\n\n\nif __name__ == \"__main__\":\n    run(True)\n", []],
   };
   const root = fs.mkdtempSync(path.join(folder, "linted-"));
+  const git = (...gitArguments) => spawnSync("git", gitArguments, { cwd: root, encoding: "utf8" }).stdout.trim();
+  git("init", "--quiet");
+  const emptyTree = git("write-tree");
   for (const [filePath, [content]] of Object.entries(refusedRulesByFile)) fs.writeFileSync(path.join(root, filePath), content);
-  const { findings, unjudged } = lintFindings({ root, files: Object.keys(refusedRulesByFile), timeoutMs: 60000 });
+  git("add", "--all");
+  const judged = spawnSync("agent-lint", ["commit", "--base", emptyTree, "--head", git("write-tree"), "--json"], { cwd: root, encoding: "utf8" });
+  const { refusals, unjudged } = JSON.parse(judged.stdout);
   assert.deepEqual(unjudged, []);
-  for (const [filePath, [, expectedRules]] of Object.entries(refusedRulesByFile)) {
-    assert.deepEqual([...new Set(findings.filter((finding) => finding.path === filePath).map(({ rule }) => rule))], expectedRules, filePath);
+  const shownFindings = refusals.flatMap(({ text }) => Array.from(text.matchAll(/^ {4}([\w.-]+):\d+ .*\n {6}\^ (\S+): /gm), ([, filePath, code]) => ({ filePath, code })));
+  for (const [filePath, [, expectedCodes]] of Object.entries(refusedRulesByFile)) {
+    assert.deepEqual(new Set(shownFindings.filter((finding) => finding.filePath === filePath).map(({ code }) => code)), new Set(expectedCodes), filePath);
   }
 });

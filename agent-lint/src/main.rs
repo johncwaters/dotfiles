@@ -4,6 +4,7 @@ mod commit;
 mod crash_log;
 mod file_kind;
 mod generated;
+mod git;
 mod growth;
 mod judge;
 mod language;
@@ -11,6 +12,7 @@ mod linters;
 mod memory;
 mod pattern;
 mod renames;
+mod repository_lint;
 mod rule;
 mod rules;
 mod samples;
@@ -18,13 +20,16 @@ mod source;
 mod text;
 
 use agent::Agent;
+use commit::Question;
+use judge::Refusal;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: agent-lint hook <pre-edit|post-edit> --agent=<claude|codex|agy>
-       agent-lint commit --base <tree> --head <tree> --json
+       agent-lint commit --base <tree> --head <tree> [--whole <folder>]... [--rules <folder>] --json
+       agent-lint check-rules <folder>
        agent-lint rules --json | tools --json | self-test [--linters] | doctor | version";
 const COULD_NOT_RUN: u8 = 2;
 
@@ -39,31 +44,39 @@ fn printed(text: &str) -> ExitCode {
     printed_with(ExitCode::SUCCESS, text)
 }
 
-fn refusal_for(agent: Agent, payload_text: &str) -> Option<String> {
-    let payload: Value = serde_json::from_str(payload_text).ok()?;
-    let refusals = judge::refused_writes(&agent.changes_of(&payload), rules::ALL);
-    let texts: Vec<String> = refusals.into_iter().map(|refusal| refusal.text).collect();
-    (!texts.is_empty()).then(|| agent.refusal(&texts.join("\n\n")).to_string())
+fn joined_texts(refusals: Vec<Refusal>) -> String {
+    refusals.into_iter().map(|refusal| refusal.text).collect::<Vec<_>>().join("\n\n")
 }
 
-fn judge_write(agent_flag: &str) -> ExitCode {
+fn refusal_for(agent: Agent, payload: &Value) -> Option<Value> {
+    let text = joined_texts(judge::refused_writes(&agent.changes_of(payload), rules::ALL));
+    (!text.is_empty()).then(|| agent.refusal(&text))
+}
+
+fn words_after(agent: Agent, payload: &Value) -> Option<Value> {
+    agent.words_after_an_edit(payload, &joined_texts(judge::refused_edits(&agent.edited_files(payload), rules::ALL)))
+}
+
+fn answer_hook(agent_flag: &str, answer_to: fn(Agent, &Value) -> Option<Value>) -> ExitCode {
     let (Some(agent), Ok(payload_text)) = (Agent::from_flag(agent_flag), std::io::read_to_string(std::io::stdin())) else {
         return ExitCode::SUCCESS;
     };
-    let Ok(Some(refusal)) = std::panic::catch_unwind(|| refusal_for(agent, &payload_text)) else {
+    let Ok(Some(answer)) = std::panic::catch_unwind(|| answer_to(agent, &serde_json::from_str(&payload_text).ok()?)) else {
         return ExitCode::SUCCESS;
     };
-    printed(&refusal)
+    printed(&answer.to_string())
 }
 
-fn ignore_edit() -> ExitCode {
-    match std::io::copy(&mut std::io::stdin(), &mut std::io::sink()) {
-        Ok(_) | Err(_) => ExitCode::SUCCESS,
-    }
+fn refuse_usage() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(COULD_NOT_RUN)
 }
 
-fn judge_commit(base_tree: &str, head_tree: &str) -> ExitCode {
-    let judged = std::panic::catch_unwind(|| commit::verdict(Path::new("."), base_tree, head_tree));
+fn judge_commit(base_tree: &str, head_tree: &str, options: &[&str]) -> ExitCode {
+    let Some(question) = Question::of([base_tree, head_tree], options) else {
+        return refuse_usage();
+    };
+    let judged = std::panic::catch_unwind(|| commit::verdict(Path::new("."), &question));
     let verdict = judged.unwrap_or_else(|_| Err("a rule crashed; agent-lint doctor shows where".to_owned()));
     match verdict {
         Ok(refusals) if refusals.is_clean() => printed(&refusals.to_json().to_string()),
@@ -73,6 +86,12 @@ fn judge_commit(base_tree: &str, head_tree: &str) -> ExitCode {
             ExitCode::from(COULD_NOT_RUN)
         }
     }
+}
+
+fn check_rules(rule_folder: &str) -> ExitCode {
+    let problems = repository_lint::rule_check::rules_that_do_not_run(Path::new(rule_folder)).unwrap_or_else(|reason| vec![reason]);
+    let exit_code = if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    printed_with(exit_code, &problems.join("\n"))
 }
 
 fn list_rules() -> ExitCode {
@@ -114,18 +133,16 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["hook", "pre-edit", agent_flag] => judge_write(agent_flag),
-        ["hook", "post-edit", _] => ignore_edit(),
-        ["commit", "--base", base_tree, "--head", head_tree, "--json"] => judge_commit(base_tree, head_tree),
+        ["hook", "pre-edit", agent_flag] => answer_hook(agent_flag, refusal_for),
+        ["hook", "post-edit", agent_flag] => answer_hook(agent_flag, words_after),
+        ["commit", "--base", base_tree, "--head", head_tree, options @ .., "--json"] => judge_commit(base_tree, head_tree, options),
+        ["check-rules", rule_folder] => check_rules(rule_folder),
         ["rules", "--json"] => list_rules(),
         ["tools", "--json"] => list_edit_tools(),
         ["self-test"] => run_self_test(|_| Vec::new()),
-        ["self-test", "--linters"] => run_self_test(linters::failures_through_linters),
+        ["self-test", "--linters"] => run_self_test(repository_lint::samples::failures_through_linters),
         ["doctor"] => examine(),
         ["version"] => printed(build::SOURCE_HASH),
-        _ => {
-            eprintln!("{USAGE}");
-            ExitCode::from(COULD_NOT_RUN)
-        }
+        _ => refuse_usage(),
     }
 }

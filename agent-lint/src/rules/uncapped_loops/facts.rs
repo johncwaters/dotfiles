@@ -1,3 +1,4 @@
+use super::helpers::{Followed, Helpers};
 use super::syntax::LoopSyntax;
 use crate::source::syntax::Place;
 use std::ops::Range;
@@ -19,6 +20,7 @@ pub struct LoopFacts<'source> {
     pub ways_out: Vec<Place<'source>>,
     pub assertions: Vec<Place<'source>>,
     pub tries: Vec<Place<'source>>,
+    pub followed: Vec<Followed<'source>>,
     inner_functions: Vec<Range<usize>>,
 }
 
@@ -48,9 +50,19 @@ fn leave_ended(open_ends: &mut Vec<usize>, offset: usize) {
 }
 
 impl<'source> LoopFacts<'source> {
-    pub fn of(syntax: &'static LoopSyntax, place: Place<'source>) -> Option<Self> {
+    pub fn of(syntax: &'static LoopSyntax, place: Place<'source>, helpers: &Helpers<'source>) -> Option<Self> {
         let (condition, body) = (place.field("condition")?, place.field("body")?);
-        let mut facts = Self { syntax, place, condition, changes: Vec::new(), ways_out: Vec::new(), assertions: Vec::new(), tries: Vec::new(), inner_functions: Vec::new() };
+        let mut facts = Self {
+            syntax,
+            place,
+            condition,
+            changes: Vec::new(),
+            ways_out: Vec::new(),
+            assertions: Vec::new(),
+            tries: Vec::new(),
+            followed: helpers.followed_in(condition),
+            inner_functions: Vec::new(),
+        };
         let mut breakable_ends: Vec<usize> = Vec::new();
         let mut guard_ends: Vec<usize> = Vec::new();
         for part in body.within() {
@@ -69,6 +81,30 @@ impl<'source> LoopFacts<'source> {
             facts.read(part, breakable_ends.is_empty(), !guard_ends.is_empty());
         }
         Some(facts)
+    }
+
+    pub fn condition_parts(&self) -> impl Iterator<Item = Place<'source>> {
+        self.condition.within().filter(|part| !self.followed.iter().any(|call| call.names(*part)))
+    }
+
+    pub fn is_followed_call(&self, part: Place<'source>) -> bool {
+        self.syntax.is_call(part) && part.field("function").is_some_and(|callee| self.followed.iter().any(|call| *call.callee() == callee.range()))
+    }
+
+    pub fn places_judged(&self) -> impl Iterator<Item = Place<'source>> {
+        std::iter::once(self.condition).chain(self.followed.iter().map(|call| call.body))
+    }
+
+    pub fn texts_judged(&self) -> Vec<&'source str> {
+        let mut read_from = 0;
+        let mut texts: Vec<&str> = self.followed.iter().map(|call| call.body.text()).collect();
+        for callee in self.followed.iter().map(Followed::callee) {
+            let start = callee.start - self.condition.start();
+            texts.push(&self.condition.text()[read_from..start]);
+            read_from = callee.end - self.condition.start();
+        }
+        texts.push(&self.condition.text()[read_from..]);
+        texts
     }
 
     fn read(&mut self, part: Place<'source>, is_what_a_break_leaves: bool, is_guarded: bool) {

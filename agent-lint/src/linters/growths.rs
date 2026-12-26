@@ -1,5 +1,5 @@
 use super::owners::{Owner, Owners};
-use super::reports::{Finding, Reading};
+use super::reports::Reading;
 use super::workspace::Side;
 use super::{LintedFile, Weight};
 use crate::growth::{Findings, Growth};
@@ -25,19 +25,19 @@ fn numbers_in(message: &str) -> Vec<usize> {
     message.split(|letter: char| !letter.is_ascii_digit()).filter_map(|digits| digits.parse().ok()).collect()
 }
 
-fn weight_of(finding: &Finding, weight: Weight) -> usize {
-    match (weight, numbers_in(&finding.message).as_slice()) {
+pub fn weight_of(message: &str, weight: Weight) -> usize {
+    match (weight, numbers_in(message).as_slice()) {
         (Weight::PastItsLimit, [.., measured, limit]) => measured.saturating_sub(*limit).max(1),
         _ => 1,
     }
 }
 
-fn line_text<'text>(lines: &Lines<'text>, number: usize) -> &'text str {
+pub fn line_text<'text>(lines: &Lines<'text>, number: usize) -> &'text str {
     if number == 0 || number > lines.count() { "" } else { lines.trimmed(number - 1) }
 }
 
-fn growth_language(file: &LintedFile) -> Language {
-    match file.language {
+pub fn growth_language(file_language: Language) -> Language {
+    match file_language {
         Language::Markup | Language::Astro => Language::TypeScript,
         language => language,
     }
@@ -50,7 +50,7 @@ fn shown_with(line: &str, message: &str) -> String {
 }
 
 fn growth_of(rule: &'static Rule, file: &LintedFile, reports: &Reports) -> Option<RuleGrowth> {
-    let language = growth_language(file);
+    let language = growth_language(file.language);
     let growth = Growth::between(&Findings::reported(&reports.before, language), &Findings::reported(&reports.after, language), Counting::NetGrowth);
     let new_lines = growth.new_lines.iter().take(MAX_KEPT_LINES).map(|line| {
         let shown = shown_with(&line.shown, reports.message_by_line.get(&*line.shown).copied().unwrap_or_default());
@@ -68,7 +68,7 @@ fn growth_of(rule: &'static Rule, file: &LintedFile, reports: &Reports) -> Optio
 }
 
 fn growths_in(reading: &Reading, index: usize, file: &LintedFile, rules: &[&'static Rule]) -> Vec<RuleGrowth> {
-    let owners = Owners::for_file(rules, reading.linter, file.path);
+    let owners = Owners::at_a_write_of(file.path, rules, reading.linter);
     let (lines_before, lines_after) = (Lines::of(file.before), Lines::of(file.after));
     let mut reports_by_code: BTreeMap<(&str, &str), (&'static Rule, Reports)> = BTreeMap::new();
     for finding in reading.findings.iter().filter(|finding| finding.file_index == index) {
@@ -78,7 +78,7 @@ fn growths_in(reading: &Reading, index: usize, file: &LintedFile, rules: &[&'sta
             continue;
         };
         let (_, reports) = reports_by_code.entry((&finding.code, rule.id)).or_insert_with(|| (rule, Reports { is_second_reading, ..Reports::default() }));
-        let report = Report { count: weight_of(finding, weight), shown: line.to_owned() };
+        let report = Report { count: weight_of(&finding.message, weight), shown: line.to_owned() };
         if !is_after {
             reports.before.push(report);
             continue;

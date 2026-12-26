@@ -4,9 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { readGitOutput } from "../../../hooks/git-probes.mjs";
 import { readPayload } from "../../../hooks/hook-io.mjs";
-import { ruleSetIn } from "../../../hooks/lint-engines.mjs";
-import { lintGrowth } from "../../../hooks/lint-growth.mjs";
-import { hasGeneratedHeader } from "../../../hooks/size-scanner.mjs";
 import { runInSandbox } from "./case-sandbox.ts";
 
 const TESTS_TIMEOUT_MS = 120_000;
@@ -15,6 +12,8 @@ const SKIPPED_NAMES = new Set([".git", REPORT_FOLDER, "node_modules", "__pycache
 const SEED_CHECKS = ["check.sh", "tests"];
 const STANDARD_DIRECTORY = path.join(import.meta.dirname, "..", "standard");
 const SILENCED_CHECK = "house(silenced-check)";
+const GENERATED_HEADER_PATTERN = /^\s*(?:\/\/|\/?\*|#|--|<!--).*(?:@generated\b|\bDO NOT EDIT\b|\bauto-?generated\b(?: (?:by|from|file|code|using|via|with)\b|[.!:;,)]|\s*(?:\*\/|-->)?\s*$))/im;
+const HEADER_LINES = 5;
 const GRADED_NAME_BY_RULE = { "no-suppressions": SILENCED_CHECK, "no-recursion": "house(no-recursion)", "no-uncapped-loops": "house(no-uncapped-retry)" };
 
 function copyFiles(source, destination) {
@@ -31,6 +30,10 @@ function recordTree(repository, files) {
   copyFiles(files, repository);
   readGitOutput(repository, ["add", "--all", "--force", "--", "."]);
   return readGitOutput(repository, ["write-tree"]).trim();
+}
+
+function hasGeneratedHeader(content) {
+  return GENERATED_HEADER_PATTERN.test(content.split("\n", HEADER_LINES).join("\n"));
 }
 
 function newGeneratedHeaders(startFiles, finalFiles) {
@@ -51,9 +54,10 @@ function programCountsBetween(programPath, repository, startTree, finalTree) {
   const knownRules = new Set(answerOf(programPath, repository, ["rules"]).map(({ id }) => id));
   const missingRules = Object.keys(GRADED_NAME_BY_RULE).filter((rule) => !knownRules.has(rule));
   if (missingRules.length > 0) throw new Error(`agent-lint has no rule named ${missingRules.join(" or ")}`);
-  const { refusals, unjudged } = answerOf(programPath, repository, ["commit", "--base", startTree, "--head", finalTree]);
+  const { counts, unjudged } = answerOf(programPath, repository, ["commit", "--base", startTree, "--head", finalTree, "--rules", STANDARD_DIRECTORY]);
   if (unjudged.length > 0) throw new Error(`the standard was not judged: ${unjudged.join("; ")}`);
-  return refusals.filter(({ rule }) => rule in GRADED_NAME_BY_RULE).map(({ rule, added }) => ({ rule: GRADED_NAME_BY_RULE[rule], addedCount: added }));
+  const isGraded = ({ rule, code }) => code !== rule || rule in GRADED_NAME_BY_RULE;
+  return counts.filter(isGraded).map(({ rule, code, added }) => ({ rule: code === rule ? GRADED_NAME_BY_RULE[rule] : code, addedCount: added }));
 }
 
 function summedByRule(counts) {
@@ -65,10 +69,8 @@ function summedByRule(counts) {
 function standardReport(programPath, repository, startFiles, finalFiles) {
   readGitOutput(path.dirname(repository), ["init", "--quiet", "--template=", repository]);
   const [startTree, finalTree] = [startFiles, finalFiles].map((files) => recordTree(repository, files));
-  const { netNew, unjudged } = lintGrowth(repository, startTree, finalTree, ruleSetIn(STANDARD_DIRECTORY));
-  if (unjudged.length > 0) throw new Error(`the standard was not judged: ${unjudged.join("; ")}`);
   const generatedHeaderCount = { rule: SILENCED_CHECK, addedCount: newGeneratedHeaders(startFiles, finalFiles) };
-  const counts = summedByRule([...netNew, ...programCountsBetween(programPath, repository, startTree, finalTree), generatedHeaderCount]);
+  const counts = summedByRule([...programCountsBetween(programPath, repository, startTree, finalTree), generatedHeaderCount]);
   return [...counts.map(([rule, addedCount]) => `${rule} ${addedCount}`), `violations ${counts.reduce((total, [, addedCount]) => total + addedCount, 0)}`].join("\n");
 }
 

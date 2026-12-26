@@ -20,7 +20,10 @@ mod recursion;
 mod risky_rust;
 mod suppressions;
 mod timers;
+mod typed_code;
 mod uncapped_loops;
+mod unproven_names;
+mod whole_repository;
 
 use crate::rule::Rule;
 
@@ -55,4 +58,14 @@ pub const ALL: &[&Rule] = &[
     &endless_loops::ENDLESS_LOOPS,
     &uncapped_loops::UNCAPPED_LOOPS,
     &known_mistakes::KNOWN_MISTAKES,
+    &unproven_names::UNUSED_NAMES,
+    &unproven_names::UNDEFINED_NAMES,
+    &typed_code::LOST_PROMISES,
+    &typed_code::LEAKED_ANY,
+    &typed_code::OBJECT_TEXT,
+    &typed_code::TYPE_ERRORS,
+    &whole_repository::REPOSITORY_RULES,
+    &whole_repository::IMPORT_CIRCLES,
+    &whole_repository::IGNORED_RESULTS,
+    &whole_repository::CODE_MUST_PARSE,
 ];

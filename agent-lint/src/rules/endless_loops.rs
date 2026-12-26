@@ -24,6 +24,7 @@ pub const ENDLESS_LOOPS: Rule = Rule {
         Check::Text { languages: &[TypeScript, Tsx, Dart, Java, C, CSharp, Kotlin, Php, Scala, Rust, Swift, GdScript, Go, Shell, Python], offsets: endless_loops_in },
         Check::Linter(Linted::by(Linter::Oxlint, &["eslint(no-constant-condition)"]).on_lines(|line| is_a_loop(line) && !BRACED.matches(line))),
         Check::Linter(Linted::by(Linter::Oxlint, &["eslint(for-direction)"])),
+        Check::Linter(Linted::second_reading_by(Linter::Clippy, &["clippy::infinite_loop"]).at_the_commit()),
     ],
     rewrites: &[
         Rewrite {

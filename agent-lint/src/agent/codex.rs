@@ -1,6 +1,7 @@
 use super::patch::{FilePatch, Operation, file_patches};
 use super::{Baseline, Replacement, edited, path_under, read_baseline, text_field, written};
 use crate::judge::FileChange;
+use crate::repository_lint::after_edit::EditedFile;
 use serde_json::Value;
 
 pub const EDIT_TOOL: &str = "apply_patch";
@@ -33,11 +34,20 @@ fn change_of(file_patch: &FilePatch, working_directory: Option<&str>) -> Option<
     }
 }
 
-pub fn changes_of(payload: &Value) -> Vec<FileChange> {
+fn patches_in(payload: &Value) -> Vec<FilePatch> {
     if text_field(payload, "tool_name") != Some(EDIT_TOOL) {
         return Vec::new();
     }
     let patch_text = payload.get("tool_input").and_then(|tool_input| text_field(tool_input, "command"));
-    let patches = patch_text.and_then(file_patches).unwrap_or_default();
-    patches.iter().filter_map(|file_patch| change_of(file_patch, text_field(payload, "cwd"))).collect()
+    patch_text.and_then(file_patches).unwrap_or_default()
+}
+
+pub fn changes_of(payload: &Value) -> Vec<FileChange> {
+    patches_in(payload).iter().filter_map(|file_patch| change_of(file_patch, text_field(payload, "cwd"))).collect()
+}
+
+pub fn edited_files(payload: &Value) -> Vec<EditedFile> {
+    let under = |file_path: &str| path_under(text_field(payload, "cwd"), file_path);
+    let patches = patches_in(payload).into_iter().filter(|file_patch| file_patch.operation != Operation::Delete);
+    patches.map(|file_patch| EditedFile { read_path: under(&file_patch.read_path), written_path: under(&file_patch.written_path) }).collect()
 }

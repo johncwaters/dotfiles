@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { builtProgramPath, linterLocations } from "../lib/rules-run.ts";
+import { linterLocations } from "../lib/rules-run.ts";
+import { builtProgramPath } from "../lib/target.ts";
 
 const SKILL_DIRECTORY = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "skill-measure-test-"));
@@ -257,5 +258,5 @@ test("the checker scores a run against the start it recorded, whatever the run d
   writeFile(inWorkspace("made.py"), "ONE = 1\n");
   const emptyFolder = path.join(sandbox, "no-python-tools");
   runChecker("Stop", { PYTHONUSERBASE: emptyFolder, MISE_DATA_DIR: emptyFolder });
-  assert.match(fs.readFileSync(faultPath, "utf8"), /the standard was not judged: Ruff/);
+  assert.match(fs.readFileSync(faultPath, "utf8"), /could not judge this commit: Ruff did not run: \w+Error: No module named/);
 });

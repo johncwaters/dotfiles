@@ -1,5 +1,6 @@
-use super::{EditReader, Replacement, change_read_by, edited, path_under, text_field, written};
+use super::{EditReader, Replacement, change_read_by, edited, edited_in_place, path_under, text_field, written};
 use crate::judge::FileChange;
+use crate::repository_lint::after_edit::EditedFile;
 use serde_json::Value;
 
 struct PairFields {
@@ -50,4 +51,9 @@ fn whole_file(payload: &Value) -> Option<FileChange> {
 pub fn changes_of(payload: &Value) -> Vec<FileChange> {
     let read = || change_read_by(&EDIT_READERS, text_field(payload.get("toolCall")?, "name")?, payload);
     read().into_iter().collect()
+}
+
+pub fn edited_files(payload: &Value) -> Vec<EditedFile> {
+    let named = [EDIT_FIELDS.file_path, REPLACE_FIELDS.file_path].into_iter().find_map(|field| file_path_of(payload, field));
+    named.map(edited_in_place).unwrap_or_default()
 }

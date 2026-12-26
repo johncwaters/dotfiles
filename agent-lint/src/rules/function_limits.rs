@@ -25,6 +25,8 @@ pub const FUNCTION_LIMITS: Rule = Rule {
         Check::Linter(Linted::by(Linter::Oxlint, &["eslint(max-lines-per-function)"]).measured().except_in(&MAY_HOLD_LONG_FUNCTIONS)),
         Check::Linter(Linted::by(Linter::Ruff, &["C901", "PLR0912", "PLR0913", "PLR1702"]).measured()),
         Check::Linter(Linted::by(Linter::Ruff, &["PLR0915"]).measured().except_in(&MAY_HOLD_LONG_FUNCTIONS)),
+        Check::Linter(Linted::second_reading_by(Linter::Clippy, &["clippy::too_many_arguments", "clippy::excessive_nesting", "clippy::cognitive_complexity"]).measured().at_the_commit()),
+        Check::Linter(Linted::second_reading_by(Linter::Clippy, &["clippy::too_many_lines"]).measured().except_in(&MAY_HOLD_LONG_FUNCTIONS).at_the_commit()),
     ],
     rewrites: samples::REWRITES,
     passing: samples::PASSING,

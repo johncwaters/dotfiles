@@ -4,6 +4,7 @@ mod codex;
 mod patch;
 
 use crate::judge::{FileChange, MAX_JUDGED_BYTES, Replaced};
+use crate::repository_lint::after_edit::EditedFile;
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{ErrorKind, Read};
@@ -74,6 +75,25 @@ impl Agent {
         }
     }
 
+    pub fn edited_files(self, payload: &Value) -> Vec<EditedFile> {
+        if text_field(payload, "error").is_some_and(|failure| !failure.is_empty()) {
+            return Vec::new();
+        }
+        match self {
+            Self::Claude => claude::edited_files(payload),
+            Self::Codex => codex::edited_files(payload),
+            Self::Agy => agy::edited_files(payload),
+        }
+    }
+
+    pub fn words_after_an_edit(self, payload: &Value, text: &str) -> Option<Value> {
+        if self == Self::Agy {
+            let answered = text_field(payload, "result").filter(|_| !text.is_empty());
+            return Some(answered.map_or_else(|| json!({}), |answer| json!({ "overwriteResult": format!("{answer}\n\n{text}") })));
+        }
+        (!text.is_empty()).then(|| json!({ "hookSpecificOutput": { "hookEventName": "PostToolUse", "additionalContext": text } }))
+    }
+
     pub fn refusal(self, text: &str) -> Value {
         match self {
             Self::Agy => json!({ "decision": "deny", "reason": text }),
@@ -107,6 +127,10 @@ pub fn read_baseline(file_path: &str) -> Baseline {
         Err(failure) if failure.kind() == ErrorKind::NotFound => Baseline::Missing,
         Err(_) => Baseline::Unreadable,
     }
+}
+
+fn edited_in_place(file_path: String) -> Vec<EditedFile> {
+    vec![EditedFile { read_path: file_path.clone(), written_path: file_path }]
 }
 
 fn change_read_by(readers: &[(&str, EditReader)], tool_name: &str, payload: &Value) -> Option<FileChange> {

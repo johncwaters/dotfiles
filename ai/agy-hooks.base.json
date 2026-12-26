@@ -49,12 +49,7 @@
           {
             "type": "command",
             "command": "\"{{HOME}}/.local/bin/agent-lint\" hook post-edit --agent=agy",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "command": "node \"{{HOME}}/.claude/hooks/note-lint.mjs\" --agent=agy",
-            "timeout": 30
+            "timeout": 20
           }
         ]
       }

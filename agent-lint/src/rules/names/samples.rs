@@ -43,6 +43,7 @@ pub const DURATION_REWRITES: &[Rewrite] = &[
         write: "class Client(Base):\n    def __init__(self, timeout_seconds=5):\n        pass",
     },
     Rewrite { languages: &[Python], refused: "ERROR_TOAST_DURATION = 5000", write: "ERROR_TOAST_DURATION_MS = 5000" },
+    Rewrite { languages: &[Python], refused: "SECOND_RETRY_DELAY = 5", write: "SECOND_RETRY_DELAY_SECONDS = 5" },
     Rewrite { languages: &[Rust], refused: "const TIMEOUT: u64 = 30;", write: "const TIMEOUT_SECONDS: u64 = 30;" },
     Rewrite { languages: &[Dart], refused: "const int retryDelay = 500;", write: "const int retryDelayMs = 500;" },
 ];
@@ -81,4 +82,6 @@ pub const MEASURED: &[Passing] = &[
     Passing { languages: &[TypeScript, Tsx], code: "class Page extends Player {\n  duration = 60;\n}" },
     Passing { languages: &[Rust], code: "fn load(timeout_ms: u64, delay: Duration) {}" },
     Passing { languages: &[Dart], code: "final timeout = Duration(seconds: 1);" },
+    Passing { languages: &[TypeScript, Tsx, Python], code: "SECONDS_WHEN_SERVER_GIVES_NO_DELAY = 5" },
+    Passing { languages: &[Rust], code: "const MAX_SECONDS_OF_DELAY: u64 = 5;" },
 ];

@@ -1,22 +1,14 @@
+use crate::git::{git_answer, started_git};
 use crate::judge::{FileChange, MAX_JUDGED_BYTES};
-use crate::memory::uncapped;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout};
 
 const REGULAR_FILE_MODES: [&str; 2] = ["100644", "100755"];
-const SAFE_SETTINGS: [&str; 6] = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit"];
 
 pub struct ChangedFile {
     pub file_path: String,
     blobs: [Option<String>; 2],
-}
-
-fn started_git(repository: &Path, git_arguments: &[&str]) -> Result<Child, String> {
-    let mut command = Command::new("git");
-    command.current_dir(repository).env("GIT_NO_LAZY_FETCH", "1").args(SAFE_SETTINGS).args(git_arguments);
-    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    uncapped(|| command.spawn()).map_err(|failure| format!("git did not start: {failure}"))
 }
 
 fn changed_file(header: &str, file_path: &str) -> Option<ChangedFile> {
@@ -29,12 +21,7 @@ fn changed_file(header: &str, file_path: &str) -> Option<ChangedFile> {
 }
 
 pub fn changed_files(repository: &Path, base_tree: &str, head_tree: &str) -> Result<Vec<ChangedFile>, String> {
-    let diff = started_git(repository, &["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", base_tree, head_tree, "--"])?;
-    let listing = diff.wait_with_output().map_err(|failure| format!("git diff-tree was lost: {failure}"))?;
-    if !listing.status.success() {
-        return Err(format!("git diff-tree failed: {}", String::from_utf8_lossy(&listing.stderr).trim()));
-    }
-    let listed = String::from_utf8_lossy(&listing.stdout).into_owned();
+    let listed = git_answer(repository, &["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", base_tree, head_tree, "--"])?;
     let fields: Vec<&str> = listed.split_terminator('\0').collect();
     Ok(fields.as_chunks::<2>().0.iter().filter_map(|[header, file_path]| changed_file(header, file_path)).collect())
 }

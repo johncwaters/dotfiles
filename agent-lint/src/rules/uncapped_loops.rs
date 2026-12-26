@@ -1,6 +1,7 @@
 mod bounds;
 mod elsewhere;
 mod facts;
+mod helpers;
 mod paging;
 mod replies;
 mod retries;
@@ -13,6 +14,7 @@ use crate::rule::{Check, Counted, Counting, Rule, Stage};
 use crate::source::syntax::SyntaxTree;
 use elsewhere::ChangesElsewhere;
 use facts::LoopFacts;
+use helpers::Helpers;
 use std::cell::LazyCell;
 use syntax::LoopSyntax;
 
@@ -38,6 +40,7 @@ const MAX_LOOPS_AROUND: usize = 8;
 fn uncapped_loops_in<'tree>(tree: &'tree SyntaxTree<'tree>, syntax: &'static LoopSyntax) -> Vec<usize> {
     let mut open_loop_ends: Vec<usize> = Vec::new();
     let mut offsets = Vec::new();
+    let helpers = Helpers::read_in(tree, syntax);
     let changes_elsewhere = LazyCell::new(|| ChangesElsewhere::read_in(tree, syntax));
     for place in tree.places().filter(|place| syntax.condition_loops.contains(&place.kind())) {
         while open_loop_ends.pop_if(|end| *end <= place.start()).is_some() {}
@@ -45,7 +48,7 @@ fn uncapped_loops_in<'tree>(tree: &'tree SyntaxTree<'tree>, syntax: &'static Loo
         if open_loop_ends.len() > MAX_LOOPS_AROUND {
             continue;
         }
-        let Some(facts) = LoopFacts::of(syntax, place) else {
+        let Some(facts) = LoopFacts::of(syntax, place, &helpers) else {
             continue;
         };
         let is_uncapped = retries::ends_only_when_its_try_succeeds(&facts) || paging::ends_only_by_a_reply(&facts);

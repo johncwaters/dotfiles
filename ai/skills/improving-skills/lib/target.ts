@@ -1,9 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { lintFindings, ruleSetIn } from "../../../hooks/lint-engines.mjs";
 import { npmGlobalRoots } from "../../../hooks/validate-file.mjs";
 import { readRetroLedger } from "../../running-retros/lib/ledger.ts";
 import { textsUnder } from "./case-text.ts";
@@ -23,7 +21,7 @@ const TAG_LINE = /^\s*<\/?[a-z_]+>/m;
 const MISSING_PART = "missing";
 const SEVERITIES = ["off", "warn", "error"];
 const LINT_TIMEOUT_MS = 60_000;
-const LINT_SAMPLES = { "sample.ts": "export const one = 1;\n", "sample.py": "ONE = 1\n" };
+export const PROGRAM_DIRECTORY = path.join(import.meta.dirname, "..", "..", "..", "..", "agent-lint");
 const RUFF_CODE = /^[A-Z]+\d*$/;
 const RUFF_DEFAULT_LIMITS: Record<string, number> = {
   "lint.mccabe.max-complexity": 10, "lint.pylint.max-args": 5, "lint.pylint.max-bool-expr": 5, "lint.pylint.max-branches": 12, "lint.pylint.max-locals": 15,
@@ -148,15 +146,13 @@ function changedSectionLayout(baseText: string, candidateText: string): string[]
   return [...(isLayoutChanged ? [`${AGENT_RULES_PATH} changed outside its code_ sections, or a section was added, renamed, or removed`] : []), ...nestedTags];
 }
 
+export const builtProgramPath = (programDirectory: string = PROGRAM_DIRECTORY): string => execFileSync("bash", [path.join(programDirectory, "build.sh")], { encoding: "utf8" }).trim();
+
 export function rulesThatDoNotRun(tree: string): string[] {
-  const sampleDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rules-sample-")));
-  try {
-    for (const [fileName, text] of Object.entries(LINT_SAMPLES)) fs.writeFileSync(path.join(sampleDirectory, fileName), text);
-    const { unjudged } = lintFindings({ root: sampleDirectory, files: Object.keys(LINT_SAMPLES), targets: undefined, isTypeAware: true, timeoutMs: LINT_TIMEOUT_MS, ruleSet: ruleSetIn(path.join(tree, path.dirname(OXLINT_CONFIG_PATH))) });
-    return unjudged.map(({ engine, explanation }: { engine: string; explanation: string }) => `${engine} cannot run these rules: ${explanation}`);
-  } finally {
-    fs.rmSync(sampleDirectory, { recursive: true, force: true });
-  }
+  const check = spawnSync(builtProgramPath(), ["check-rules", path.join(tree, path.dirname(OXLINT_CONFIG_PATH))], { encoding: "utf8" });
+  if (check.status === 0) return [];
+  if (check.status !== 1) throw new Error(`agent-lint did not check the rules: ${check.error?.message ?? check.stderr}`);
+  return check.stdout.trim().split("\n");
 }
 
 function alwaysOnRules(): Set<string> {

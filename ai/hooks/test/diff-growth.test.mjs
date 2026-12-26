@@ -37,6 +37,11 @@ function stamp(repository, gate = "gating-reviews", changedEnvironment = {}) {
   });
 }
 
+function assertShows(output, place, code) {
+  const [filePath, line] = place.split(":");
+  assert.match(output, new RegExp(`^ {4}${RegExp.escape(filePath)}:${line} .*\\n {6}\\^ ${RegExp.escape(code)}: `, "m"));
+}
+
 const ELSE_BRANCH = ["if (x) { a(); }", "e" + "lse { b(); }"].join(" ");
 
 test("a review stamp refuses a diff that grows a rule by any write route, in every repo", () => {
@@ -104,13 +109,30 @@ test("a review stamp refuses lint problems the change adds, callers in untouched
   writeInto(owned, "save.ts", "export async function save(): Promise<void> {}\nasync function load(): Promise<void> {}\nload();\n");
   const brokenCaller = stamp(owned);
   assert.equal(brokenCaller.status, 32, brokenCaller.stderr);
-  assert.match(brokenCaller.stderr, /1 net-new typescript\(no-floating-promises\)\n {2}caller\.ts:2 /);
+  assert.match(brokenCaller.stderr, /^ERROR: no-lost-promises refused this commit for caller\.ts\.\nWhy: it adds 1 promise nobody waits for;/m);
+  assertShows(brokenCaller.stderr, "caller.ts:2", "typescript(no-floating-promises)");
 
   runGit(owned, ["checkout", "-q", "save.ts"]);
+  writeInto(owned, "fresh.ts", "export const limit = 1;\n");
+  const onlyAdded = stamp(owned);
+  assert.equal(onlyAdded.status, 0, onlyAdded.stderr);
+  fs.rmSync(path.join(owned, "fresh.ts"));
+  fs.mkdirSync(path.join(owned, "deck"));
+  writeInto(owned, "deck/__init__.py", "");
+  writeInto(owned, "deck/helpers.py", "ONE = 1\n");
+  writeInto(owned, "main.py", "from deck import helpers\n\nprint(helpers.ONE)\n");
+  commitAll(owned);
+  fs.rmSync(path.join(owned, "deck/helpers.py"));
+  const onlyDeleted = stamp(owned);
+  assert.equal(onlyDeleted.status, 32, onlyDeleted.stderr);
+  assertShows(onlyDeleted.stderr, "main.py:1", "ty(missing-module-member)");
+  runGit(owned, ["checkout", "-q", "deck/helpers.py"]);
+
   writeInto(owned, "job.py", "def run() -> None:\n    try:\n        print(1)\n    except Exception:\n        print(2)\n\n\ncount: int = \"one\"\n");
   const python = stamp(owned);
   assert.equal(python.status, 32, python.stderr);
-  for (const expectedText of ["BLE001", "job.py:4", "ty(invalid-assignment)"]) assert.ok(python.stderr.includes(expectedText), python.stderr);
+  assertShows(python.stderr, "job.py:4", "BLE001");
+  assertShows(python.stderr, "job.py:8", "ty(invalid-assignment)");
 });
 
 test("a review stamp refuses leaked any, rebound Python names, and risky shell, and judges no leak where types do not resolve", () => {
@@ -127,9 +149,41 @@ test("a review stamp refuses leaked any, rebound Python names, and risky shell, 
   writeInto(foreign, "climb.py", "limit = 3\n\n\ndef climb(count: int) -> int:\n    count = count + 1\n    limit = count\n    _ = [count for count in range(limit)]\n    return 1 if limit else 2 if count else 3\n");
   const refused = stamp(foreign);
   assert.equal(refused.status, 32, refused.stderr);
-  for (const expectedText of ["no-unsafe-member-access)\n  leak.ts:2", "no-non-null-assertion)\n  leak.ts:3", "SC2086\n  remove.sh:1", "house(no-param-reassign)\n  climb.py:5", "house(no-shadow)\n  climb.py:6", "house(no-shadow)\n  climb.py:6 limit is already bound in an outer scope; rename one\n  climb.py:7 count", "house(no-nested-ternary)\n  climb.py:8"]) {
-    assert.ok(refused.stderr.includes(expectedText), `${expectedText} missing from ${refused.stderr}`);
-  }
+  const codeByPlace = { "leak.ts:2": "typescript(no-unsafe-member-access)", "remove.sh:1": "SC2086", "climb.py:5": "house(no-param-reassign)", "climb.py:6": "house(no-shadow)", "climb.py:7": "house(no-shadow)", "climb.py:8": "house(no-nested-ternary)" };
+  for (const [place, code] of Object.entries(codeByPlace)) assertShows(refused.stderr, place, code);
+  assert.match(refused.stderr, /ERROR: no-non-null-assertions refused this commit for leak\.ts/);
+});
+
+test("a file that cannot be judged hides no problem the change adds elsewhere", () => {
+  const foreign = makeLintedRepository(false);
+  const leakNamed = (name) => `export const ${name}: string = JSON.parse("{}").${name};\n`;
+  writeInto(foreign, "prompt.sh", "#!/bin/zsh\nprint -P hi\n");
+  writeInto(foreign, "old.ts", leakNamed("first"));
+  commitAll(foreign);
+  fs.rmSync(path.join(foreign, "prompt.sh"));
+  writeInto(foreign, "remove.sh", "rm $1\n");
+  writeInto(foreign, "old.ts", `import { gone } from "not-installed";\ngone();\n${leakNamed("first")}`);
+  writeInto(foreign, "fresh.ts", leakNamed("second"));
+  const refused = stamp(foreign);
+  assert.equal(refused.status, 32, refused.stderr);
+  assertShows(refused.stderr, "remove.sh:1", "SC2086");
+  assertShows(refused.stderr, "fresh.ts:1", "typescript(no-unsafe-assignment)");
+});
+
+test("a caller of a linked workspace package is judged against the package the change holds", () => {
+  const owned = makeLintedRepository(true);
+  fs.mkdirSync(path.join(owned, "packages/deck"), { recursive: true });
+  fs.mkdirSync(path.join(owned, "node_modules"));
+  fs.symlinkSync("../packages/deck", path.join(owned, "node_modules/deck"));
+  writeInto(owned, ".gitignore", "node_modules\n");
+  writeInto(owned, "packages/deck/package.json", JSON.stringify({ name: "deck", type: "module", exports: "./index.ts" }));
+  writeInto(owned, "packages/deck/index.ts", "export function shuffle(): void {}\n");
+  writeInto(owned, "game.ts", "import { shuffle } from \"deck\";\nshuffle();\n");
+  commitAll(owned);
+  writeInto(owned, "packages/deck/index.ts", "export async function shuffle(): Promise<void> {}\n");
+  const refused = stamp(owned);
+  assert.equal(refused.status, 32, refused.stderr);
+  assertShows(refused.stderr, "game.ts:2", "typescript(no-floating-promises)");
 });
 
 test("a review stamp refuses a change that closes a short import circle, and passes imports of types and an older circle under a renamed alias", () => {
@@ -148,7 +202,8 @@ test("a review stamp refuses a change that closes a short import circle, and pas
   writeInto(foreign, "app/deck.ts", "export { isFull } from \"@/shop\";\nexport const deckSize = (): number => 60;\n");
   const circular = stamp(foreign);
   assert.equal(circular.status, 32, circular.stderr);
-  assert.match(circular.stderr, /1 net-new house\(no-import-circle\)\n {2}app\/deck\.ts:1 app\/\(shop\)\/card\.ts and app\/deck\.ts and app\/shop\.ts import each other/);
+  assertShows(circular.stderr, "app/deck.ts:1", "house(no-import-circle)");
+  assert.match(circular.stderr, /app\/\(shop\)\/card\.ts and app\/deck\.ts and app\/shop\.ts import each other/);
 
   commitAll(foreign);
   writeInto(foreign, "tsconfig.json", tsconfigWith("~"));
@@ -181,6 +236,31 @@ test("a repo cannot loosen, hide from, or replace the engines that judge its own
   for (const expectedText of ["F401", "ty(invalid-assignment)", "caller.ts:2 "]) assert.ok(loosened.stderr.includes(expectedText), loosened.stderr);
 });
 
+test("a repo cannot loosen the config its own config extends, hide a file it ignores, or have a file outside it written", () => {
+  const owned = makeLintedRepository(true);
+  fs.mkdirSync(path.join(owned, "app"));
+  fs.mkdirSync(path.join(owned, "tools"));
+  writeInto(owned, "biome.json", JSON.stringify({ extends: ["./biome.shared.json"] }));
+  writeInto(owned, "biome.shared.json", "{}");
+  writeInto(owned, "tools/ruff.toml", "[lint]\nselect = [\"E4\"]\n");
+  writeInto(owned, "app/deck.ts", "export {};\n");
+  commitAll(owned);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "outside-"));
+  createdPaths.push(outside);
+  fs.writeFileSync(path.join(outside, "ruff.toml"), "live");
+  fs.rmSync(path.join(owned, "tools"), { recursive: true });
+  fs.symlinkSync(outside, path.join(owned, "tools"));
+  runGit(owned, ["add", "-f", "app/deck.ts"]);
+  writeInto(owned, ".gitignore", "app/\n");
+  writeInto(owned, "biome.shared.json", JSON.stringify({ linter: { rules: { suspicious: { noDoubleEquals: "off" } } } }));
+  writeInto(owned, "app/deck.ts", "export const isSame = (left: number, right: number): boolean => left == right;\nasync function send(): Promise<void> {}\nsend();\n");
+  const refused = stamp(owned);
+  assert.equal(refused.status, 32, refused.stderr);
+  assertShows(refused.stderr, "app/deck.ts:1", "lint/suspicious/noDoubleEquals");
+  assertShows(refused.stderr, "app/deck.ts:3", "typescript(no-floating-promises)");
+  assert.equal(fs.readFileSync(path.join(outside, "ruff.toml"), "utf8"), "live");
+});
+
 test("a stamp records a tsconfig the type checker rejects, since its promise rules were skipped", () => {
   const owned = makeLintedRepository(true);
   writeInto(owned, "tsconfig.json", JSON.stringify({ compilerOptions: { module: "commonjs", moduleResolution: "node" } }));
@@ -205,7 +285,8 @@ test("a review stamp refuses a file or function that grows past its size limit a
   writeInto(owned, "long.ts", "console.log(1);\n".repeat(601));
   const grown = stamp(owned);
   assert.equal(grown.status, 32, grown.stderr);
-  assert.match(grown.stderr, /ERROR: max-file-lines refused this commit for long\.ts[^]*1 net-new eslint\(max-lines-per-function\)\n {2}run\.ts:1 .*81/);
+  assert.match(grown.stderr, /ERROR: max-file-lines refused this commit for long\.ts/);
+  assert.match(grown.stderr, /ERROR: function-limits refused this commit for run\.ts\.\nWhy: it adds 1 step past a function limit/);
 });
 
 test("a review stamp refuses Rust problems the change adds, leaves old ones alone, and never calls Rust it could not judge clean", () => {
@@ -234,14 +315,15 @@ test("a review stamp refuses Rust problems the change adds, leaves old ones alon
   writeInto(owned, "src/lib.rs", `${oldCode}\n#[expect(clippy::unwrap_used)]\npub fn last(cards: &[u8]) -> u8 {\n    *cards.last().unwrap()\n}\n`);
   const addedInPlace = stamp(owned);
   assert.equal(addedInPlace.status, 32, addedInPlace.stderr);
-  assert.match(addedInPlace.stderr, /1 net-new clippy::unwrap_used\n  src\/lib\.rs:7 /);
+  assertShows(addedInPlace.stderr, "src/lib.rs:7", "clippy::unwrap_used");
+  assert.match(addedInPlace.stderr, /Why: it adds 1 Result or Option that is dropped or unwrapped;/);
   assert.equal(fs.readFileSync(path.join(owned, "generated", "schema.txt"), "utf8"), "live");
 
   writeInto(owned, "src/deck.rs", "pub fn double(count: u8) -> u8 {\n    let count = count.checked_mul(2).unwrap();\n    count\n}\n");
   writeInto(owned, "src/lib.rs", `mod deck;\npub use deck::double;\n\n${oldCode}`);
   const refused = stamp(owned);
   assert.equal(refused.status, 32, refused.stderr);
-  assert.match(refused.stderr, /1 net-new clippy::unwrap_used\n  src\/deck\.rs:2 /);
+  assertShows(refused.stderr, "src/deck.rs:2", "clippy::unwrap_used");
   assert.doesNotMatch(refused.stderr, /clippy::shadow/);
 
   writeInto(owned, "src/lib.rs", `#[cfg(feature = "extra")]\nmod deck;\n${oldCode}`);
@@ -275,5 +357,5 @@ test("a review stamp blames no old problem on a shebang or a link the change add
   fs.symlinkSync("deploy.sh", path.join(owned, "deploy"));
   assert.equal(stamp(owned).status, 0);
   writeInto(owned, "plain", "#!/bin/sh\necho $1\necho $2\n");
-  assert.match(stamp(owned).stderr, /1 net-new SC2086/);
+  assertShows(stamp(owned).stderr, "plain:3", "SC2086");
 });

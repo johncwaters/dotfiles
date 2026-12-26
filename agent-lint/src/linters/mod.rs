@@ -1,8 +1,9 @@
-mod commands;
-mod growths;
-mod owners;
-mod programs;
-mod reports;
+pub mod commands;
+pub mod growths;
+pub mod owners;
+pub mod programs;
+pub mod reports;
+pub mod rule_data;
 mod runs;
 mod samples;
 mod workspace;
@@ -10,17 +11,17 @@ mod workspace;
 use crate::file_kind::{FileKind, FileKinds};
 use crate::judge::{FileChange, MAX_JUDGED_BYTES, RuleGrowth};
 use crate::language::{Language, extension_of, file_name_of};
-use crate::rule::Rule;
-use commands::missing_linters;
+use crate::rule::{Rule, Stage};
 use reports::Reading;
 use runs::Runs;
 use workspace::{Side, Workspace};
 
 pub use owners::codes_no_linter_reports;
-pub use samples::{failures_through_linters, is_linted};
+pub use samples::{LinterSample, failures_at_a_write, is_linted, linter_samples_of};
 
 const SCRIPT_EXTENSIONS: [&str; 11] = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "astro", "vue", "svelte"];
 const SHELL_EXTENSIONS: [&str; 2] = ["sh", "bash"];
+const MAX_LINTER_ADDRESS_BYTES: u64 = 3_000_000 * 1024;
 const SHEBANG: &str = "#!";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -29,6 +30,11 @@ pub enum Linter {
     Ruff,
     PythonScopes,
     ShellCheck,
+    Biome,
+    RepositoryRuff,
+    Ty,
+    Clippy,
+    ImportCircles,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,6 +50,7 @@ pub struct Linted {
     skipped_files: &'static [FileKind],
     weight: Weight,
     is_second_reading: bool,
+    stage: Stage,
 }
 
 fn every_line(_: &str) -> bool {
@@ -52,7 +59,7 @@ fn every_line(_: &str) -> bool {
 
 impl Linted {
     pub const fn by(linter: Linter, codes: &'static [&'static str]) -> Self {
-        Self { linter, codes, counts_line: every_line, skipped_files: &[], weight: Weight::One, is_second_reading: false }
+        Self { linter, codes, counts_line: every_line, skipped_files: &[], weight: Weight::One, is_second_reading: false, stage: Stage::Write }
     }
 
     pub const fn second_reading_by(linter: Linter, codes: &'static [&'static str]) -> Self {
@@ -67,13 +74,21 @@ impl Linted {
         Self { skipped_files, ..self }
     }
 
+    pub const fn after_the_edit(self) -> Self {
+        Self { stage: Stage::AfterEdit, ..self }
+    }
+
+    pub const fn at_the_commit(self) -> Self {
+        Self { stage: Stage::Commit, ..self }
+    }
+
     pub const fn measured(self) -> Self {
         Self { weight: Weight::PastItsLimit, ..self }
     }
 }
 
 impl Linter {
-    pub const ALL: [Self; 4] = [Self::Oxlint, Self::Ruff, Self::PythonScopes, Self::ShellCheck];
+    pub const ALL: [Self; 9] = [Self::Oxlint, Self::Ruff, Self::PythonScopes, Self::ShellCheck, Self::Biome, Self::RepositoryRuff, Self::Ty, Self::Clippy, Self::ImportCircles];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -81,14 +96,27 @@ impl Linter {
             Self::Ruff => "Ruff",
             Self::PythonScopes => "Python scope script",
             Self::ShellCheck => "ShellCheck",
+            Self::Biome => "Biome",
+            Self::RepositoryRuff => "Ruff with the repository's rules",
+            Self::Ty => "ty",
+            Self::Clippy => "Clippy",
+            Self::ImportCircles => "Import circle scan",
+        }
+    }
+
+    pub fn max_address_bytes(self) -> u64 {
+        match self {
+            Self::PythonScopes | Self::ShellCheck | Self::Ruff | Self::RepositoryRuff => MAX_LINTER_ADDRESS_BYTES,
+            _ => u64::MAX,
         }
     }
 
     pub fn languages(self) -> &'static [Language] {
         match self {
-            Self::Oxlint => &[Language::TypeScript, Language::Tsx],
-            Self::Ruff | Self::PythonScopes => &[Language::Python],
+            Self::Oxlint | Self::Biome | Self::ImportCircles => &[Language::TypeScript, Language::Tsx],
+            Self::Ruff | Self::PythonScopes | Self::RepositoryRuff | Self::Ty => &[Language::Python],
             Self::ShellCheck => &[Language::Shell],
+            Self::Clippy => &[Language::Rust],
         }
     }
 }
@@ -107,7 +135,7 @@ fn is_startup_file_of_zsh(file_path: &str, text: &str) -> bool {
     !text.starts_with(SHEBANG) && file_name_of(file_path).trim_start_matches('.').starts_with('z')
 }
 
-fn linted_extension(file_path: &str, language: Language, text: &str) -> Option<String> {
+pub fn linted_extension(file_path: &str, language: Language, text: &str) -> Option<String> {
     let named = extension_of(file_path);
     if named.is_some() {
         return named;
@@ -116,7 +144,7 @@ fn linted_extension(file_path: &str, language: Language, text: &str) -> Option<S
     extension_named_by(language).filter(|_| !is_unreadable).map(str::to_owned)
 }
 
-fn linters_for(extension: &str) -> &'static [Linter] {
+pub fn linters_for(extension: &str) -> &'static [Linter] {
     match extension {
         "py" => &[Linter::Ruff, Linter::PythonScopes],
         script if SCRIPT_EXTENSIONS.contains(&script) => &[Linter::Oxlint],
@@ -125,7 +153,7 @@ fn linters_for(extension: &str) -> &'static [Linter] {
     }
 }
 
-struct LintedFile<'change> {
+pub struct LintedFile<'change> {
     path: &'change str,
     language: Language,
     extension: String,

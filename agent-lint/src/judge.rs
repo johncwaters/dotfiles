@@ -1,12 +1,15 @@
 use crate::growth::{Findings, FoundLine, Growth};
 use crate::language::{Language, file_name_of};
 use crate::linters::Linting;
+use crate::repository_lint::after_edit::{EditedFile, growths_after};
 use crate::rule::{Counting, Rule};
 use crate::source::Reader;
 use crate::text::{fingerprint_of, shortened};
 use std::collections::BTreeSet;
 
-const MAX_SHOWN_LINES: usize = 3;
+const A_WRITE: Telling = Telling { max_shown: 3, claim: "it adds" };
+const AFTER_AN_EDIT: Telling = Telling { max_shown: 8, claim: "the changed lines hold" };
+const A_COMMIT: Telling = Telling { max_shown: 10, claim: "it adds" };
 const MAX_SEARCHED_LINES: usize = 64;
 const MAX_SHOWN_CHARACTERS: usize = 100;
 pub const MAX_JUDGED_BYTES: usize = 1024 * 1024;
@@ -76,7 +79,7 @@ impl NewLine {
 fn supplied_lines(new_lines: &[FoundLine], supplied: Option<&str>) -> Vec<NewLine> {
     let mut seen = BTreeSet::new();
     let lines = new_lines.iter().take(MAX_SEARCHED_LINES).filter(|line| !line.is_quoted || supplied.is_none_or(|text| text.contains(&*line.shown)));
-    lines.map(NewLine::of).filter(|line| seen.insert(line.shown.clone())).take(MAX_SHOWN_LINES).collect()
+    lines.map(NewLine::of).filter(|line| seen.insert(line.shown.clone())).take(A_WRITE.max_shown).collect()
 }
 
 impl FileChange {
@@ -145,14 +148,19 @@ fn indented(code: &str) -> String {
     code.lines().map(|line| format!("    {line}")).collect::<Vec<_>>().join("\n")
 }
 
-fn refusal_of(rule: &'static Rule, growths: &[&RuleGrowth], opening: &str) -> Option<Refusal> {
+struct Telling {
+    max_shown: usize,
+    claim: &'static str,
+}
+
+fn refusal_of(rule: &'static Rule, growths: &[&RuleGrowth], telling: &Telling, opening: &str) -> Option<Refusal> {
     let added: i64 = growths.iter().map(|found| found.added).sum();
     let growing: Vec<&&RuleGrowth> = growths.iter().filter(|found| found.added > 0).collect();
     let first = growing.first().filter(|_| added > 0)?;
     let mut seen = BTreeSet::new();
-    let shown: Vec<String> = growing.iter().flat_map(|found| &found.new_lines).map(|line| &line.shown).filter(|line| seen.insert(*line)).take(MAX_SHOWN_LINES).cloned().collect();
+    let shown: Vec<String> = growing.iter().flat_map(|found| &found.new_lines).map(|line| &line.shown).filter(|line| seen.insert(*line)).take(telling.max_shown).cloned().collect();
     let counted = if added == 1 { rule.counted.one } else { rule.counted.many };
-    let mut lines = vec![opening.to_owned(), format!("Why: it adds {added} {counted}; {}.", rule.why)];
+    let mut lines = vec![opening.to_owned(), format!("Why: {} {added} {counted}; {}.", telling.claim, rule.why)];
     lines.extend(shown.iter().map(|line| format!("    {line}")));
     lines.push(format!("Instead: {}.", rule.instead));
     if let Some(rewrite) = rule.rewrite_for(first.language) {
@@ -162,9 +170,9 @@ fn refusal_of(rule: &'static Rule, growths: &[&RuleGrowth], opening: &str) -> Op
     Some(Refusal { rule, file_paths, added, shown, text: lines.join("\n") })
 }
 
-fn refusals_from(growths: &[RuleGrowth], rules: &[&'static Rule], opening_for: impl Fn(&Rule, &[&RuleGrowth]) -> String) -> Vec<Refusal> {
+fn refusals_from(growths: &[RuleGrowth], rules: &[&'static Rule], telling: &Telling, opening_for: impl Fn(&Rule, &[&RuleGrowth]) -> String) -> Vec<Refusal> {
     let by_rule = rules.iter().map(|rule| (*rule, growths.iter().filter(|found| found.rule.id == rule.id).collect::<Vec<_>>()));
-    by_rule.filter_map(|(rule, found)| refusal_of(rule, &found, &opening_for(rule, &found))).collect()
+    by_rule.filter_map(|(rule, found)| refusal_of(rule, &found, telling, &opening_for(rule, &found))).collect()
 }
 
 fn unique<Item: PartialEq>(items: impl Iterator<Item = Item>) -> Vec<Item> {
@@ -194,9 +202,15 @@ pub fn refused_writes(changes: &[FileChange], rules: &[&'static Rule]) -> Vec<Re
     let read_here = changes.iter().flat_map(|change| change.growths_at_a_write(rules));
     let mut growths: Vec<RuleGrowth> = read_here.collect();
     growths.extend(linting.into_iter().flat_map(|started| started.growths(rules)));
-    refusals_from(&without_second_readings(growths), rules, |rule, found| format!("ERROR: {} refused this write to {}.", rule.id, growing_names(found, file_name_of)))
+    refusals_from(&without_second_readings(growths), rules, &A_WRITE, |rule, found| format!("ERROR: {} refused this write to {}.", rule.id, growing_names(found, file_name_of)))
 }
 
 pub fn refused_commit(growths: &[RuleGrowth], rules: &[&'static Rule]) -> Vec<Refusal> {
-    refusals_from(growths, rules, |rule, found| format!("ERROR: {} refused this commit for {}.", rule.id, growing_names(found, |file_path| file_path)))
+    refusals_from(growths, rules, &A_COMMIT, |rule, found| format!("ERROR: {} refused this commit for {}.", rule.id, growing_names(found, |file_path| file_path)))
+}
+
+pub fn refused_edits(edited: &[EditedFile], rules: &[&'static Rule]) -> Vec<Refusal> {
+    refusals_from(&without_second_readings(growths_after(edited)), rules, &AFTER_AN_EDIT, |rule, found| {
+        format!("ERROR: {} is broken on lines this edit wrote in {}. The edit is saved and the commit refuses what a change adds, so fix it now.", rule.id, growing_names(found, |file_path| file_path))
+    })
 }

@@ -1,4 +1,4 @@
-use super::commands::command_for;
+use super::commands::command_at_a_write;
 use super::workspace::{Side, Workspace, linted_path};
 use super::{LintedFile, Linter};
 use crate::memory::{lent, with_a_processor_limit_for_children};
@@ -11,8 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const ANSWER_DEADLINE: Duration = Duration::from_millis(3000);
-const MAX_NODE_ADDRESS_BYTES: u64 = u64::MAX;
-const MAX_LINTER_ADDRESS_BYTES: u64 = 3_000_000 * 1024;
+const MAX_PROCESSOR_SECONDS: u64 = 10;
 
 pub struct Runs {
     linters: Vec<Linter>,
@@ -29,10 +28,9 @@ fn started_linter(linter: Linter, workspace: &Workspace, files: &[LintedFile]) -
         return None;
     }
     let output = File::create(workspace.output_path(linter)).ok()?;
-    let mut command = command_for(linter, workspace)?;
+    let mut command = command_at_a_write(linter, workspace)?;
     command.args(linted_paths).stdin(Stdio::null()).stdout(output).stderr(Stdio::null());
-    let max_address_bytes = if linter == Linter::Oxlint { MAX_NODE_ADDRESS_BYTES } else { MAX_LINTER_ADDRESS_BYTES };
-    with_a_processor_limit_for_children(|| lent(max_address_bytes, || command.spawn())).ok()
+    with_a_processor_limit_for_children(MAX_PROCESSOR_SECONDS, || lent(linter.max_address_bytes(), || command.spawn())).ok()
 }
 
 fn process_id_of(child: &Child) -> Option<Pid> {

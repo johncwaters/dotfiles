@@ -208,10 +208,12 @@
           "agent-lint/src/rules/known_mistakes.rs",
           "agent-lint/src/rules/non_null.rs",
           "agent-lint/src/rules/python_calls.rs",
-          "ai/hooks/lint-growth.mjs",
-          "ai/hooks/clippy-engine.mjs",
+          "agent-lint/src/rules/typed_code.rs",
+          "agent-lint/src/rules/unproven_names.rs",
+          "agent-lint/src/rules/whole_repository.rs",
+          "agent-lint/src/repository_lint/clippy.rs",
           "agent-lint/tools/python-scopes.py",
-          "ai/hooks/import-circles.mjs",
+          "agent-lint/src/repository_lint/circles.rs",
           "ai/hooks/test/block-loose-code.test.mjs",
           "ai/hooks/test/block-fixed-sleep.test.mjs",
           "ai/hooks/test/block-size.test.mjs",
@@ -329,6 +331,88 @@
         ]
       }
     },
-    "profiles/work/hooks/AGENTS.md": {}
+    "profiles/work/hooks/AGENTS.md": {},
+    "agent-lint/AGENTS.md": {
+      "crashes-and-unread-files-stay-silent": {
+        "kind": "check",
+        "by": [
+          "agent-lint/tests/commit.rs",
+          "agent-lint/tests/hook.rs"
+        ]
+      },
+      "what-a-file-alone-cannot-settle": {
+        "kind": "check",
+        "by": [
+          "agent-lint/tests/after_edit.rs"
+        ]
+      },
+      "ai-hooks-test-diff-growth-test": {
+        "kind": "check",
+        "by": [
+          "ai/hooks/test/diff-growth.test.mjs"
+        ]
+      },
+      "both-trees-are-judged-in-checkouts": {
+        "kind": "check",
+        "by": [
+          "ai/hooks/test/diff-growth.test.mjs"
+        ]
+      },
+      "owned-code-is-linted-whole-so": {
+        "kind": "check",
+        "by": [
+          "ai/hooks/test/diff-growth.test.mjs"
+        ]
+      },
+      "a-repo-s-eslintignore-is-deleted": {
+        "kind": "check",
+        "by": [
+          "ai/hooks/test/diff-growth.test.mjs"
+        ]
+      },
+      "a-crate-that-does-not-build": {
+        "kind": "check",
+        "by": [
+          "ai/hooks/test/diff-growth.test.mjs"
+        ]
+      },
+      "rust-checkouts-sit-in-the-cache": {
+        "kind": "check",
+        "by": [
+          "ai/hooks/test/diff-growth.test.mjs"
+        ]
+      },
+      "ignored-files-other-than-installed-packages": {
+        "kind": "check",
+        "by": [
+          "ai/hooks/test/diff-growth.test.mjs"
+        ]
+      },
+      "lints-are-forced-since-a-repo": {
+        "kind": "check",
+        "by": [
+          "ai/hooks/test/diff-growth.test.mjs"
+        ]
+      },
+      "workspace-links-in-node-modules-are": {
+        "kind": "check",
+        "by": [
+          "ai/hooks/test/diff-growth.test.mjs"
+        ]
+      },
+      "ruff-and-ty-never-run-through": {
+        "kind": "check",
+        "by": [
+          "ai/skills/improving-skills/test/measure.test.ts"
+        ]
+      },
+      "tools-holds-the-limits-and-rule": {
+        "kind": "check",
+        "by": [
+          "agent-lint/src/linters/rule_data.rs",
+          "ai/skills/improving-skills/test/measure.test.ts"
+        ]
+      }
+    }
   }
 }

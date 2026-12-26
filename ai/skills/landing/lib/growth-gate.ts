@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { lintGrowth } from "../../../hooks/lint-growth.mjs";
+import { describeSessionOwnership } from "../../../hooks/repo-ownership.mjs";
 import type { Git } from "./git.ts";
 
 export class GrowthFound extends Error {
@@ -30,9 +30,16 @@ function nothingJudged(cause: string): GrowthFound {
   return new GrowthFound([`ERROR: agent-lint judged nothing, so this diff cannot be stamped: ${cause}`]);
 }
 
+function foldersLintedWhole(repoRoot: string): string[] {
+  const described = describeSessionOwnership(repoRoot) as { ownership: string; ownedPaths: string[] } | null;
+  if (described?.ownership === "owned") return ["."];
+  return (described?.ownedPaths ?? []).map((pathGlob) => pathGlob.replace(/\/\*\*$/, ""));
+}
+
 function programVerdict(repoRoot: string, headTree: string, pinnedTree: string): ProgramVerdict {
   const searchPath = [process.env.PATH, path.join(os.homedir(), ".local", "bin")].filter(Boolean).join(path.delimiter);
-  const run = spawnSync("agent-lint", ["commit", "--base", headTree, "--head", pinnedTree, "--json"], { cwd: repoRoot, encoding: "utf8", env: { ...process.env, PATH: searchPath }, maxBuffer: Infinity });
+  const wholeFolders = foldersLintedWhole(repoRoot).flatMap((folder) => ["--whole", folder]);
+  const run = spawnSync("agent-lint", ["commit", "--base", headTree, "--head", pinnedTree, ...wholeFolders, "--json"], { cwd: repoRoot, encoding: "utf8", env: { ...process.env, PATH: searchPath }, maxBuffer: Infinity });
   if (run.error || run.status === null || run.status > 1) {
     throw nothingJudged(run.error ? `it did not start (${run.error.message}); ${INSTALL_ADVICE}` : run.stderr.trim());
   }
@@ -45,8 +52,6 @@ export function refuseGrowth(git: Git, pinnedTree: string): string[] {
   const repoRoot = git.run(["rev-parse", "--show-toplevel"]).stdout.trim();
   const headTree = git.isHeadUnborn() ? git.run(["hash-object", "-t", "tree", os.devNull]).stdout.trim() : "HEAD";
   const verdict = programVerdict(repoRoot, headTree, pinnedTree);
-  const lint = lintGrowth(repoRoot, headTree, pinnedTree);
-  const reasons = [...verdict.refusals.map(({ text }) => text), ...lint.refusals];
-  if (reasons.length > 0) throw new GrowthFound(reasons);
-  return [...verdict.unjudged, ...lint.unjudged].map((explanation) => `lint gate did not judge: ${explanation}`);
+  if (verdict.refusals.length > 0) throw new GrowthFound(verdict.refusals.map(({ text }) => text));
+  return verdict.unjudged.map((explanation) => `lint gate did not judge: ${explanation}`);
 }

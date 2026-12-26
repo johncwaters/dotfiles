@@ -5,10 +5,9 @@ import path from "node:path";
 import { miseDataDirectory, npmGlobalRoots, pythonBin, pythonToolCommand } from "../../../hooks/validate-file.mjs";
 import { runInSandbox } from "./case-sandbox.ts";
 import { filesUnder, hashFiles } from "./skill-tree.ts";
-import { codeSectionsIn, rulesThatDoNotRun } from "./target.ts";
+import { builtProgramPath, codeSectionsIn, PROGRAM_DIRECTORY, rulesThatDoNotRun } from "./target.ts";
 
 const AI_DIRECTORY = path.join(import.meta.dirname, "..", "..", "..");
-const PROGRAM_DIRECTORY = path.join(AI_DIRECTORY, "..", "agent-lint");
 const CHECKER_PROGRAM_SOURCES = ["Cargo.lock", "Cargo.toml", "src", "tools/python-scopes.py"];
 const CHECKER_PATH = path.join(import.meta.dirname, "grade-workspace.mjs");
 const STANDARD_DIRECTORY = path.join(import.meta.dirname, "..", "standard");
@@ -58,8 +57,6 @@ export const linterLocations = (): Record<string, string> => ({
   PYTHONUSERBASE: execFileSync(pythonBin(), ["-m", "site", "--user-base"], { encoding: "utf8" }).trim(),
 });
 
-export const builtProgramPath = (programDirectory: string = PROGRAM_DIRECTORY): string => execFileSync("bash", [path.join(programDirectory, "build.sh")], { encoding: "utf8" }).trim();
-
 const gradingDirectory = (bundleDirectory: string): string => path.join(bundleDirectory, "..", "grading");
 
 export function addRuleHooks(bundleDirectory: string, baseDirectory: string): void {
@@ -68,8 +65,9 @@ export function addRuleHooks(bundleDirectory: string, baseDirectory: string): vo
   const editHook = (scriptName: string): object => ({ matcher: "Write|Edit|MultiEdit", ...hookRunning(path.join(bundleDirectory, "hooks", scriptName), 30) });
   const checkerHook = hookRunning(CHECKER_PATH, CHECKER_SECONDS, `${JSON.stringify(gradingDirectory(bundleDirectory))} ${JSON.stringify(builtProgramPath())}`);
   const measuredProgram = path.join(baseDirectory, "agent-lint");
-  const programHooks = fs.existsSync(measuredProgram) ? [{ matcher: "Write|Edit|MultiEdit", hooks: [{ type: "command", command: `${locations} ${JSON.stringify(builtProgramPath(measuredProgram))} hook pre-edit --agent=claude`, timeout: 5 }] }] : [];
-  const hooks = { SessionStart: [checkerHook], PreToolUse: [...programHooks, editHook("edit-judge.mjs")], PostToolUse: [editHook("note-lint.mjs")], Stop: [checkerHook] };
+  const programHook = (stage: string, timeoutSeconds: number): object[] =>
+    fs.existsSync(measuredProgram) ? [{ matcher: "Write|Edit|MultiEdit", hooks: [{ type: "command", command: `${locations} ${JSON.stringify(builtProgramPath(measuredProgram))} hook ${stage} --agent=claude`, timeout: timeoutSeconds }] }] : [];
+  const hooks = { SessionStart: [checkerHook], PreToolUse: [...programHook("pre-edit", 5), editHook("edit-judge.mjs")], PostToolUse: programHook("post-edit", 20), Stop: [checkerHook] };
   fs.writeFileSync(path.join(bundleDirectory, "hooks", "hooks.json"), JSON.stringify({ hooks }));
 }
 

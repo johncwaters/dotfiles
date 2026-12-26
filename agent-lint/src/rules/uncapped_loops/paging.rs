@@ -1,6 +1,7 @@
 use super::bounds::{Bounds, EMPTY_VALUES, INSPECTING_CALLS};
 use super::facts::{Change, LoopFacts};
-use super::replies::{MAX_PLACES_READ, Replies, callee_of, grows_itself, is_drained, parts_outside_drains};
+use super::helpers::MEMBERSHIP_CALLS;
+use super::replies::{MAX_PLACES_READ, Replies, callee_of, grows_itself, is_drained, is_fetched, parts_outside_drains};
 use super::syntax::LoopSyntax;
 use crate::pattern::Pattern;
 use crate::source::syntax::Place;
@@ -9,14 +10,15 @@ use std::collections::HashSet;
 const WAITING_CALLS: [&str; 3] = ["is_none", "is_err", "is_empty"];
 const NEGATIONS: [&str; 2] = ["!", "not"];
 const EQUALITIES: [&str; 5] = ["===", "==", "is", "in", "not in"];
-const UNEQUAL_OR_ORDERED: [&str; 7] = ["!==", "!=", "is not", "<", ">", "<=", ">="];
+const INEQUALITIES: [&str; 3] = ["!==", "!=", "is not"];
+const ORDERINGS: [&str; 4] = ["<", ">", "<=", ">="];
 static AWAITED_PAGE: Pattern = Pattern::new(concat!(
     r"(?i)cursor|token|offset|marker|continu|after|has_?(?:more|next)|\bmore\b|_more\b|\bnext|_next|next_?(?:page|url|link|key|id)|(?:url|link)\b",
     r"|\bpage\b(?!\s*\.)|page_?(?:num|index|no\b|size)|last_?(?:evaluated_?)?key",
 ));
 static FETCHED_PLACE: Pattern = Pattern::new(r"(?i)(?:url|uri|link|cursor|token|marker)$");
 static STATE_NAME: Pattern = Pattern::new(r"\bis_(?!empty)[a-z]|\bis(?!Empty)[A-Z]");
-static STATE_VALUE: Pattern = Pattern::new(r#"^(?:b?["'`].+["'`]|[tT]rue|[fF]alse|[2-9][\d_.]*|1[\d_.]+|(?:[\w$]+(?:\.|::))*[A-Z]\w*)$"#);
+static STATE_VALUE: Pattern = Pattern::new(r#"^(?!None$)(?:b?["'`].+["'`]|[tT]rue|[fF]alse|[2-9][\d_.]*|1[\d_.]+|(?:[\w$]+(?:\.|::))*[A-Z]\w*)$"#);
 static CALLED_PAGE_PART: Pattern = Pattern::new(concat!(
     r#"(?i)^(?:\??\.|\[\s*["'](?:@odata\.)?)"#,
     r"(?:has_?(?:more|next_?page)\w*|(?:next|end|page|continuation|resumption)_?(?:cursor|page|token|url|uri|link|marker|key|offset)\w*|\w*cursor|is_?truncated|last_?evaluated_?key)",
@@ -42,8 +44,9 @@ fn names_the_condition_reads<'source>(facts: &LoopFacts<'source>) -> Option<Hash
     let syntax = facts.syntax;
     let changed_names: HashSet<&str> = facts.changes.iter().flat_map(|change| change.names.iter().copied()).collect();
     let mut names = HashSet::new();
-    for part in facts.condition.within().take(MAX_PLACES_READ) {
-        let is_inspecting = !syntax.is_call(part) || callee_of(part).is_some_and(|callee| INSPECTING_CALLS.contains(&callee) || MORE_PAGES_CALL.matches(callee));
+    for part in facts.condition_parts().take(MAX_PLACES_READ) {
+        let inspects = |callee: &str| INSPECTING_CALLS.contains(&callee) || MEMBERSHIP_CALLS.contains(&callee) || MORE_PAGES_CALL.matches(callee);
+        let is_inspecting = !syntax.is_call(part) || facts.is_followed_call(part) || callee_of(part).is_some_and(inspects);
         let is_change = part.kind() != "let_condition" && syntax.changes.iter().any(|shape| shape.kind == part.kind());
         if !is_inspecting || is_change || syntax.is_await(part) || part.kind() == "super" {
             return None;
@@ -62,25 +65,30 @@ fn names_the_condition_reads<'source>(facts: &LoopFacts<'source>) -> Option<Hash
     (!names.is_empty()).then_some(names)
 }
 
+fn compares_a_state(comparison: Place, is_turned_round: bool) -> bool {
+    let has_operator = |operators: &[&str]| comparison.children().any(|child| operators.contains(&child.text()));
+    let has_state = || comparison.children().any(|side| STATE_VALUE.matches(side.text()));
+    let is_met_by_any_value = if is_turned_round { has_operator(&INEQUALITIES) } else { has_operator(&EQUALITIES) };
+    is_met_by_any_value || (has_operator(&EQUALITIES) || has_operator(&INEQUALITIES) || has_operator(&ORDERINGS)) && has_state()
+}
+
 fn waits_for_a_state(facts: &LoopFacts) -> bool {
     let syntax = facts.syntax;
-    let compares_a_state = |part: Place| {
-        let has_operator = |operators: &[&str]| part.children().any(|child| operators.contains(&child.text()));
-        let has_state = || part.children().any(|side| STATE_VALUE.matches(side.text()));
-        has_operator(&EQUALITIES) || has_operator(&UNEQUAL_OR_ORDERED) && has_state()
+    let is_negation = |part: Place| syntax.not_operators.contains(&part.kind()) && part.first_child().is_some_and(|operator| NEGATIONS.contains(&operator.text()));
+    let waits = |part: Place, is_turned_round: bool| {
+        let is_asking = |callee: &str| WAITING_CALLS.contains(&callee) || MEMBERSHIP_CALLS.contains(&callee);
+        is_negation(part) && !is_turned_round && !part.within().any(|inner| facts.is_followed_call(inner))
+            || syntax.comparisons.contains(&part.kind()) && compares_a_state(part, is_turned_round)
+            || syntax.is_call(part) && !facts.is_followed_call(part) && callee_of(part).is_some_and(is_asking)
     };
-    let is_negated = |part: Place| part.first_child().is_some_and(|operator| NEGATIONS.contains(&operator.text()));
-    let mut parts = facts.condition.within().take(MAX_PLACES_READ);
-    parts.any(|part| {
-        syntax.not_operators.contains(&part.kind()) && is_negated(part)
-            || syntax.comparisons.contains(&part.kind()) && compares_a_state(part)
-            || syntax.is_call(part) && callee_of(part).is_some_and(|callee| WAITING_CALLS.contains(&callee))
-    })
+    let helper_waits = facts.followed.iter().any(|call| call.body.within().any(|part| waits(part, call.is_negated)));
+    helper_waits || facts.condition_parts().take(MAX_PLACES_READ).any(|part| waits(part, false))
 }
 
 struct Condition<'facts, 'source> {
     changes: Vec<&'facts Change<'source>>,
     does_read_a_part: bool,
+    waits_for_a_state: bool,
     awaits_a_page: bool,
     calls_for_a_page: bool,
 }
@@ -90,15 +98,19 @@ impl<'facts, 'source> Condition<'facts, 'source> {
         let syntax = facts.syntax;
         let changes: Vec<&Change> = facts.changes.iter().filter(|change| change.names.iter().any(|name| names.contains(name))).collect();
         let values = || changes.iter().filter_map(|change| change.value);
-        let read_places = || std::iter::once(facts.condition).chain(values());
+        let texts_judged = facts.texts_judged();
+        let read_texts = || texts_judged.iter().copied().chain(values().map(Place::text));
+        let read_places = || facts.places_judged().chain(values());
         let names_a_page = |part: Place| {
             let key_read = || part.field("arguments").filter(|_| syntax.is_call(part) && callee_of(part) == Some("get"));
             let is_page_member = || part.first_child().is_some_and(|object| CALLED_PAGE_PART.matches(&part.text()[object.range().len()..])) && !replies.changed.contains(part.text());
             syntax.is_member(part) && is_page_member() || key_read().is_some_and(|arguments| PAGE_KEY_READ.matches(arguments.text()))
         };
+        let waits_for_a_state = texts_judged.iter().any(|text| STATE_NAME.matches(text)) || waits_for_a_state(facts);
         Self {
-            does_read_a_part: facts.condition.within().take(MAX_PLACES_READ).any(|part| syntax.is_member(part)),
-            awaits_a_page: read_places().any(|place| AWAITED_PAGE.matches(place.text())) || STATE_NAME.matches(facts.condition.text()) || waits_for_a_state(facts),
+            waits_for_a_state,
+            does_read_a_part: facts.places_judged().any(|judged| judged.within().take(MAX_PLACES_READ).any(|part| syntax.is_member(part))),
+            awaits_a_page: read_texts().any(|text| AWAITED_PAGE.matches(text)) || waits_for_a_state,
             calls_for_a_page: replies.is_fetched && names.iter().any(|name| FETCHED_PLACE.matches(name)) || read_places().flat_map(|place| place.within().take(MAX_PLACES_READ)).any(names_a_page),
             changes,
         }
@@ -119,7 +131,8 @@ impl<'facts, 'source> Condition<'facts, 'source> {
         let is_awaited = || parts().any(|part| syntax.is_await(part) && !is_drained(syntax, part) || syntax.is_name_or_path_read(part) && replies.awaited.contains(part.text()));
         let is_part_of_a_reply = || parts().any(|part| syntax.is_name_or_path_read(part) && replies.is_part_of_called(part.text()));
         let is_asked_again = || self.does_read_a_part && parts().any(|part| replies.is_asked_by(syntax, part));
-        self.awaits_a_page && is_awaited() || self.calls_for_a_page && (is_part_of_a_reply() || is_asked_again())
+        let is_fetched_again = || parts().any(|part| is_fetched(syntax, part));
+        self.awaits_a_page && is_awaited() || self.waits_for_a_state && is_fetched_again() || self.calls_for_a_page && (is_part_of_a_reply() || is_asked_again())
     }
 }
 

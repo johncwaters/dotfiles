@@ -34,6 +34,10 @@ fn is_given_anew(syntax: &LoopSyntax, change: &Change) -> bool {
     !change.is_step && !change.is_in_inner_function && is_run_every_pass && !grows_itself(syntax, change)
 }
 
+pub fn names_a_cap_or_a_clock(word: &str) -> bool {
+    !RATE_LIMIT.matches(word) && (CLOCK_WORD.matches(word) || CAP_WORD.matches(word))
+}
+
 impl<'facts, 'source> Bounds<'facts, 'source> {
     pub fn of(facts: &'facts LoopFacts<'source>, replies: Replies<'source>) -> Self {
         let syntax = facts.syntax;
