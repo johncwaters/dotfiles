@@ -14,8 +14,8 @@ repos, and my agent rules. Fork it and write your own profile first.
   before any edit, [`reviewing-code`](ai/skills/reviewing-code/SKILL.md) runs a multi-lane review
   through [`ai/workflows/qa-swarm.js`](ai/workflows/qa-swarm.js), and
   [`landing`](ai/skills/landing/SKILL.md) commits only a tree that review stamped. The hooks in
-  `ai/hooks/` enforce the rules instead of asking nicely, so an `else`, a `useEffect`, or an edit
-  before a spec gets denied at the tool call.
+  `ai/hooks/` and the [`agent-lint`](agent-lint) program enforce the rules instead of asking nicely,
+  so an `else`, a `useEffect`, or an edit before a spec gets denied at the tool call.
 - **The converge model.** [`AGENTS.md`](AGENTS.md) holds the invariants: symlink instead of copy,
   installers safe to rerun, retired tools listed so machines that have them drop them, and work a run
   still owes recorded as state under `$XDG_STATE_HOME/dotfiles`.
@@ -89,7 +89,7 @@ Profile inputs live beside `profiles/<name>/profile.json`: `packages.txt`, `apt-
 - `server`: headless, no editor or desktop topics
 - `work`: Claude and Codex only, no other model CLIs; work integrations originate here.
 - `work-server`: Linux devbox; `ai.json` extends work agent additions without inheriting laptop topics, and `apt-packages.txt` lists the work toolchain.
-- `cloud`: Glimmervoid Cloud tenant VM; shell, ai and git only, since the tenant image owns glimmervoid and every boot reruns `bin/dot`, so no converge timer.
+- `cloud`: Glimmervoid Cloud tenant VM; shell, agent-lint, ai and git only, since the tenant image owns glimmervoid and every boot reruns `bin/dot`, so no converge timer.
 
 AI inheritance uses `extends` in `ai.json`;
 `ai/test.sh` pins inherited additions, file fallback, confinement, profile isolation,
@@ -103,6 +103,7 @@ pins the shared boundary. Shared mise tools apply everywhere; a profile `mise.to
 | `shell` | `~/.bashrc` and `~/.bash_profile` stubs; `~/.localrc` first, then the profile's topics' `*.bash`; a `c` completion over `$PROJECTS` |
 | `git` | global gitconfig, with identity and credentials in `~/.gitconfig.local` |
 | `ai` | Claude Code and Codex: agents, hooks, hud, shared skills, workflows; profile skills in `profiles/<name>/skills/` |
+| `agent-lint` | the program that refuses an agent's edit when it breaks a coding rule, built from source on each machine |
 | `vscodium` | settings, keybindings, mcp.json, extensions |
 | `glimmervoid` | dashboard config, plus the user service on profiles that serve Glimmervoid |
 | `converge` | a nightly user timer running `dot`, the one converge outside Glimmervoid's cgroup that can pay a restart a hosted run left owed |

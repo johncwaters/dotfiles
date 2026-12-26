@@ -1,0 +1,14 @@
+{
+  "session_id": "5f0c6f0e-2f4b-4d51-9a3e-0f7d0a8f3b11",
+  "prompt_id": "b1b6a2f4-8a55-4c0e-9d0b-6f2f2f5d7c20",
+  "transcript_path": "/nonexistent/transcript.jsonl",
+  "cwd": "/nonexistent",
+  "permission_mode": "default",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Write",
+  "tool_use_id": "toolu_01ExampleWrite",
+  "tool_input": {
+    "file_path": "/nonexistent/deck.ts",
+    "content": "export function run(ready: boolean) {\n  if (ready) {\n    start();\n  } else {\n    stop();\n  }\n}\n"
+  }
+}

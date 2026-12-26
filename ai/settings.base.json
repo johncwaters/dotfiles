@@ -103,6 +103,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "{{HOME}}/.local/bin/agent-lint hook pre-edit --agent=claude",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "node {{HOME}}/.claude/hooks/edit-judge.mjs"
           }
         ]
@@ -159,6 +164,11 @@
       {
         "matcher": "^(Write|Edit|MultiEdit)$",
         "hooks": [
+          {
+            "type": "command",
+            "command": "{{HOME}}/.local/bin/agent-lint hook post-edit --agent=claude",
+            "timeout": 5
+          },
           {
             "type": "command",
             "command": "node {{HOME}}/.claude/hooks/note-lint.mjs",

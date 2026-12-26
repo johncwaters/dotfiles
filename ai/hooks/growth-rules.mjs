@@ -1,7 +1,6 @@
 import { commentSyntaxFor, everyCommentLine, markupCommentSyntaxFor, scanCommentLines, scanMarkupCommentLines } from "./comment-lines.mjs";
 import { buttonLabelSyntaxFor, scanStatefulButtonLines, statefulButtonReason } from "./button-labels.mjs";
 import { dartSyntaxFor, scanDartLimitLines, scanDartNameLines, scanDartNestingLines } from "./dart-scanner.mjs";
-import { elseSyntaxFor, scanElseLines } from "./else-scanner.mjs";
 import { judgedCodeOf, judgedPathOf } from "./judged-code.mjs";
 import { functionSizeSyntaxFor, scanExcessFunctionLines } from "./lint-engines.mjs";
 import { namingSyntaxFor, scanVagueNameLines } from "./name-scanner.mjs";
@@ -30,18 +29,6 @@ function coveringDart(rule, scanDartLines) {
 const COMMENT_FIX = "Fix: delete the comment(s) and put the intent into names and structure instead.";
 
 export const GROWTH_RULES = [
-  {
-    name: "else",
-    title: "No-else guard",
-    syntaxFor: elseSyntaxFor,
-    scanLines: scanElseLines,
-    why: (addedCount) => `it adds ${addedCount} net-new else statement(s)`,
-    fixLines: [
-      "Fix: invert the condition and return, continue, break, or throw early; replace else-if chains with guard clauses, a lookup map, or a switch with early returns.",
-      "The happy path runs straight down: if (deck.isEmpty) return; then the work.",
-      "Ternaries, Rust let-else, one plain Rust if-else value, Python for/while/try/except else, Ruby begin/rescue else, Swift guard, and a Kotlin when branch or value are exempt.",
-    ],
-  },
   {
     name: "useEffect",
     title: "No-useEffect guard",

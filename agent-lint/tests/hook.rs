@@ -1,0 +1,163 @@
+use serde_json::{Value, json};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+fn program() -> String {
+    std::env::var("AGENT_LINT_BINARY").unwrap_or_else(|_| env!("CARGO_BIN_EXE_agent-lint").to_owned())
+}
+
+fn hook_output(agent: &str, payload_text: &str) -> Output {
+    let mut hook =
+        Command::new(program()).args(["hook", "pre-edit", &format!("--agent={agent}")]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("the hook starts");
+    hook.stdin.take().expect("the hook reads stdin").write_all(payload_text.as_bytes()).expect("the payload is written");
+    hook.wait_with_output().expect("the hook exits")
+}
+
+fn recorded_payload(name: &str) -> String {
+    let payload_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/payloads").join(name);
+    std::fs::read_to_string(payload_path).expect("the payload exists")
+}
+
+fn refusal_text(agent: &str, payload_text: &str) -> String {
+    let output = hook_output(agent, payload_text);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let reply: Value = serde_json::from_slice(&output.stdout).expect("the refusal is JSON");
+    let reason = if agent == "agy" { &reply["reason"] } else { &reply["hookSpecificOutput"]["permissionDecisionReason"] };
+    reason.as_str().expect("the refusal carries its text").to_owned()
+}
+
+fn assert_silent_pass(agent: &str, payload_text: &str) {
+    let output = hook_output(agent, payload_text);
+    assert!(output.status.success(), "{payload_text}");
+    assert!(output.stdout.is_empty(), "{payload_text}");
+    assert!(output.stderr.is_empty(), "{payload_text}");
+}
+
+fn claude_payload(tool_name: &str, tool_input: Value) -> String {
+    json!({ "hook_event_name": "PreToolUse", "tool_name": tool_name, "tool_input": tool_input }).to_string()
+}
+
+#[test]
+fn claude_code_write_adding_an_else_is_refused_in_its_reply_shape() {
+    let output = hook_output("claude", &recorded_payload("claude-write.json"));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+    assert_eq!(reply["hookSpecificOutput"]["permissionDecision"], "deny");
+    let reason = refusal_text("claude", &recorded_payload("claude-write.json"));
+    assert!(reason.starts_with("ERROR: no-else refused this write to deck.ts.\nWhy: it adds 1 else branch;"), "{reason}");
+    assert!(reason.contains("if (!ready) return stop();"), "{reason}");
+}
+
+#[test]
+fn codex_apply_patch_adding_an_elif_and_an_else_is_refused() {
+    let reason = refusal_text("codex", &recorded_payload("codex-apply-patch.json"));
+    assert!(reason.starts_with("ERROR: no-else refused this write to deck.py.\nWhy: it adds 2 else branches;"), "{reason}");
+    assert!(reason.contains("    elif late:\n    else:"), "{reason}");
+}
+
+#[test]
+fn agy_edit_file_adding_an_else_is_refused_in_its_reply_shape() {
+    let output = hook_output("agy", &recorded_payload("agy-edit-file.json"));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["decision"], "deny");
+    assert!(refusal_text("agy", &recorded_payload("agy-edit-file.json")).contains("refused this write to deck.rs"));
+}
+
+#[test]
+fn an_edit_is_judged_against_the_file_on_disk() {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let file_path = directory.join("existing-branch.ts");
+    let branch = "if (ready) { start(); } else { stop(); }";
+    std::fs::write(&file_path, format!("{branch}\nfinish();\nfinish();\n")).unwrap();
+    let moved = json!({ "file_path": file_path, "content": format!("finish();\n{branch}\n") });
+    assert_silent_pass("claude", &claude_payload("Write", moved));
+    let every = json!({ "file_path": file_path, "old_string": "finish();", "new_string": branch, "replace_all": true });
+    assert!(refusal_text("claude", &claude_payload("Edit", every)).contains("it adds 2 else branches;"));
+    let patch = format!("*** Begin Patch\n*** Update File: existing-branch.ts\n@@\n {branch}\n-finish();\n+if (late) {{ wait(); }} else {{ leave(); }}\n*** End Patch");
+    let patched = json!({ "tool_name": "apply_patch", "cwd": directory, "tool_input": { "command": patch } });
+    assert!(refusal_text("codex", &patched.to_string()).contains("    if (late) { wait(); } else { leave(); }"));
+}
+
+#[test]
+fn codex_markers_with_stray_spaces_still_have_their_patch_judged() {
+    let patches = [
+        "*** Begin Patch \n*** Environment ID: remote\n *** Add File: deck.ts \n+BRANCH\n *** End Patch",
+        "*** Begin Patch\n*** Update File: deck.ts \n*** Move to: moved.ts \n@@ \n-start();\n+BRANCH\n*** End of File \n\n*** End Patch",
+    ];
+    for patch in patches {
+        let command = patch.replace("BRANCH", "if (late) { wait(); } else { leave(); }");
+        let payload = json!({ "tool_name": "apply_patch", "cwd": "/nonexistent", "tool_input": { "command": command } });
+        assert!(refusal_text("codex", &payload.to_string()).contains("it adds 1 else branch;"));
+    }
+}
+
+#[test]
+fn an_edit_whose_line_ends_or_quotes_differ_from_the_file_is_still_judged_whole() {
+    let file_path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("other-letters.py");
+    std::fs::write(&file_path, "def run(ready):\r\n    if ready:\r\n        start(\u{201C}now\u{201D})\r\n    stop()\r\n").unwrap();
+    let edit = json!({ "file_path": file_path, "old_string": "        start(\"now\")\n    stop()", "new_string": "        start(\"now\")\n    else:\n        stop()" });
+    assert!(refusal_text("claude", &claude_payload("Edit", edit)).contains("it adds 1 else branch;"));
+}
+
+#[test]
+fn branches_in_shapes_that_once_slipped_through_are_refused() {
+    let shapes = [
+        ("deck.rs", "fn run() {\n    for card in deck {\n        if card.ready { start(card) } else { stop(card) }\n    }\n}"),
+        ("deck.rs", "fn run() {\n    select! { _ = wait => { if a { for b in c { start(b); } } else { if d { stop(); } } } }\n}"),
+        ("deck.lua", "if ready then start() elseif late then stop() end"),
+        ("deck.php", "<?php if ($ready) { start(); } elseif ($late) { stop(); }"),
+        ("deck", "#!/usr/bin/env perl\nif ($ready) { start(); } else { stop(); }"),
+        ("deck.command", "#!/bin/bash\nif ready; then start; else stop; fi"),
+    ];
+    for (file_name, content) in shapes {
+        let written = json!({ "file_path": format!("/nonexistent/{file_name}"), "content": content });
+        assert!(refusal_text("claude", &claude_payload("Write", written)).contains("it adds 1 else branch;"), "{file_name}: {content}");
+    }
+}
+
+#[test]
+fn a_one_line_bundle_with_thousands_of_branches_is_refused_within_the_memory_cap() {
+    let bundle = format!("if (ready) {{ start(); }} else {{ stop(); }}{}", ";".repeat(15)).repeat(18_000);
+    let reason = refusal_text("claude", &claude_payload("Write", json!({ "file_path": "/nonexistent/bundle.js", "content": bundle })));
+    assert!(reason.contains("it adds 18000 else branches;"));
+    assert!(reason.len() < 1000, "{}", reason.len());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_program_caps_its_own_memory_before_it_reads_a_payload() {
+    let mut hook = Command::new(program()).args(["hook", "pre-edit", "--agent=claude"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let mut payload = hook.stdin.take().unwrap();
+    let more_than_a_pipe_holds = vec![b' '; 4 * 1024 * 1024];
+    payload.write_all(&more_than_a_pipe_holds).unwrap();
+    let limits = std::fs::read_to_string(format!("/proc/{}/limits", hook.id())).unwrap();
+    drop(payload);
+    assert!(hook.wait().unwrap().success());
+    let memory_limit = limits.lines().find(|line| line.starts_with("Max address space")).unwrap();
+    assert_eq!(memory_limit.split_whitespace().nth(3), Some("1073741824"), "{memory_limit}");
+}
+
+#[test]
+fn a_fragment_that_does_not_parse_is_still_refused_for_its_else() {
+    let fragment = json!({ "file_path": "/nonexistent/deck.ts", "old_string": "start();", "new_string": "} else {" });
+    assert!(refusal_text("claude", &claude_payload("Edit", fragment)).contains("it adds 1 else branch;"));
+}
+
+#[test]
+fn writes_that_add_no_else_and_calls_the_hook_cannot_read_pass_silently() {
+    let exempt = "fn size(ready: bool) -> u8 {\n    let Some(deck) = load() else { return 0; };\n    if ready { deck.wide } else { deck.narrow }\n}\n";
+    assert_silent_pass("claude", &claude_payload("Write", json!({ "file_path": "/nonexistent/deck.rs", "content": exempt })));
+    assert_silent_pass("claude", &claude_payload("Write", json!({ "file_path": "/nonexistent/notes.md", "content": "or else" })));
+    assert_silent_pass("claude", &claude_payload("Bash", json!({ "command": "if a; then b; else c; fi" })));
+    assert_silent_pass("claude", &claude_payload("Write", json!({ "file_path": 42, "content": {} })));
+    assert_silent_pass("codex", &json!({ "tool_name": "apply_patch", "tool_input": { "command": "*** Begin Patch\n*** Update File: deck.ts\n@@\nunreadable" } }).to_string());
+    assert_silent_pass("agy", &json!({ "toolCall": { "name": "run_command", "args": { "CommandLine": "true" } } }).to_string());
+    for malformed in ["", "malformed", "null", "[]", "{}"] {
+        assert_silent_pass("claude", malformed);
+        assert_silent_pass("codex", malformed);
+        assert_silent_pass("agy", malformed);
+    }
+    assert_silent_pass("unknown", &recorded_payload("claude-write.json"));
+}

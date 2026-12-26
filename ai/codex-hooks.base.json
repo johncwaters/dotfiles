@@ -6,6 +6,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "\"{{HOME}}/.local/bin/agent-lint\" hook pre-edit --agent=codex",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "node \"{{HOME}}/.claude/hooks/edit-judge.mjs\" --agent=codex",
             "timeout": 30
           },
@@ -41,6 +46,11 @@
       {
         "matcher": "^apply_patch$",
         "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{HOME}}/.local/bin/agent-lint\" hook post-edit --agent=codex",
+            "timeout": 5
+          },
           {
             "type": "command",
             "command": "node \"{{HOME}}/.claude/hooks/note-lint.mjs\" --agent=codex",

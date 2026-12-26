@@ -8,6 +8,7 @@ import { filesUnder, hashFiles } from "./skill-tree.ts";
 import { codeSectionsIn, rulesThatDoNotRun } from "./target.ts";
 
 const AI_DIRECTORY = path.join(import.meta.dirname, "..", "..", "..");
+const PROGRAM_DIRECTORY = path.join(AI_DIRECTORY, "..", "agent-lint");
 const CHECKER_PATH = path.join(import.meta.dirname, "grade-workspace.mjs");
 const STANDARD_DIRECTORY = path.join(import.meta.dirname, "..", "standard");
 const CHECKER_SECONDS = 400;
@@ -37,7 +38,7 @@ function engineVersions(): string[] {
   return [...packages, ...pythonTools];
 }
 
-export const rulesCheckerSetup = (): string => [hashFiles(AI_DIRECTORY, checkerFiles()), ...engineVersions()].join(" ");
+export const rulesCheckerSetup = (): string => [hashFiles(AI_DIRECTORY, checkerFiles()), execFileSync("bash", [path.join(PROGRAM_DIRECTORY, "source-hash.sh")], { encoding: "utf8" }).trim(), ...engineVersions()].join(" ");
 
 export const codeRulesText = (tree: string): string => `Rules for the code you write in this session:\n\n${codeSectionsIn(tree)}`;
 
@@ -63,7 +64,9 @@ export function addRuleHooks(bundleDirectory: string): void {
   const hookRunning = (scriptPath: string, timeout: number, argument = ""): { hooks: object[] } => ({ hooks: [{ type: "command", command: `${locations} node ${JSON.stringify(scriptPath)} ${argument}`.trim(), timeout }] });
   const editHook = (scriptName: string): object => ({ matcher: "Write|Edit|MultiEdit", ...hookRunning(path.join(bundleDirectory, "hooks", scriptName), 30) });
   const checkerHook = hookRunning(CHECKER_PATH, CHECKER_SECONDS, JSON.stringify(gradingDirectory(bundleDirectory)));
-  const hooks = { SessionStart: [checkerHook], PreToolUse: [editHook("edit-judge.mjs")], PostToolUse: [editHook("note-lint.mjs")], Stop: [checkerHook] };
+  const programPath = execFileSync("bash", [path.join(PROGRAM_DIRECTORY, "build.sh")], { encoding: "utf8" }).trim();
+  const programHook = { matcher: "Write|Edit|MultiEdit", hooks: [{ type: "command", command: `${JSON.stringify(programPath)} hook pre-edit --agent=claude`, timeout: 5 }] };
+  const hooks = { SessionStart: [checkerHook], PreToolUse: [programHook, editHook("edit-judge.mjs")], PostToolUse: [editHook("note-lint.mjs")], Stop: [checkerHook] };
   fs.writeFileSync(path.join(bundleDirectory, "hooks", "hooks.json"), JSON.stringify({ hooks }));
 }
 

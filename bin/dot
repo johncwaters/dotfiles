@@ -188,6 +188,18 @@ reportUnwritableStateDirectory() {
   reportStatusLine "state" "$stateDirectory is not writable here; converges run from this context cannot update these records"
 }
 
+noteAgentLintDrift() {
+  local lintProgram="$HOME/.local/bin/agent-lint"
+  local lintProblem
+  [[ -n "$profileName" ]] || return 0
+  grep -qx agent-lint <<< "$(readProfileTopics "$dotfilesRepo/profiles/$profileName/profile.json" 2>/dev/null)" || return 0
+  if [[ ! -x "$lintProgram" ]]; then
+    noteDrift "agent-lint is not installed, so no agent here is held to the coding rules"
+    return 0
+  fi
+  lintProblem="$("$lintProgram" doctor)" || noteDrift "agent-lint: ${lintProblem//$'\n'/; }"
+}
+
 reportStatus() {
   local mainline
   local branch
@@ -247,6 +259,7 @@ reportStatus() {
     noteDrift "a converge still owes work"
   fi
   reportUnwritableStateDirectory
+  noteAgentLintDrift
 
   if ((${#driftReasons[@]} == 0)); then
     reportStatusLine "drift" "none"

@@ -102,7 +102,7 @@ const situations = [
     allowed: [["a.dart", "final save = TextButton(onPressed: isSaving ? null : run, child: const Text('Save'));"]],
   },
   {
-    title: "No-else guard",
+    title: "ERROR: no-else",
     denied: [
       ["deploy", "#!/usr/bin/env -S npx tsx\nif (ready) { start(); } else { stop(); }"],
       [".zprofile", "if ready; then\n  start\nelse\n  stop\nfi"],
@@ -185,12 +185,12 @@ for (const { title, denied, allowed } of situations) {
 test("an edit inside a script without an extension is judged by the shebang on disk", () => {
   const scriptPath = path.join(folder, "converge");
   fs.writeFileSync(scriptPath, "#!/usr/bin/env bash\nif ready; then\n  start\nfi\n");
-  const reason = denialOf("No-else guard", "Edit", { file_path: scriptPath, old_string: "  start\nfi", new_string: "  start\nelse\n  stop\nfi" });
-  assert.match(reason, /No-else guard blocked this write to converge/);
+  const reason = denialOf("ERROR: no-else", "Edit", { file_path: scriptPath, old_string: "  start\nfi", new_string: "  start\nelse\n  stop\nfi" });
+  assert.match(reason, /^ERROR: no-else refused this write to converge\./);
 });
 
 test("a denial in a component quotes the line the call supplied", () => {
-  const reason = denialOf("No-else guard", "Write", { file_path: path.join(folder, "card.vue"), content: "<script>if (ready) { start(); } else { stop(); }</script>" });
+  const reason = denialOf("ERROR: no-else", "Write", { file_path: path.join(folder, "card.vue"), content: "<script>if (ready) { start(); } else { stop(); }</script>" });
   assert.match(reason, /\} else \{ stop\(\); \}/);
 });
 

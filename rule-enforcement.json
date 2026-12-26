@@ -157,8 +157,9 @@
       "code_style_no_else": {
         "kind": "check",
         "by": [
-          "ai/hooks/edit-judge.mjs",
-          "ai/hooks/diff-growth.mjs"
+          "agent-lint/src/rules/no_else.rs",
+          "ai/skills/landing/lib/stamp.ts",
+          "ai/hooks/test/block-else.test.mjs"
         ]
       },
       "code_style_no_use_effect": {

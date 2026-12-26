@@ -44,7 +44,7 @@ test("a review stamp refuses a diff that grows a rule by any write route, in eve
   writeInto(owned, "new file.ts", `${ELSE_BRANCH}\n// two\n`);
   const refused = stamp(owned);
   assert.equal(refused.status, 32, refused.stderr);
-  for (const expectedText of ["No-else guard (new file.ts)", "1 net-new", ELSE_BRANCH, "Fix: invert", "No-comments guard (new file.ts)"]) {
+  for (const expectedText of ["ERROR: no-else refused this commit for new file.ts.", "1 else branch", ELSE_BRANCH, "Instead: invert", "No-comments guard (new file.ts)"]) {
     assert.ok(refused.stderr.includes(expectedText), `${expectedText} missing from ${refused.stderr}`);
   }
 
@@ -67,6 +67,17 @@ test("a review stamp refuses a diff that grows a rule by any write route, in eve
   assert.equal(foreignComment.status, 32, foreignComment.stderr);
   writeInto(foreign, "kept.ts", `${ELSE_BRANCH}\n`);
   assert.equal(stamp(foreign).status, 32);
+});
+
+test("a review stamp is refused when agent-lint was built from other source", () => {
+  const repository = makeCommittedRepository(true);
+  writeInto(repository, "kept.ts", "a();\n");
+  const staleProgramDirectory = path.join(repository, ".git", "stale-program");
+  fs.mkdirSync(staleProgramDirectory);
+  fs.writeFileSync(path.join(staleProgramDirectory, "agent-lint"), `#!/bin/sh\necho '{"source":"older","refusals":[],"unjudged":[]}'\n`, { mode: 0o755 });
+  const refused = stamp(repository, "gating-reviews", { PATH: `${staleProgramDirectory}${path.delimiter}${process.env.PATH}` });
+  assert.equal(refused.status, 32, refused.stderr);
+  assert.match(refused.stderr, /ERROR: agent-lint judged nothing.*older or newer than its source/);
 });
 
 function commitAll(repository) {
@@ -302,7 +313,7 @@ test("a review stamp reads the shebang of a script without an extension, test fo
   writeInto(owned, "e2e/deploy", ["#!/usr/bin/env bash", "if ready; then", "  start", "e" + "lse", "  stop", "fi", ""].join("\n"));
   const refused = stamp(owned);
   assert.equal(refused.status, 32, refused.stderr);
-  assert.match(refused.stderr, /No-else guard \(e2e\/deploy\)/);
+  assert.match(refused.stderr, /ERROR: no-else refused this commit for e2e\/deploy\./);
 });
 
 test("a review stamp blames no old problem on a shebang or a link the change adds to a script", () => {

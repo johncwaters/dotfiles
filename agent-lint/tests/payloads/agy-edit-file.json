@@ -1,0 +1,23 @@
+{
+  "conversationId": "c2f5a1de-4b7a-4a0c-8e21-7b9d3f6a5c10",
+  "workspacePaths": ["/nonexistent"],
+  "transcriptPath": "/nonexistent/transcript.jsonl",
+  "artifactDirectoryPath": "/nonexistent/artifacts",
+  "modelName": "example-model",
+  "hookEventName": "PreToolUse",
+  "cwd": "/nonexistent",
+  "stepIdx": 4,
+  "toolCall": {
+    "id": "call-example-edit",
+    "name": "edit_file",
+    "args": {
+      "Path": "/nonexistent/deck.rs",
+      "Edits": [
+        {
+          "Target": "fn run(ready: bool) {\n    start();\n}",
+          "Replacement": "fn run(ready: bool) {\n    if ready {\n        start();\n    } else {\n        stop();\n    }\n}"
+        }
+      ]
+    }
+  }
+}

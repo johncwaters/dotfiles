@@ -6,6 +6,8 @@ workspaceDomain="coder.dev.posthog.dev"
 repoRoot="$(cd -- "$topicDirectory/.." && pwd)"
 export DOTFILES_PLATFORM=linux
 source "$repoRoot/test/harness.sh"
+# shellcheck source=test/remote-programs.sh
+source "$topicDirectory/test/remote-programs.sh"
 
 startStubbedSandbox devbox
 printf 'work\n' > "$DOTFILES_MARKER_PATH"
@@ -917,32 +919,8 @@ touch "$stubState/execute-config"
 mkdir -p "$remoteLocalBin" "$remoteHome/.glimmervoid/bin"
 cp "$stubState/glimmervoid-binary" "$remoteHome/.glimmervoid/bin/glimmervoid"
 ln -s "$BASH" "$remoteLocalBin/bash"
-cat > "$remoteLocalBin/claude" <<'STUB'
-#!/usr/bin/env bash
-printf 'claude %s\n' "$*" >> "$DOTFILES_TEST_LOG"
-STUB
-cp "$repoRoot/test/fixtures/codex-mcp.cjs" "$remoteLocalBin/codex"
-chmod +x "$remoteLocalBin/codex"
+stubRemotePrograms "$remoteLocalBin"
 export CODEX_MCP_COMMAND_LOG="$commandLog"
-cat > "$remoteLocalBin/npm" <<'STUB'
-#!/usr/bin/env bash
-printf 'npm %s in %s\n' "$*" "$PWD" >> "$DOTFILES_TEST_LOG"
-mkdir -p node_modules/.bin
-printf '{}\n' > node_modules/.package-lock.json
-printf '#!/usr/bin/env bash\nprintf "playwright-core %%s\\n" "$*" >> "$DOTFILES_TEST_LOG"\n' > node_modules/.bin/playwright-core
-chmod +x node_modules/.bin/playwright-core
-STUB
-cat > "$remoteLocalBin/mise" <<'STUB'
-#!/usr/bin/env bash
-printf 'mise %s\n' "$*" >> "$DOTFILES_TEST_LOG"
-STUB
-cat > "$remoteLocalBin/dpkg-query" <<'STUB'
-#!/usr/bin/env bash
-while read -r aptPackageName; do
-  printf '%s\tinstall ok installed\n' "$aptPackageName"
-done < "$HOME/.dotfiles/profiles/work-server/apt-packages.txt"
-STUB
-chmod +x "$remoteLocalBin/claude" "$remoteLocalBin/npm" "$remoteLocalBin/mise" "$remoteLocalBin/dpkg-query"
 cat > "$remoteHome/.gitconfig" <<'GITCONFIG'
 [user]
 	name = Devbox Author

@@ -1,0 +1,13 @@
+{
+  "session_id": "0198c3a1-7d2e-7a10-b6f4-3d2c1e0f9a88",
+  "turn_id": "0198c3a1-9b1c-7d43-8a2e-6f5e4d3c2b1a",
+  "transcript_path": "/nonexistent/rollout.jsonl",
+  "cwd": "/nonexistent",
+  "hook_event_name": "PreToolUse",
+  "model": "example-model",
+  "tool_name": "apply_patch",
+  "tool_use_id": "call_ExamplePatch",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Add File: deck.py\n+def run(ready):\n+    if ready:\n+        start()\n+    elif late:\n+        wait()\n+    else:\n+        stop()\n*** End Patch\n"
+  }
+}

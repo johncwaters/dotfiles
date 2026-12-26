@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +11,8 @@ export { cleanup as removeAll } from "../../skills/landing/test/helpers.ts";
 process.env.XDG_STATE_HOME = path.join(os.tmpdir(), "hook-test-state-absent");
 
 export const HOOKS_DIRECTORY = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const programPath = execFileSync("bash", [path.resolve(HOOKS_DIRECTORY, "../../agent-lint/build.sh")], { encoding: "utf8" }).trim();
+process.env.PATH = `${path.dirname(programPath)}${path.delimiter}${process.env.PATH}`;
 
 export function runHook(scriptName, payload, env = {}, cwd = process.cwd(), hookArguments = []) {
   return spawnSync("node", [path.resolve(HOOKS_DIRECTORY, scriptName), ...hookArguments], {
@@ -97,15 +99,22 @@ function assertRuleWasReached(ruleTitle, denialReason) {
   if (isStoppedBefore) throw new Error(`an earlier rule denied before ${ruleTitle} ran: ${denialReason}`);
 }
 
+const HOOK_TIMEOUT_MS = 5000;
+
+function runProgram(payload, env, cwd = process.cwd(), hookArguments = [payload?.tool_name === "apply_patch" ? "--agent=codex" : "--agent=claude"]) {
+  return spawnSync("agent-lint", ["hook", "pre-edit", ...hookArguments], { cwd, input: JSON.stringify(payload), encoding: "utf8", timeout: HOOK_TIMEOUT_MS, env: { ...process.env, ...env } });
+}
+
 export function runGrowthRule(ruleTitle, payload, env, cwd, hookArguments) {
-  const hookProcess = runHook("edit-judge.mjs", payload, env, cwd, hookArguments);
+  const isInProgram = ruleTitle.startsWith("ERROR: ");
+  const hookProcess = isInProgram ? runProgram(payload, env, cwd, hookArguments) : runHook("edit-judge.mjs", payload, env, cwd, hookArguments);
   if (!hookProcess.stdout) return hookProcess;
   const decision = JSON.parse(hookProcess.stdout);
   const decisionHolder = decision.hookSpecificOutput ?? decision;
   const reasonKey = decision.hookSpecificOutput ? "permissionDecisionReason" : "reason";
   const ruleDenial = decisionHolder[reasonKey].split("\n\n").find((denial) => denial.startsWith(ruleTitle));
   if (!ruleDenial) {
-    assertRuleWasReached(ruleTitle, decisionHolder[reasonKey]);
+    if (!isInProgram) assertRuleWasReached(ruleTitle, decisionHolder[reasonKey]);
     return { ...hookProcess, stdout: "" };
   }
   decisionHolder[reasonKey] = ruleDenial;

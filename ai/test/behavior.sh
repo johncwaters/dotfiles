@@ -12,6 +12,10 @@ for skillWithDependenciesDirectory in "$topicDir/skills/animating" "$topicDir/sk
   fi
 done
 
+lintProgram="$(bash "$repoRoot/agent-lint/build.sh")"
+lintProgramDirectory="$(dirname -- "$lintProgram")"
+AGENT_LINT_BUILDS="$(dirname -- "$lintProgramDirectory")"
+export AGENT_LINT_BUILDS PATH="$lintProgramDirectory:$PATH"
 startSandboxHome "ai-behavior"
 export XDG_STATE_HOME="$sandbox/.local/state"
 

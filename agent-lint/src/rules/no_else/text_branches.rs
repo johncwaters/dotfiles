@@ -1,0 +1,122 @@
+use crate::source::masked::MaskedText;
+use crate::text::{first_word_of, floor_boundary, is_word_at, is_word_byte, words_in};
+
+const BRANCH_WORDS: [&str; 4] = ["else", "elif", "elsif", "elseif"];
+const LONGEST_LOOK_BACK: usize = 1000;
+const LONGEST_BRANCH: usize = 4000;
+const LONGEST_DIRECTIVE_GAP: usize = 8;
+const WORDS_JOINING_A_VALUE: [&str; 4] = ["or", "and", "xor", "to"];
+const WORDS_OPENING_A_BLOCK: [&str; 12] = ["fun", "def", "if", "for", "while", "when", "do", "try", "catch", "init", "class", "object"];
+
+fn is_directive(code: &str, start: usize) -> bool {
+    let before = &code[..start];
+    let without_gap = before.trim_end_matches([' ', '\t']);
+    without_gap.ends_with('#') && before.len() - without_gap.len() <= LONGEST_DIRECTIVE_GAP
+}
+
+pub fn branch_offsets(code: &str) -> Vec<usize> {
+    let words = BRANCH_WORDS.into_iter().flat_map(|word| words_in(code, word));
+    let mut offsets: Vec<usize> = words.filter(|start| !code[..*start].ends_with(['$', '.']) && !is_directive(code, *start)).collect();
+    offsets.sort_unstable();
+    offsets
+}
+
+pub fn every_branch(masked: &MaskedText) -> Vec<usize> {
+    branch_offsets(&masked.code)
+}
+
+fn code_before(code: &str, offset: usize) -> &str {
+    &code[floor_boundary(code, offset.saturating_sub(LONGEST_LOOK_BACK))..offset]
+}
+
+fn after_branch(code: &str, offset: usize) -> &str {
+    code[offset + first_word_of(&code[offset..]).len()..].trim_start()
+}
+
+fn enclosing_bracket_before(code: &str, offset: usize) -> Option<u8> {
+    let mut depth = 0;
+    for byte in code_before(code, offset).bytes().rev() {
+        match byte {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' | b'{' if depth == 0 => return Some(byte),
+            b'(' | b'[' | b'{' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn owning_if_before(code: &str, offset: usize) -> Option<usize> {
+    let bytes = code.as_bytes();
+    let mut depth = 0;
+    for position in (offset.saturating_sub(LONGEST_BRANCH)..offset).rev() {
+        match bytes[position] {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' | b'{' if depth == 0 => return None,
+            b'(' | b'[' | b'{' => depth -= 1,
+            b'i' if depth == 0 && is_word_at(code, position, "if") && !code[..position].ends_with(['$', '.']) => return Some(position),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_value_position(leading: &str) -> bool {
+    if leading.ends_with(['=', '(', ',', '+', '*', '/', '%', '&', '|', '<', ':', '-']) || leading.ends_with("->") {
+        return true;
+    }
+    let last_word = leading.rsplit(|letter: char| !(letter.is_ascii_alphanumeric() || "_@".contains(letter))).next().unwrap_or_default();
+    let before_word = &leading[..leading.len() - last_word.len()];
+    let is_infix = WORDS_JOINING_A_VALUE.contains(&last_word) && before_word.trim_end().bytes().last().is_some_and(is_word_byte);
+    last_word == "return" || last_word.starts_with("return@") || is_infix
+}
+
+fn opens_a_lambda(leading: &str) -> bool {
+    let line = leading.rsplit('\n').next().unwrap_or_default();
+    let Some(head) = line.strip_suffix('{') else {
+        return false;
+    };
+    let has_callee = head.trim_end().ends_with(|letter: char| letter.is_ascii_alphanumeric() || "_)>".contains(letter));
+    has_callee && !WORDS_OPENING_A_BLOCK.iter().any(|word| words_in(head, word).next().is_some())
+}
+
+fn is_value_branch(code: &str, offset: usize) -> bool {
+    let following = after_branch(code, offset);
+    if following.starts_with("->") {
+        return true;
+    }
+    let Some(owner) = owning_if_before(code, offset).filter(|_| first_word_of(following) != "if") else {
+        return false;
+    };
+    let leading = code_before(code, owner).trim_end();
+    is_value_position(leading) || opens_a_lambda(leading)
+}
+
+fn is_collection_branch(code: &str, offset: usize) -> bool {
+    let is_inside_a_list = enclosing_bracket_before(code, offset) == Some(b'[') || after_branch(code, offset).starts_with("...");
+    is_inside_a_list || !code_before(code, offset).trim_end().ends_with(['}', ';'])
+}
+
+fn is_guard_branch(code: &str, offset: usize) -> bool {
+    let before = code_before(code, offset);
+    let last_guard = words_in(before, "guard").next_back();
+    last_guard.is_some_and(|guard| words_in(before, "else").next_back().is_none_or(|branch| branch < guard))
+}
+
+fn branches_except(masked: &MaskedText, is_exempt: fn(&str, usize) -> bool) -> Vec<usize> {
+    let mut offsets = every_branch(masked);
+    offsets.retain(|offset| !is_exempt(&masked.code, *offset));
+    offsets
+}
+
+pub fn outside_a_guard(masked: &MaskedText) -> Vec<usize> {
+    branches_except(masked, is_guard_branch)
+}
+
+pub fn outside_a_value(masked: &MaskedText) -> Vec<usize> {
+    branches_except(masked, is_value_branch)
+}
+
+pub fn outside_a_collection(masked: &MaskedText) -> Vec<usize> {
+    branches_except(masked, is_collection_branch)
+}

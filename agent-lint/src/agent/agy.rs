@@ -1,0 +1,53 @@
+use super::{EditReader, Replacement, change_read_by, edited, path_under, text_field, written};
+use crate::judge::FileChange;
+use serde_json::Value;
+
+struct PairFields {
+    file_path: &'static str,
+    list: &'static str,
+    old: &'static str,
+    new: &'static str,
+}
+
+const EDIT_FIELDS: PairFields = PairFields { file_path: "Path", list: "Edits", old: "Target", new: "Replacement" };
+const REPLACE_FIELDS: PairFields = PairFields { file_path: "TargetFile", list: "ReplacementChunks", old: "TargetContent", new: "ReplacementContent" };
+
+pub const EDIT_READERS: [(&str, EditReader); 5] = [
+    ("write_file", whole_file),
+    ("create_file", whole_file),
+    ("edit_file", |payload| EDIT_FIELDS.change_of(payload)),
+    ("replace_file_content", |payload| REPLACE_FIELDS.change_of(payload)),
+    ("multi_replace_file_content", |payload| REPLACE_FIELDS.change_of(payload)),
+];
+
+fn arguments_of(payload: &Value) -> Option<&Value> {
+    payload.pointer("/toolCall/args")
+}
+
+fn file_path_of(payload: &Value, field: &str) -> Option<String> {
+    Some(path_under(text_field(payload, "cwd"), text_field(arguments_of(payload)?, field)?))
+}
+
+impl PairFields {
+    fn replacement_of(&self, pair: &Value) -> Option<Replacement> {
+        let is_every_occurrence = self.list == EDIT_FIELDS.list || pair.get("AllowMultiple").and_then(Value::as_bool).unwrap_or(false);
+        Some(Replacement::new(text_field(pair, self.old)?, text_field(pair, self.new)?, is_every_occurrence))
+    }
+
+    fn change_of(&self, payload: &Value) -> Option<FileChange> {
+        let arguments = arguments_of(payload)?;
+        let listed = arguments.get(self.list).and_then(Value::as_array).map(Vec::as_slice);
+        let pairs = listed.unwrap_or(std::slice::from_ref(arguments));
+        let replacements = pairs.iter().filter(|pair| pair.is_object()).map(|pair| self.replacement_of(pair)).collect::<Option<_>>()?;
+        edited(file_path_of(payload, self.file_path)?, replacements)
+    }
+}
+
+fn whole_file(payload: &Value) -> Option<FileChange> {
+    written(file_path_of(payload, "Path")?, text_field(arguments_of(payload)?, "Content")?)
+}
+
+pub fn changes_of(payload: &Value) -> Vec<FileChange> {
+    let read = || change_read_by(&EDIT_READERS, text_field(payload.get("toolCall")?, "name")?, payload);
+    read().into_iter().collect()
+}

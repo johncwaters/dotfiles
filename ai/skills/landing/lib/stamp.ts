@@ -2,10 +2,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { grownRules } from "../../../hooks/diff-growth.mjs";
-import { lintGrowth } from "../../../hooks/lint-growth.mjs";
 import { auditBrowserCode, formatFailure } from "../../securing-browser-code/lib/audit.ts";
 import type { Git } from "./git.ts";
+import { refuseGrowth } from "./growth-gate.ts";
 import { readGithubRemote, resolveAfterCommit } from "./visibility.ts";
 
 const MAX_BROWSER_CODE_NOTES = 20;
@@ -361,25 +360,6 @@ export class UiEvidenceMissing extends Error {
     this.name = "UiEvidenceMissing";
     this.uiFiles = uiFiles;
   }
-}
-
-export class GrowthFound extends Error {
-  readonly reasons: string[];
-
-  constructor(reasons: string[]) {
-    super(`the reviewed diff grows a rule:\n${reasons.join("\n")}`);
-    this.name = "GrowthFound";
-    this.reasons = reasons;
-  }
-}
-
-function refuseGrowth(git: Git, pinnedTree: string): string[] {
-  const repoRoot = git.run(["rev-parse", "--show-toplevel"]).stdout.trim();
-  const headTree = git.isHeadUnborn() ? git.run(["hash-object", "-t", "tree", os.devNull]).stdout.trim() : "HEAD";
-  const lint = lintGrowth(repoRoot, headTree, pinnedTree);
-  const reasons = [...grownRules(repoRoot, headTree, pinnedTree).map(({ reason }) => reason), ...lint.refusals];
-  if (reasons.length > 0) throw new GrowthFound(reasons);
-  return lint.unjudged.map((explanation) => `lint gate did not judge: ${explanation}`);
 }
 
 export function parseReviewFile(reviewText: string): ReviewRecord {

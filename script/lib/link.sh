@@ -148,3 +148,21 @@ convergeProfileLink() {
   rm -f -- "$destination"
   noteApplied "$label" "retired link removed"
 }
+
+repointLink() {
+  local label="$1"
+  local wantedTarget="$2"
+  local destination="$3"
+  local stagedLink="$destination.$$"
+  if [[ "$(symlinkTargetOf "$destination")" == "$wantedTarget" ]]; then
+    notePresent "$label" "linked"
+    return 0
+  fi
+  mkdir -p -- "$(dirname -- "$destination")"
+  if [[ -e "$destination" && ! -L "$destination" ]]; then
+    moveExistingAside "$label" "$destination"
+  fi
+  ln -s -- "$wantedTarget" "$stagedLink"
+  mv -f -- "$stagedLink" "$destination"
+  noteApplied "$label" "linked"
+}

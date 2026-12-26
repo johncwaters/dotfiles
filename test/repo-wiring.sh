@@ -64,13 +64,13 @@ done
 check "no profile or ai file mandates an /org-* plugin command" \
   bash -c '! grep -rq "/org-" "$1"/profiles/*/AGENTS.md "$1"/ai' _ "$repoRoot"
 
-check "work-server runs only mise, packages, ai and git on Linux, leaving glimmervoid and repos to the devbox provisioner" \
+check "work-server runs only mise, packages, agent-lint, ai and git on Linux, leaving glimmervoid and repos to the devbox provisioner" \
   node - "$repoRoot/profiles/work-server" <<'JS'
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const profileDirectory = process.argv[2];
 const readProfileJson = name => JSON.parse(fs.readFileSync(`${profileDirectory}/${name}`, "utf8"));
-assert.deepEqual(readProfileJson("profile.json"), { platform: "linux", topics: ["mise", "packages", "ai", "git"] });
+assert.deepEqual(readProfileJson("profile.json"), { platform: "linux", topics: ["mise", "packages", "agent-lint", "ai", "git"] });
 for (const excludedFile of ["glimmervoid.overlay.json", "mcp-servers.json"]) {
   assert.equal(fs.existsSync(`${profileDirectory}/${excludedFile}`), false);
 }
@@ -79,7 +79,7 @@ JS
 
 # These topics confine their commands to the sandbox home without command stubs.
 topicSuitesNeedingStubs() {
-  topicDirectoriesWithAnInstaller | grep -Evx 'ai|git|shell'
+  topicDirectoriesWithAnInstaller | grep -Evx 'agent-lint|ai|git|shell'
 }
 
 for stubbedTopicSuite in $(topicSuitesNeedingStubs); do
@@ -194,7 +194,7 @@ check "Glimmervoid wires no shared hook a second time, and every shared Claude h
     };
     const hookEntries = (relativePath) => Object.entries(JSON.parse(read(relativePath)).hooks).flatMap(([event, entries]) =>
       entries.flatMap((entry) => (entry.hooks ?? [entry]).map((handler) => ({ event, matcher: entry.matcher, command: handler.command }))));
-    const hookNameOf = (command) => command.match(/hooks\/([\w-]+\.mjs)/)?.[1];
+    const hookNameOf = (command) => command.match(/(?:hooks|bin)\/([\w-]+\.mjs|agent-lint)/)?.[1];
     const sharedHookNames = new Set([...sharedWiringPaths, ...profileWiringPaths].flatMap((relativePath) => hookEntries(relativePath).map(({ command }) => hookNameOf(command))).filter(Boolean));
     const isEverySharedHookWiredOnce = JSON.parse(read("glimmervoid/settings.json")).hooks.every(({ command }) => !sharedHookNames.has(hookNameOf(command)));
     const matchedTools = (matcher, toolNames) => (matcher ? toolNames.filter((toolName) => new RegExp(matcher).test(toolName)) : [null]);

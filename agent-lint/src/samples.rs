@@ -1,0 +1,42 @@
+use crate::language::Language;
+use crate::rule::{Check, Rule};
+use crate::source::Reader;
+use crate::source::syntax::{has_syntax_errors, is_known_kind};
+
+fn sample_failure(rule: &'static Rule, language: Language, code: &str, should_be_refused: bool) -> Option<String> {
+    let label = format!("{} {} sample `{}`", rule.id, language.name(), code.lines().next().unwrap_or_default());
+    if language.grammar().is_some_and(|grammar| has_syntax_errors(code, &grammar)) {
+        return Some(format!("{label} has syntax errors"));
+    }
+    let found_count: usize = Reader::for_language(language).findings_by_rule(code, &[rule]).unwrap_or_default().iter().map(|findings| findings.count).sum();
+    match (should_be_refused, found_count == 0) {
+        (true, true) => Some(format!("{label} should be refused and passed")),
+        (false, false) => Some(format!("{label} should pass and was refused {found_count} time(s)")),
+        _ => None,
+    }
+}
+
+fn unknown_kinds(rule: &Rule) -> Vec<String> {
+    let mut failures = Vec::new();
+    for check in rule.checks {
+        let Check::Nodes { languages, node_kinds, .. } = check else {
+            continue;
+        };
+        for (language, grammar) in languages.iter().filter_map(|language| Some((language, language.grammar()?))) {
+            let unknown = node_kinds.iter().filter(|node_kind| !is_known_kind(&grammar, node_kind));
+            failures.extend(unknown.map(|node_kind| format!("{} names `{node_kind}`, which the {} grammar does not have", rule.id, language.name())));
+        }
+    }
+    failures
+}
+
+pub fn failures_of(rule: &'static Rule) -> Vec<String> {
+    let refused = rule.rewrites.iter().flat_map(|rewrite| rewrite.languages.iter().filter_map(|language| sample_failure(rule, *language, rewrite.refused, true)));
+    let rewritten = rule.rewrites.iter().flat_map(|rewrite| rewrite.languages.iter().filter_map(|language| sample_failure(rule, *language, rewrite.write, false)));
+    let passing = rule.passing.iter().flat_map(|sample| sample.languages.iter().filter_map(|language| sample_failure(rule, *language, sample.code, false)));
+    let without_rewrite = rule.languages().filter(|language| rule.rewrite_for(*language).is_none());
+    let mut failures: Vec<String> = refused.chain(rewritten).chain(passing).collect();
+    failures.extend(without_rewrite.map(|language| format!("{} checks {} and shows no rewrite for it", rule.id, language.name())));
+    failures.extend(unknown_kinds(rule));
+    failures
+}

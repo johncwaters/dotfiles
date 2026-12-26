@@ -59,6 +59,8 @@ Personal machine setup. Linux for the personal and server profiles, macOS for wo
 - `profiles/<name>/packages.txt`: the package groups the `packages` topic installs there
 - `profiles/<name>/`: profile additions and AI inheritance (`ai.json` `extends`);
   `ai/test.sh` and `test/repo-wiring.sh` pin isolation so shared installers need no profile names.
+- `agent-lint/`: the Rust program that holds agent edits and review stamps to the coding rules; each
+  build sits in a folder named for its source hash behind one link, so a running hook never reads half a file
 - `<topic>/install.sh`: idempotent, safe to rerun, no assumptions about run order beyond
   what the profile guarantees; ends at `finishTopic`, which exits non-zero when the topic
   warned so bootstrap still sees the failure if the shared counts file is lost

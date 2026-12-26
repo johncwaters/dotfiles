@@ -1,0 +1,77 @@
+use crate::language::Language;
+use crate::source::masked::MaskedText;
+use crate::source::syntax::Place;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Write,
+}
+
+impl Stage {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Write => "write",
+        }
+    }
+}
+
+pub enum Check {
+    Nodes { languages: &'static [Language], node_kinds: &'static [&'static str], counts: fn(Place) -> bool },
+    Text { languages: &'static [Language], offsets: fn(&MaskedText) -> Vec<usize> },
+}
+
+impl Check {
+    pub fn languages(&self) -> &'static [Language] {
+        match self {
+            Self::Nodes { languages, .. } | Self::Text { languages, .. } => languages,
+        }
+    }
+
+    pub fn counts_place(&self, place: Place) -> bool {
+        match self {
+            Self::Nodes { counts, .. } => counts(place),
+            Self::Text { .. } => false,
+        }
+    }
+}
+
+pub struct Rewrite {
+    pub languages: &'static [Language],
+    pub refused: &'static str,
+    pub write: &'static str,
+}
+
+pub struct Passing {
+    pub languages: &'static [Language],
+    pub code: &'static str,
+}
+
+pub struct Counted {
+    pub one: &'static str,
+    pub many: &'static str,
+}
+
+pub struct Rule {
+    pub id: &'static str,
+    pub stage: Stage,
+    pub counted: Counted,
+    pub why: &'static str,
+    pub instead: &'static str,
+    pub checks: &'static [Check],
+    pub rewrites: &'static [Rewrite],
+    pub passing: &'static [Passing],
+}
+
+impl Rule {
+    pub fn languages(&self) -> impl Iterator<Item = Language> {
+        self.checks.iter().flat_map(|check| check.languages().iter().copied())
+    }
+
+    pub fn check_for(&self, language: Language) -> Option<&Check> {
+        self.checks.iter().find(|check| check.languages().contains(&language))
+    }
+
+    pub fn rewrite_for(&self, language: Language) -> Option<&Rewrite> {
+        self.rewrites.iter().find(|rewrite| rewrite.languages.contains(&language))
+    }
+}

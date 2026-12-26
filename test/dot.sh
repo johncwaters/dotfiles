@@ -400,8 +400,8 @@ bootCloudTenant() {
 firstCloudBootStatus=0
 firstCloudBootOutput="$(bootCloudTenant)" || firstCloudBootStatus=$?
 check "a fresh cloud tenant clones and converges unattended" test "$firstCloudBootStatus" -eq 0
-check "the cloud profile runs only shell, ai and git" \
-  outputMatches "$firstCloudBootOutput" 'topics +shell ai git$'
+check "the cloud profile runs only shell, agent-lint, ai and git" \
+  outputMatches "$firstCloudBootOutput" 'topics +shell agent-lint ai git$'
 check "the cloud converge lands the shared agent rules for Claude, Codex and agy" \
   test -L "$cloudHome/.claude/AGENTS.md" -a -f "$cloudHome/.codex/AGENTS.md" -a -f "$cloudHome/.gemini/AGENTS.md"
 check "the cloud converge leaves its clone clean for the next boot's guard" \

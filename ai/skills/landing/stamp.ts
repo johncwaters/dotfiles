@@ -1,9 +1,9 @@
 import { Git } from "./lib/git.ts";
+import { GrowthFound } from "./lib/growth-gate.ts";
 import {
   BrowserCodeFailed,
   changedPathsOutside,
   EMPTY_FINDINGS,
-  GrowthFound,
   isStampGate,
   parseReviewFile,
   parseStampFindings,

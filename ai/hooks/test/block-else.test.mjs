@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { HOOKS_DIRECTORY, runGrowthRule } from "./harness.mjs";
+import { runGrowthRule } from "./harness.mjs";
 
 const branch = "if (ready) { start(); } else { stop(); }";
+
+function countedBranches(count) {
+  return count === 1 ? "1 else branch" : `${count} else branches`;
+}
 
 function writePayload(extension, content) {
   return { tool_name: "Write", tool_input: { file_path: `/nonexistent/branch${extension}`, content } };
@@ -89,17 +92,16 @@ const deniedScenarios = [
 
 for (const scenario of deniedScenarios) {
   test(scenario.name, () => {
-    const hookProcess = runGrowthRule("No-else guard", scenario.payload);
+    const hookProcess = runGrowthRule("ERROR: no-else", scenario.payload);
     assert.equal(hookProcess.status, 0);
     assert.equal(hookProcess.stderr, "");
     const decision = JSON.parse(hookProcess.stdout).hookSpecificOutput;
     assert.equal(decision.hookEventName, "PreToolUse");
     assert.equal(decision.permissionDecision, "deny");
-    assert.match(decision.permissionDecisionReason, /No-else guard blocked this write to .*\./);
+    assert.match(decision.permissionDecisionReason, /^ERROR: no-else refused this write to .*\.$/m);
     assert.ok(decision.permissionDecisionReason.includes(scenario.sample));
-    assert.ok(decision.permissionDecisionReason.includes(`adds ${scenario.count ?? 1} net-new else statement(s):`));
-    assert.match(decision.permissionDecisionReason, /Fix: invert the condition and return, continue, break, or throw early/);
-    assert.ok(decision.permissionDecisionReason.includes("Ternaries, Rust let-else, one plain Rust if-else value, Python for/while/try/except else, Ruby begin/rescue else, Swift guard, and a Kotlin when branch or value are exempt"));
+    assert.ok(decision.permissionDecisionReason.includes(`Why: it adds ${countedBranches(scenario.count ?? 1)};`), decision.permissionDecisionReason);
+    assert.match(decision.permissionDecisionReason, /^Instead: .+\n {2}refused:\n {4}.+\n(?:.*\n)* {2}write:\n {4}/m);
   });
 }
 
@@ -108,6 +110,7 @@ const allowedWrites = [
   { name: "keywords in strings and comments pass", extension: ".js", content: "const label = 'else elif elsif'; // else\n/* else\n * elsif\n */\nconst other = \"else\";" },
   { name: "inline and multiline templates pass", extension: ".tsx", content: "const banner = `else ${name}`;\nconst multiline = `\nelse if (ready)\nCan't do anything else\n`;" },
   { name: "Python triple quoted strings pass", extension: ".py", content: "message = \"\"\"\nelse:\nCan't do anything else\n\"\"\"\nother = '''elif\nelse'''\n# else" },
+  { name: "a quoted word between two quoted heredocs opens no string", extension: ".sh", content: "cat <<'FIRST'\nready\nFIRST\necho 'start'\ncat <<'SECOND'\nelse\nSECOND" },
   { name: "shell heredocs pass", extension: ".bash", content: "cat <<'FIRST' <<\\SECOND\nelse\nFIRST\nelif ready\nSECOND\ncat <<-LAST\n\telse\n\tLAST" },
   { name: "multiline quoted shell strings pass", extension: ".zsh", content: "message=\"ready\nelse\nwaiting\"\n# elif" },
   { name: "a multiline Rust let-else passes", extension: ".rs", content: "let Some(value) = candidate\n    .find(|x| x.is_ready())\nelse {\n    return;\n};" },
@@ -124,7 +127,7 @@ const allowedWrites = [
 
 for (const scenario of allowedWrites) {
   test(scenario.name, () => {
-    const hookProcess = runGrowthRule("No-else guard", writePayload(scenario.extension, scenario.content));
+    const hookProcess = runGrowthRule("ERROR: no-else", writePayload(scenario.extension, scenario.content));
     assert.equal(hookProcess.status, 0);
     assert.equal(hookProcess.stdout, "");
     assert.equal(hookProcess.stderr, "");
@@ -132,10 +135,10 @@ for (const scenario of allowedWrites) {
 }
 
 test("a conditional else nested inside an exempt Python loop still counts", () => {
-  const hookProcess = runGrowthRule("No-else guard", writePayload(".py", "for item in items:\n    if ready:\n        consume(item)\n    else:\n        stop()\nelse:\n    finish()"));
+  const hookProcess = runGrowthRule("ERROR: no-else", writePayload(".py", "for item in items:\n    if ready:\n        consume(item)\n    else:\n        stop()\nelse:\n    finish()"));
   const decision = JSON.parse(hookProcess.stdout).hookSpecificOutput;
   assert.equal(decision.permissionDecision, "deny");
-  assert.match(decision.permissionDecisionReason, /adds 1 net-new else/);
+  assert.match(decision.permissionDecisionReason, /adds 1 else branch;/);
 });
 
 const allowedPayloads = [
@@ -172,7 +175,7 @@ const allowedPayloads = [
 
 test("preserved branches, malformed calls, deleted files, and exempt patches allow silently", () => {
   for (const payload of allowedPayloads) {
-    const hookProcess = runGrowthRule("No-else guard", payload);
+    const hookProcess = runGrowthRule("ERROR: no-else", payload);
     assert.equal(hookProcess.status, 0, JSON.stringify(payload));
     assert.equal(hookProcess.stdout, "", JSON.stringify(payload));
     assert.equal(hookProcess.stderr, "", JSON.stringify(payload));
@@ -181,7 +184,7 @@ test("preserved branches, malformed calls, deleted files, and exempt patches all
 
 test("non-statement languages bypass the guard", () => {
   for (const extension of [".hs", ".nix", ".elm", ".sql", ".css", ".scss", ".md", ".json", ".yaml", ".proto", ".sol", ".txt", ""]) {
-    const hookProcess = runGrowthRule("No-else guard", writePayload(extension, "else elif elsif"));
+    const hookProcess = runGrowthRule("ERROR: no-else", writePayload(extension, "else elif elsif"));
     assert.equal(hookProcess.status, 0);
     assert.equal(hookProcess.stdout, "", extension);
   }
@@ -204,7 +207,7 @@ for (const scenario of replayScenarios) {
     try {
       if (scenario.isDirectory) fs.mkdirSync(filePath);
       if (!scenario.isDirectory) fs.writeFileSync(filePath, scenario.baseline);
-      const hookProcess = runGrowthRule("No-else guard", {
+      const hookProcess = runGrowthRule("ERROR: no-else", {
         tool_name: scenario.toolName ?? "Edit",
         tool_input: { file_path: filePath, ...scenario.edit },
       });
@@ -213,7 +216,7 @@ for (const scenario of replayScenarios) {
       if (scenario.shouldDeny) {
         const decision = JSON.parse(hookProcess.stdout).hookSpecificOutput;
         assert.equal(decision.permissionDecision, "deny");
-        assert.ok(decision.permissionDecisionReason.includes(`adds ${scenario.count ?? 1} net-new else`));
+        assert.ok(decision.permissionDecisionReason.includes(`adds ${countedBranches(scenario.count ?? 1)};`));
         return;
       }
       assert.equal(hookProcess.stdout, "");
@@ -225,7 +228,7 @@ for (const scenario of replayScenarios) {
 
 
 test("an agy replace_file_content adding an else is denied in agy's reply shape", () => {
-  const hookProcess = runGrowthRule("No-else guard", {
+  const hookProcess = runGrowthRule("ERROR: no-else", {
     hookEventName: "PreToolUse",
     conversationId: "agy-conversation",
     toolCall: {
@@ -239,12 +242,8 @@ test("an agy replace_file_content adding an else is denied in agy's reply shape"
   assert.ok(decision.reason.includes(branch));
 });
 
-test("a naming scan that outlives the hook timeout leaves the else denial standing", () => {
+test("a very long line is judged well inside the hook timeout", () => {
   const content = `${branch}\n${"const a=1,".repeat(40000)}z=1;\n`;
-  const hookProcess = spawnSync("node", [path.join(HOOKS_DIRECTORY, "edit-judge.mjs")], {
-    input: JSON.stringify(writePayload(".js", content)),
-    encoding: "utf8",
-    timeout: 10000,
-  });
-  assert.match(hookProcess.stdout, /No-else guard/);
+  const hookProcess = runGrowthRule("ERROR: no-else", writePayload(".js", content));
+  assert.match(hookProcess.stdout, /adds 1 else branch;/);
 });

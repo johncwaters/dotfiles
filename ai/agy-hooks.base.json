@@ -6,6 +6,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "\"{{HOME}}/.local/bin/agent-lint\" hook pre-edit --agent=agy",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "node \"{{HOME}}/.claude/hooks/edit-judge.mjs\" --agent=agy",
             "timeout": 30
           },
@@ -41,6 +46,11 @@
       {
         "matcher": "^(write_file|edit_file|create_file|replace_file_content|multi_replace_file_content)$",
         "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{HOME}}/.local/bin/agent-lint\" hook post-edit --agent=agy",
+            "timeout": 5
+          },
           {
             "type": "command",
             "command": "node \"{{HOME}}/.claude/hooks/note-lint.mjs\" --agent=agy",

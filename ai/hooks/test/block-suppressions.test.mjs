@@ -74,11 +74,11 @@ test("suppressions inside strings or already in the file pass", () => {
   assert.equal(decisionOf(secondDirectiveOnSameLine).decision, "deny");
 });
 
-test("an agy write adding a suppression is denied in agy's reply shape", () => {
-  const agyWrite = {
+test("an agy edit in chunks adding a suppression is denied in agy's reply shape", () => {
+  const agyEdit = {
     hookEventName: "PreToolUse",
     conversationId: "agy-conversation",
-    toolCall: { name: "write_file", args: { Path: "/nonexistent/parse.ts", Content: "// @ts-nocheck" } },
+    toolCall: { name: "replace_file_content", args: { TargetFile: "/nonexistent/parse.ts", ReplacementChunks: [{ TargetContent: "parse();", ReplacementContent: "// @ts-nocheck" }] } },
   };
-  assert.equal(decisionOf(agyWrite, ["--agent=agy"]).decision, "deny");
+  assert.equal(decisionOf(agyEdit, ["--agent=agy"]).decision, "deny");
 });
