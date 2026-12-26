@@ -3,10 +3,11 @@ use crate::pattern::Pattern;
 use std::collections::HashMap;
 use std::ops::Range;
 
-const LABEL_ATTRIBUTES: [&str; 7] = ["label", "text", "children", "title", "content", ":label", "v-bind:label"];
+const LABEL_ATTRIBUTES: [&str; 8] = ["label", "text", "children", "title", "content", "aria-label", ":label", "v-bind:label"];
 const BUTTON_NAMES: [&str; 4] = ["Button", "button", "btn", "Btn"];
 
 static BUTTON_ROLE: Pattern = Pattern::new(r#"^(?:"button"|'button'|\{\s*["'`]button["'`]\s*\})$"#);
+static SUBMIT_INPUT_TYPE: Pattern = Pattern::new(r#"(?i)^(?:"(?:submit|button)"|'(?:submit|button)'|\{\s*["'`](?:submit|button)["'`]\s*\})$"#);
 static PROGRESS_WORD: Pattern = Pattern::new(concat!(
     r"\b(?:Loading|Saving|Submitting|Sending|Deleting|Updating|Creating|Publishing|Processing|Uploading|Analy[sz]ing|Generating",
     r"|Exporting|Importing|Syncing|Connecting|Committing|Retrying|Fetching|Applying)\b|\b[A-Za-z]+ing\s*(?:\.\.\.|…)"
@@ -65,22 +66,25 @@ impl Button {
     fn opened_by(tag: &Tag, written: &str) -> Option<Self> {
         let attributes = attributes_in(tag.attributes);
         let has_button_role = || attributes.iter().any(|attribute| attribute.name == "role" && BUTTON_ROLE.matches(attribute.value));
-        if !is_button_name(tag.name) && !has_button_role() {
+        let is_button_input = tag.name.eq_ignore_ascii_case("input")
+            && attributes.iter().any(|attribute| attribute.name == "type" && SUBMIT_INPUT_TYPE.matches(attribute.value));
+        if !is_button_name(tag.name) && !has_button_role() && !is_button_input {
             return None;
         }
-        let labels = attributes.iter().filter(|attribute| LABEL_ATTRIBUTES.contains(&attribute.name)).map(|attribute| format!("{}\n", attribute.value));
-        let attribute_labels = attributes
+        let is_label_attr = |name: &str| LABEL_ATTRIBUTES.contains(&name) || (is_button_input && name == "value");
+        let label: String = attributes.iter().filter(|attribute| is_label_attr(attribute.name)).map(|attribute| format!("{}\n", attribute.value)).collect();
+        let attribute_labels: Vec<String> = attributes
             .iter()
-            .filter(|attribute| LABEL_ATTRIBUTES.contains(&attribute.name) && attribute.name != "title")
+            .filter(|attribute| is_label_attr(attribute.name) && attribute.name != "title")
             .filter_map(|attribute| extract_attribute_label(attribute.name, attribute.value))
             .collect();
         Some(Self {
             start: tag.range.start,
-            label: labels.collect(),
+            label,
             attribute_labels,
             inner_text: String::new(),
             tags: written.to_owned(),
-            is_whole: tag.shape == Shape::SelfClosing,
+            is_whole: tag.shape == Shape::SelfClosing || is_button_input,
         })
     }
 
@@ -166,10 +170,11 @@ impl<'text> Page<'text> {
 
     fn open(&mut self, tag: &Tag<'text>, written: &str) {
         let opened = Button::opened_by(tag, written);
+        let is_self_contained = tag.shape == Shape::SelfClosing || opened.as_ref().is_some_and(|button| button.is_whole);
         let enclosing = self.open_elements.last().and_then(|element| element.button);
         let button = if opened.is_some() { Some(self.buttons.len()) } else { enclosing };
         self.buttons.extend(opened);
-        if tag.shape == Shape::SelfClosing {
+        if is_self_contained {
             return;
         }
         self.open_depths_by_name.entry(tag.name).or_default().push(self.open_elements.len());

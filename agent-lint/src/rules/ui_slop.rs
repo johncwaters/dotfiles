@@ -42,7 +42,9 @@ pub const UI_SLOP_STYLES: Rule = Rule {
     ],
     passing: &[
         Passing { languages: &[Css], code: ".card { transition: opacity 150ms ease; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); }" },
+        Passing { languages: &[Css], code: ".btn:focus-visible { box-shadow: inset 0 0 0 2px #8b5cf6, 0 4px 12px rgba(0, 0, 0, 0.2); }" },
         Passing { languages: &[Css], code: ".radar-row[data-skeleton] > * { animation: radar-skeleton-pulse 1.2s ease-in-out infinite alternate; }" },
+        Passing { languages: &[Tsx, Markup, Astro], code: "<div data-slot=\"skeleton\"\n  className=\"animate-pulse rounded-md\" />" },
         Passing { languages: &[Tsx, Markup, Astro], code: "<div className=\"p-[12px] p-[2px] font-semibold tracking-wider uppercase\">Label</div>" },
         Passing { languages: &[Css], code: ".badge-icon { position: absolute; top: 4px; }" },
     ],

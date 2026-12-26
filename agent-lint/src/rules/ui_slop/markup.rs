@@ -15,7 +15,7 @@ static STYLE_OBJECT_ICON_NUDGE: Pattern = Pattern::new(
     r#"(?:marginTop|(?<![\w-])top)\s*:\s*(?:-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)(?![\w.%])|["'`]-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px)"#,
 );
 static OUT_OF_FLOW_POSITION: Pattern = Pattern::new(r#"position\s*:\s*["'`]?(?:absolute|fixed)\b"#);
-static DECORATIVE_SYMBOL: Pattern = Pattern::new(r"[\u{00B6}\u{00A7}]");
+static DECORATIVE_SYMBOL: Pattern = Pattern::new(r"(?i)[\u{00B6}\u{00A7}]|&(?:para|sect|#0*182|#0*167|#x0*b6|#x0*a7);");
 
 fn is_emoji_char(ch: char) -> bool {
     let code = ch as u32;

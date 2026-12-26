@@ -10,18 +10,20 @@ const MAX_DISTINCT_FONT_SIZES: usize = 4;
 const TOKEN_PATH_WORDS: [&str; 4] = ["token", "theme", "brand", "design"];
 const STYLESHEET_EXTENSIONS: [&str; 3] = ["css", "scss", "less"];
 
-static TRANSITION_ALL: Pattern = Pattern::new(r"(?<![\w-])transition-all\b|transition\s*:\s*all\b");
-static HOVER_SCALE_CLASS: Pattern = Pattern::new(r"(?<![\w-])(?:group-)?hover:scale-\d");
+static TRANSITION_ALL: Pattern = Pattern::new(r#"(?<![\w-])transition-all\b|transition\s*:\s*["'`]?\s*all\b"#);
+static HOVER_SCALE_CLASS: Pattern = Pattern::new(r"(?<![\w-])(?:group-)?hover:scale-(?:\d|\[[^\]]+\])");
 static LOOPING_PULSE_CLASS: Pattern = Pattern::new(r"(?<![\w-])animate-(?:(?:pulse|ping|bounce)\b|\[(?:pulse|ping|bounce)[_\]])");
-static GRADIENT_TEXT: Pattern = Pattern::new(r"(?<![\w-])bg-clip-text\b|(?:-webkit-)?background-clip\s*:\s*text\b");
-static HEAVY_WEIGHT: Pattern = Pattern::new(r"font-weight\s*:\s*(?:800|900|extrabold|black)\b|(?<![\w-])font-(?:extrabold|black)\b");
+static GRADIENT_TEXT: Pattern = Pattern::new(r#"(?i)(?<![\w-])bg-clip-text\b|(?:-webkit-)?background-clip\s*:\s*text\b|(?:webkit)?backgroundClip\s*:\s*["'`]text["'`]"#);
+static HEAVY_WEIGHT: Pattern = Pattern::new(r#"(?:font-weight|fontWeight)\s*:\s*["'`]?(?:800|900|extrabold|black)\b|(?<![\w-])font-(?:extrabold|black)\b"#);
 static TAILWIND_COLORED_SHADOW: Pattern = Pattern::new(
     r"(?<![\w-])shadow-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b",
 );
-static ZERO_OFFSET_SHADOW: Pattern = Pattern::new(
-    r#"(?i)(?:box-shadow|text-shadow)\s*:\s*0(?:px)?\s+0(?:px)?\s+[1-9][^;}"']*|drop-shadow\(\s*0(?:px)?\s+0(?:px)?\s+[1-9][^)]*\)|shadow-\[0_0_[1-9][^\]]*\]"#,
-);
-static SHADOW_COLOR: Pattern = Pattern::new(r"(?i)rgba?\(([^)]*)\)|#([0-9a-f]{3,8})\b|hsla?\(([^)]*)\)");
+static SHADOW_DECL: Pattern = Pattern::new(r#"(?i)(?:box-shadow|text-shadow|boxShadow|textShadow)\s*:\s*["'`]?([^;}"'`]+)"#);
+static ZERO_OFFSET_INLINE_SHADOW: Pattern = Pattern::new(r"(?i)drop-shadow\(\s*0(?:px)?\s+0(?:px)?\s+[1-9][^)]*\)|shadow-\[(?:inset_)?0_0_[1-9][^\]]*\]");
+static SHADOW_COLOR: Pattern = Pattern::new(concat!(
+    r"(?i)rgba?\(([^)]*)\)|#([0-9a-f]{3,8})\b|hsla?\(([^)]*)\)|oklch\(([^)]*)\)|lch\(([^)]*)\)|oklab\(([^)]*)\)|lab\(([^)]*)\)",
+    r"|\b(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|magenta|crimson|coral|gold|aqua|turquoise|rebeccapurple|blueviolet|deeppink|hotpink|dodgerblue|royalblue|mediumpurple|slateblue)\b"
+));
 static OFF_GRID_ARBITRARY_PX: Pattern = Pattern::new(concat!(
     r"(?<![\w-])(?:-?(?:m|mt|mb|ml|mr|mx|my|ms|me|p|pt|pb|pl|pr|px|py|ps|pe|top|bottom|left|right|inset|inset-x|inset-y|translate-x|translate-y)",
     r"|gap|gap-x|gap-y|space-x|space-y|w|h|min-w|min-h|max-w|max-h|size)-\[(\d+(?:\.\d+)?)px\]"
@@ -36,6 +38,8 @@ static CSS_ICON_NUDGE: Pattern = Pattern::new(
     r"(?:margin-top|(?<![\w-])top)\s*:\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px|translateY\(\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px",
 );
 static CSS_FONT_SIZE: Pattern = Pattern::new(r#"(?i)(?<![\w-])font-size\s*:\s*([^;}"'\n]+)"#);
+static JS_FONT_SIZE: Pattern = Pattern::new(r#"(?<![\w-])fontSize\s*:\s*(?:\d+(?:\.\d+)?|["'`][^"'`\n]+["'`])"#);
+static CSS_FONT_SHORTHAND: Pattern = Pattern::new(r#"(?i)(?<![\w-])font\s*:\s*([^;}"'\n]+)"#);
 static TAILWIND_FONT_SIZE: Pattern = Pattern::new(r"(?<![\w-])text-(?:xs|sm|base|lg|[2-9]?xl|\[\d+(?:\.\d+)?(?:px|rem|em)\])(?![\w-])");
 static CSS_CUSTOM_FONT_TOKEN: Pattern = Pattern::new(r"(?i)--(?:type|font-size)-[a-z0-9-]+\s*:\s*\d+(?:\.\d+)?(?:px|rem|em)\b");
 static CSS_COMMENT: Pattern = Pattern::new(r"/\*[\s\S]*?\*/");
@@ -73,22 +77,125 @@ fn is_neutral_hsl(arguments: &str) -> bool {
     parts.next().is_some_and(|saturation| saturation == "0%" || saturation == "0")
 }
 
-fn is_colored_shadow(shadow_text: &str) -> bool {
-    let Some(range) = SHADOW_COLOR.ranges_in(shadow_text).into_iter().next() else {
-        return false;
-    };
-    let color = &shadow_text[range];
+fn parse_css_component(token: &str) -> Option<f64> {
+    if token.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    token.trim_end_matches('%').parse::<f64>().ok()
+}
+
+fn is_neutral_lch(arguments: &str) -> bool {
+    let mut parts = arguments.split([' ', '\t', ',', '/']).filter(|part| !part.is_empty());
+    let _lightness = parts.next();
+    parts.next().and_then(parse_css_component).is_some_and(|chroma| chroma.abs() < f64::EPSILON)
+}
+
+fn is_neutral_lab(arguments: &str) -> bool {
+    let numbers: Vec<f64> = arguments.split([' ', '\t', ',', '/']).filter(|part| !part.is_empty()).filter_map(parse_css_component).collect();
+    numbers.len() >= 3 && numbers[1].abs() < f64::EPSILON && numbers[2].abs() < f64::EPSILON
+}
+
+fn is_chromatic_color(color: &str) -> bool {
     let lowered = color.to_ascii_lowercase();
     if let Some(hex) = lowered.strip_prefix('#') {
         return !is_neutral_hex(hex);
     }
     let Some(inner) = lowered.find('(').and_then(|open| lowered.rfind(')').map(|close| &lowered[open + 1..close])) else {
-        return false;
+        return true;
     };
     if lowered.starts_with("hsl") {
         return !is_neutral_hsl(inner);
     }
+    if lowered.starts_with("oklch") || lowered.starts_with("lch") {
+        return !is_neutral_lch(inner);
+    }
+    if lowered.starts_with("oklab") || lowered.starts_with("lab") {
+        return !is_neutral_lab(inner);
+    }
     !is_neutral_rgb(inner)
+}
+
+fn is_colored_shadow(shadow_text: &str) -> bool {
+    let normalized = shadow_text.replace('_', " ");
+    SHADOW_COLOR.ranges_in(&normalized).into_iter().any(|range| is_chromatic_color(&normalized[range]))
+}
+
+fn split_top_level_commas(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0_usize;
+    let mut start = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                parts.push(&text[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+fn parse_length_px(token: &str) -> Option<f64> {
+    let lowered = token.to_ascii_lowercase();
+    if lowered == "0" {
+        return Some(0.0);
+    }
+    for unit in ["px", "rem", "em"] {
+        if let Some(number) = lowered.strip_suffix(unit) {
+            return number.parse::<f64>().ok();
+        }
+    }
+    None
+}
+
+fn strip_parenthesized(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut depth = 0_usize;
+    for ch in text.chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                output.push(' ');
+            }
+            _ if depth == 0 => output.push(ch),
+            _ => {}
+        }
+    }
+    output
+}
+
+fn is_zero_offset_colored_layer(layer: &str) -> bool {
+    let outside_parens = strip_parenthesized(layer);
+    let lengths: Vec<f64> = outside_parens.split_whitespace().filter_map(parse_length_px).collect();
+    let has_zero_offset_blur = lengths.len() >= 3 && lengths[0].abs() < f64::EPSILON && lengths[1].abs() < f64::EPSILON && lengths[2] > 0.0;
+    has_zero_offset_blur && is_colored_shadow(layer)
+}
+
+fn colored_glow_offsets(masked: &MaskedText) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    for range in SHADOW_DECL.ranges_in(masked.text) {
+        if is_in_comment(masked, &range) {
+            continue;
+        }
+        let Some((_, value)) = masked.text[range.clone()].split_once(':') else {
+            continue;
+        };
+        let cleaned = value.trim().trim_matches(['"', '\'', '`']);
+        if split_top_level_commas(cleaned).into_iter().any(is_zero_offset_colored_layer) {
+            offsets.push(range.start);
+        }
+    }
+    for range in ZERO_OFFSET_INLINE_SHADOW.ranges_in(masked.text) {
+        if !is_in_comment(masked, &range) && is_colored_shadow(&masked.text[range.clone()]) {
+            offsets.push(range.start);
+        }
+    }
+    offsets
 }
 
 fn off_grid_pixel_offsets(masked: &MaskedText) -> Vec<usize> {
@@ -213,22 +320,13 @@ fn css_block_slop_in(masked: &MaskedText) -> Vec<usize> {
 
 fn looping_pulse_class_offsets(masked: &MaskedText) -> Vec<usize> {
     let mut offsets = Vec::new();
-    let mut cached_line: Option<(usize, bool)> = None;
     for range in LOOPING_PULSE_CLASS.ranges_in(masked.text) {
         if is_in_comment(masked, &range) {
             continue;
         }
-        let line_start = masked.text[..range.start].rfind('\n').map_or(0, |index| index + 1);
-        let is_skeleton = match cached_line {
-            Some((cached_start, value)) if cached_start == line_start => value,
-            _ => {
-                let line_end = masked.text[range.end..].find('\n').map_or(masked.text.len(), |index| range.end + index);
-                let value = contains_skeleton(&masked.text[line_start..line_end]);
-                cached_line = Some((line_start, value));
-                value
-            }
-        };
-        if !is_skeleton {
+        let window_start = masked.text.floor_char_boundary(range.start.saturating_sub(256));
+        let window_end = masked.text.ceil_char_boundary((range.end + 256).min(masked.text.len()));
+        if !contains_skeleton(&masked.text[window_start..window_end]) {
             offsets.push(range.start);
         }
     }
@@ -253,11 +351,7 @@ pub fn style_slop_in(masked: &MaskedText) -> Vec<usize> {
             }
         }
     }
-    for range in ZERO_OFFSET_SHADOW.ranges_in(masked.text) {
-        if !is_in_comment(masked, &range) && is_colored_shadow(&masked.text[range.clone()]) {
-            offsets.push(range.start);
-        }
-    }
+    offsets.extend(colored_glow_offsets(masked));
     offsets.extend(off_grid_pixel_offsets(masked));
     offsets.extend(css_block_slop_in(masked));
     offsets.sort_unstable();
@@ -290,11 +384,34 @@ fn is_ignored_offset(ranges: &[Range<usize>], offset: usize) -> bool {
     ranges.get(index).is_some_and(|range| range.start <= offset)
 }
 
+fn extract_js_font_size(matched: &str) -> Option<String> {
+    let raw = matched.split_once(':')?.1.trim();
+    let stripped = raw.trim_matches(['"', '\'', '`']).trim().to_ascii_lowercase();
+    if stripped.is_empty() || matches!(stripped.as_str(), "inherit" | "initial" | "unset") {
+        return None;
+    }
+    if stripped.chars().all(|ch| ch.is_ascii_digit() || ch == '.') {
+        return Some(format!("{stripped}px"));
+    }
+    Some(stripped)
+}
+
+fn extract_shorthand_font_size(matched: &str) -> Option<String> {
+    let value = matched.split_once(':')?.1;
+    value.split_whitespace().find_map(|token| {
+        let size = token.split('/').next().unwrap_or(token).to_ascii_lowercase();
+        let is_size = ["px", "rem", "em", "pt", "%"].iter().any(|unit| size.ends_with(unit)) && size.chars().next().is_some_and(|ch| ch.is_ascii_digit());
+        is_size.then_some(size)
+    })
+}
+
 pub fn excess_font_sizes(file: &WholeFile) -> Vec<Report> {
     if is_token_stylesheet(file) {
         return Vec::new();
     }
-    let has_candidate = file.text.contains("text-") || file.text.as_bytes().windows(9).any(|window| window.eq_ignore_ascii_case(b"font-size"));
+    let has_candidate = file.text.contains("text-")
+        || file.text.contains("fontSize")
+        || file.text.as_bytes().windows(5).any(|window| window.eq_ignore_ascii_case(b"font:") || window.eq_ignore_ascii_case(b"font-"));
     if !has_candidate {
         return Vec::new();
     }
@@ -304,12 +421,25 @@ pub fn excess_font_sizes(file: &WholeFile) -> Vec<Report> {
         if is_ignored_offset(&ignored, range.start) {
             continue;
         }
-        let matched = &file.text[range];
-        if let Some(colon) = matched.find(':') {
-            let value = matched[colon + 1..].trim().to_ascii_lowercase();
+        if let Some((_, raw)) = file.text[range].split_once(':') {
+            let value = raw.trim().to_ascii_lowercase();
             if !value.is_empty() && !matches!(value.as_str(), "inherit" | "initial" | "unset") {
                 distinct.insert(value);
             }
+        }
+    }
+    for range in JS_FONT_SIZE.ranges_in(file.text) {
+        if !is_ignored_offset(&ignored, range.start)
+            && let Some(value) = extract_js_font_size(&file.text[range])
+        {
+            distinct.insert(value);
+        }
+    }
+    for range in CSS_FONT_SHORTHAND.ranges_in(file.text) {
+        if !is_ignored_offset(&ignored, range.start)
+            && let Some(value) = extract_shorthand_font_size(&file.text[range])
+        {
+            distinct.insert(value);
         }
     }
     for range in TAILWIND_FONT_SIZE.ranges_in(file.text) {
