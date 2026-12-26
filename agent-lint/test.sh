@@ -15,7 +15,7 @@ export AGENT_LINT_BINARY="$builtBinary"
 check "the code is formatted" cargo fmt --manifest-path "$topicDir/Cargo.toml" --check
 check "Clippy passes with warnings refused" \
   cargo clippy --release --locked --quiet --all-targets --manifest-path "$topicDir/Cargo.toml" -- --deny warnings
-check "every rule refuses and passes its own samples" "$builtBinary" self-test
+check "every rule refuses and passes its own samples, through the linters too" "$builtBinary" self-test --linters
 check "each agent starts the program before and after exactly the edits it can read" \
   node --input-type=module - "$repoRoot" "$builtBinary" <<'JS'
 import assert from "node:assert/strict";
@@ -50,7 +50,7 @@ checkRerunIsQuiet "a second install changes nothing" "$(runTopicInstall "$topicD
 check "the first install reports its link" outputHas "$firstInstall" "agent-lint"
 
 staleBuildDirectory="$sandbox/stale-build"
-mkdir -p "$staleBuildDirectory" "$sandbox/other-source/src"
+mkdir -p "$staleBuildDirectory" "$sandbox/other-source/src" "$sandbox/other-source/tools"
 cp -- "$builtBinary" "$staleBuildDirectory/agent-lint"
 cp -- "$topicDir/source-hash.sh" "$topicDir/Cargo.toml" "$topicDir/Cargo.lock" "$sandbox/other-source/"
 printf 'fn main() {}\n' > "$sandbox/other-source/src/main.rs"

@@ -25,7 +25,3 @@ export function isSizeExemptPath(filePath) {
 export function hasGeneratedHeader(content) {
   return GENERATED_HEADER_PATTERN.test(content.split("\n", HEADER_LINES).join("\n"));
 }
-
-export function lineCountOf(content) {
-  return content.replace(/\n$/, "").split("\n").length;
-}

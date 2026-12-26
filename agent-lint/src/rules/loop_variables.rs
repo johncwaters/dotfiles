@@ -1,4 +1,5 @@
-use crate::language::Language::{Tsx, TypeScript};
+use crate::language::Language::{Python, Tsx, TypeScript};
+use crate::linters::{Linted, Linter};
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
 use crate::source::syntax::{Place, SyntaxTree};
 use std::collections::HashMap;
@@ -11,16 +12,20 @@ pub const LOOP_VARIABLES: Rule = Rule {
     counted: Counted { one: "overwritten loop variable", many: "overwritten loop variables" },
     why: "the loop owns that name, so a body that changes it hides which item a line works on or how often the loop runs",
     instead: "give the new value its own name, or iterate the right items",
-    checks: &[Check::Tree { languages: &[TypeScript, Tsx], offsets: overwrites_in }],
-    rewrites: &[Rewrite {
-        languages: &[TypeScript, Tsx],
-        refused: "for (let row of rows) {\n  row = row.trim();\n  send(row);\n}",
-        write: "for (const row of rows) {\n  const trimmedRow = row.trim();\n  send(trimmedRow);\n}",
-    }],
+    checks: &[Check::Tree { languages: &[TypeScript, Tsx], offsets: overwrites_in }, Check::Linter(Linted::by(Linter::Ruff, &["PLW2901"]))],
+    rewrites: &[
+        Rewrite {
+            languages: &[TypeScript, Tsx],
+            refused: "for (let row of rows) {\n  row = row.trim();\n  send(row);\n}",
+            write: "for (const row of rows) {\n  const trimmedRow = row.trim();\n  send(trimmedRow);\n}",
+        },
+        Rewrite { languages: &[Python], refused: "for row in rows:\n    row = row.strip()\n    send(row)", write: "for row in rows:\n    trimmed_row = row.strip()\n    send(trimmed_row)" },
+    ],
     passing: &[
         Passing { languages: &[TypeScript, Tsx], code: "for (let i = 0; i < rows.length; i += 2) { total += rows[i]; }" },
         Passing { languages: &[TypeScript, Tsx], code: "for (let i = 0, best = 0; i < rows.length; i++) { best = Math.max(best, rows[i]); }" },
         Passing { languages: &[TypeScript, Tsx], code: "for (const row of rows) { row.count = 0; }" },
+        Passing { languages: &[Python], code: "for row in rows:\n    row.count = 0" },
     ],
 };
 

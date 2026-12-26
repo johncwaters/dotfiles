@@ -1,6 +1,7 @@
 use nix::sys::resource::{Resource, UsageWho, getrlimit, getrusage, setrlimit};
 
 const MAX_ADDRESS_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_CHILD_PROCESSOR_SECONDS: u64 = 10;
 const BYTES_PER_PEAK_UNIT: u64 = if cfg!(target_os = "macos") { 1 } else { 1024 };
 
 fn set_soft_limit(max_bytes: u64) -> bool {
@@ -12,10 +13,32 @@ pub fn cap() -> bool {
 }
 
 pub fn uncapped<Answer>(run: impl FnOnce() -> Answer) -> Answer {
-    let was_lifted = set_soft_limit(u64::MAX);
+    lent(u64::MAX, run)
+}
+
+pub fn lent<Answer>(max_bytes: u64, run: impl FnOnce() -> Answer) -> Answer {
+    let was_lifted = set_soft_limit(max_bytes);
     let answer = run();
     if was_lifted && !cap() {
         eprintln!("agent-lint could not cap its own memory again");
+    }
+    answer
+}
+
+fn used_processor_seconds() -> u64 {
+    let seconds = getrusage(UsageWho::RUSAGE_SELF).map_or(0, |usage| usage.user_time().tv_sec() + usage.system_time().tv_sec());
+    u64::try_from(seconds).unwrap_or(0)
+}
+
+pub fn with_a_processor_limit_for_children<Answer>(run: impl FnOnce() -> Answer) -> Answer {
+    let Ok((soft_limit, hard_limit)) = getrlimit(Resource::RLIMIT_CPU) else {
+        return run();
+    };
+    let inherited_limit = soft_limit.min(used_processor_seconds() + MAX_CHILD_PROCESSOR_SECONDS);
+    let was_lowered = setrlimit(Resource::RLIMIT_CPU, inherited_limit, hard_limit).is_ok();
+    let answer = run();
+    if was_lowered && setrlimit(Resource::RLIMIT_CPU, soft_limit, hard_limit).is_err() {
+        eprintln!("agent-lint could not lift its own processor limit again");
     }
     answer
 }

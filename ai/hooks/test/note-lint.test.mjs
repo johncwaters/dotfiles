@@ -58,11 +58,11 @@ test("each way a Python function re-enters itself is noted, and an import that s
 });
 
 test("a file the recursion scan cannot read, or a parser that cannot load, leaves the other findings standing", () => {
-  fs.writeFileSync(path.join(ownedRepository, "generated.py"), "def noop() -> None:\n    pass\n".repeat(2001));
+  fs.writeFileSync(path.join(ownedRepository, "half.py"), "def noop(:\n    pass\n");
   fs.writeFileSync(path.join(ownedRepository, "again.py"), "def again() -> None:\n    again()\n");
-  const { findings, unjudged } = lintFindings({ root: ownedRepository, files: ["generated.py", "again.py"], isTypeAware: false, timeoutMs: 20_000 });
+  const { findings, unjudged } = lintFindings({ root: ownedRepository, files: ["half.py", "again.py"], isTypeAware: false, timeoutMs: 20_000 });
   assert.deepEqual(findings.filter(({ rule }) => rule === "house(no-recursion)").map(({ path: filePath }) => filePath), ["again.py"]);
-  assert.deepEqual(unjudged.map(({ explanation }) => explanation), ["generated.py: more than 2000 functions"]);
+  assert.match(unjudged.map(({ explanation }) => explanation).join("; "), /^half\.py: [^;]*$/);
 
   const brokenPrefix = path.join(ownedRepository, "broken-prefix");
   const brokenParser = path.join(brokenPrefix, "lib", "node_modules", "@ast-grep", "napi");

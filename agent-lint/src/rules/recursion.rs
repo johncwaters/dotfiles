@@ -14,6 +14,7 @@ mod scripts;
 
 use crate::file_kind::FileKind;
 use crate::language::Language::{Dart, Go, Rust, Tsx, TypeScript};
+use crate::linters::{Linted, Linter};
 use crate::rule::{Check, Counted, Counting, Rule, Stage};
 
 pub const RECURSION: Rule = Rule {
@@ -29,6 +30,7 @@ pub const RECURSION: Rule = Rule {
         Check::TreeReports { languages: &[Go], reports: |tree| go::recursion_in_go(tree) },
         Check::TreeReports { languages: &[Rust], reports: |tree| rust::recursion_in_rust(tree) },
         Check::TextReports { languages: &[Dart], reports: dart::recursion_in_dart },
+        Check::Linter(Linted::by(Linter::PythonScopes, &["house(no-recursion)"])),
     ],
     rewrites: samples::REWRITES,
     passing: samples::PASSING,

@@ -1,13 +1,12 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { clippyRuns } from "./clippy-engine.mjs";
 import { explanationLineOf, runEngine, STOPPABLE_TREE_COMMAND } from "./engine-process.mjs";
 import { extensionOf, shebangExtensionOf } from "./judged-code.mjs";
-import { hasGeneratedHeader, isSizeExemptPath, isTestPath, lineCountOf } from "./size-scanner.mjs";
+import { hasGeneratedHeader, isSizeExemptPath, isTestPath } from "./size-scanner.mjs";
 import { biomeCmd, miseDataDirectory, npmGlobalRoots, pythonBin, pythonToolCommand } from "./validate-file.mjs";
 
-const RULE_DIRECTORY = path.join(import.meta.dirname, "..", "lint");
+const RULE_DIRECTORY = path.join(import.meta.dirname, "..", "..", "agent-lint", "tools");
 const TYPE_CHECKER_MEMORY_LIMIT = "1GiB";
 const COMPONENT_EXTENSIONS = new Set([".astro", ".vue", ".svelte"]);
 const SCRIPT_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ...COMPONENT_EXTENSIONS]);
@@ -18,8 +17,8 @@ const SHELL_EXTENSIONS = new Set([".sh", ".bash"]);
 const RUST_EXTENSIONS = new Set([".rs"]);
 const STAMP_ONLY_EXTENSIONS = new Set(["", ...SHELL_EXTENSIONS, ...RUST_EXTENSIONS]);
 const SHELL_CODES_NEEDING_OTHER_FILES = ["SC1090", "SC1091", "SC2034", "SC2148", "SC2153", "SC2154", "SC2317", "SC2329"];
-const SHELL_CODES_GUESSING_INTENT = ["SC2016"];
-const SHELL_PARSE_CODES = new Set([1072, 1073]);
+const SHELL_CODES_GUESSING_INTENT = ["SC1007", "SC2016", "SC2088"];
+const SHELL_PARSE_CODES = new Set([1070, 1072, 1073, 1088, 1089]);
 const UNSUPPORTED_SHELL_CODE = 1071;
 const SHELL_CHECKER_MEMORY_KILOBYTES = 3_000_000;
 const LEAKED_ANY_RULE_PATTERN = /^typescript\(no-unsafe-(?:argument|assignment|call|member-access|return)\)$/;
@@ -28,8 +27,6 @@ const COMPILER_RULE_PATTERN = /^typescript\((TS\d+)\)$/;
 const UNRESOLVED_TYPE_CODES = new Set(["TS2304", "TS2305", "TS2307", "TS2318", "TS2503", "TS2580", "TS2583", "TS2584", "TS2591", "TS2592", "TS2593", "TS2688", "TS2732", "TS2792", "TS7016"]);
 const RECURSION_RULE = "house(no-recursion)";
 const FUNCTION_SIZE_RULES = new Set(["eslint(max-lines-per-function)", "PLR0915", "clippy::too_many_lines"]);
-const MIN_OVERSIZED_FUNCTION_LINES = 51;
-const EDIT_TIMEOUT_MS = 3000;
 export const UNPARSED_RULE = "invalid-syntax";
 const BIOME_CONFIG_NAMES = ["biome.json", "biome.jsonc", ".biome.json", ".biome.jsonc"];
 const RUFF_CONFIG_NAMES = ["ruff.toml", ".ruff.toml"];
@@ -252,10 +249,10 @@ function withWeight(finding) {
   return { ...finding, weight: measured - limit };
 }
 
-function scannerRun({ root, timeoutMs }, engine, interpreter, scannerName, files) {
+function scannerRun({ root, timeoutMs }, engine, interpreter, scannerPath, files) {
   if (files.length === 0) return { findings: [], unjudged: [] };
   const { findings: rows, unjudged } = runEngine({
-    engine, root, timeoutMs, command: [...interpreter, path.join(import.meta.dirname, scannerName), ...files],
+    engine, root, timeoutMs, command: [...interpreter, scannerPath, ...files],
     findingsOf: (scannedRows) => scannedRows.map((row) => ({ rule: RECURSION_RULE, ...row })).filter(({ rule, path: filePath }) => rule !== "house(no-shadow)" || !isTestPath(filePath)),
   });
   return {
@@ -265,7 +262,7 @@ function scannerRun({ root, timeoutMs }, engine, interpreter, scannerName, files
 }
 
 function pythonScopeRun(request, files) {
-  return scannerRun(request, "Python scan", [pythonBin(), "-I"], "recursion-scanner.py", files);
+  return scannerRun(request, "Python scan", [pythonBin(), "-I"], path.join(RULE_DIRECTORY, "python-scopes.py"), files);
 }
 
 function limitRuns(request, files) {
@@ -291,7 +288,7 @@ function judgedRuns(root, engineRuns) {
 
 export function importCircleFindings(request, files) {
   const scripts = presentPaths(request.root, files.filter((filePath) => hasExtension(filePath, SCRIPT_EXTENSIONS)));
-  return judgedRuns(request.root, [scannerRun(request, "Import circle scan", [process.execPath], "import-circles.mjs", scripts)]);
+  return judgedRuns(request.root, [scannerRun(request, "Import circle scan", [process.execPath], path.join(import.meta.dirname, "import-circles.mjs"), scripts)]);
 }
 
 function interpretedExtensionIn(root, filePath) {
@@ -315,23 +312,4 @@ export function lintFindings({ root, files, targets, isTypeAware, timeoutMs, bui
   const pythonFiles = presentPaths(root, files.filter((filePath) => hasExtension(filePath, PYTHON_EXTENSIONS)));
   const rustFiles = files.filter((filePath) => hasExtension(filePath, RUST_EXTENSIONS));
   return judgedRuns(root, [...limitRuns(request, files), pythonScopeRun(request, pythonFiles), ...pythonScriptRuns(request, pythonScripts), ...shellCheckRuns(request, "ShellCheck", shellFiles), ...shellCheckRuns(request, "ShellCheck on scripts without an extension", shellScripts), ...clippyRuns(request, rustFiles)]);
-}
-
-export function functionSizeSyntaxFor(filePath) {
-  return isLintablePath(filePath) && !isSizeExemptPath(filePath) ? { filePath } : null;
-}
-
-export function scanExcessFunctionLines(content, { filePath }) {
-  if (lineCountOf(content) < MIN_OVERSIZED_FUNCTION_LINES) return [];
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "function-size-"));
-  try {
-    const fileName = path.basename(filePath);
-    fs.writeFileSync(path.join(directory, fileName), content);
-    const { findings, unjudged } = judgedRuns(directory, limitRuns({ root: directory, isTypeAware: false, timeoutMs: EDIT_TIMEOUT_MS, ruleSet: ruleSetIn(RULE_DIRECTORY) }, [fileName]));
-    if (unjudged.length > 0) throw new Error(unjudged[0].explanation);
-    if (findings.some(({ rule }) => rule === UNPARSED_RULE)) throw new Error(`${fileName} does not parse, so its functions cannot be measured`);
-    return findings.filter(({ rule }) => FUNCTION_SIZE_RULES.has(rule)).flatMap(({ message, weight }) => Array(weight).fill(message));
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
 }

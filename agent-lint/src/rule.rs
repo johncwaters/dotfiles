@@ -1,5 +1,6 @@
 use crate::file_kind::FileKind;
 use crate::language::Language;
+use crate::linters::Linted;
 use crate::source::comments::{CommentLine, Commented};
 use crate::source::masked::MaskedText;
 use crate::source::syntax::{Place, SyntaxTree};
@@ -36,6 +37,7 @@ pub enum Check {
     TreeReports { languages: &'static [Language], reports: for<'tree> fn(&'tree SyntaxTree<'tree>) -> Vec<Report> },
     TextReports { languages: &'static [Language], reports: fn(&MaskedText) -> Vec<Report> },
     FileReports { languages: &'static [Language], reports: fn(&WholeFile) -> Vec<Report> },
+    Linter(Linted),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +51,7 @@ impl Check {
         match self {
             Self::Nodes { languages, .. } | Self::Tree { languages, .. } | Self::Text { languages, .. } | Self::Comments { languages, .. } => languages,
             Self::TreeReports { languages, .. } | Self::TextReports { languages, .. } | Self::FileReports { languages, .. } => languages,
+            Self::Linter(linted) => linted.linter.languages(),
         }
     }
 
@@ -101,12 +104,18 @@ pub struct Rule {
 }
 
 impl Rule {
-    pub fn languages(&self) -> impl Iterator<Item = Language> {
-        self.checks.iter().flat_map(|check| check.languages().iter().copied())
+    pub fn languages(&self) -> Vec<Language> {
+        let mut languages = Vec::new();
+        for language in self.checks.iter().flat_map(Check::languages) {
+            if !languages.contains(language) {
+                languages.push(*language);
+            }
+        }
+        languages
     }
 
     pub fn check_for(&self, language: Language) -> Option<&Check> {
-        self.checks.iter().find(|check| check.languages().contains(&language))
+        self.checks.iter().find(|check| !matches!(check, Check::Linter(_)) && check.languages().contains(&language))
     }
 
     pub fn rewrite_for(&self, language: Language) -> Option<&Rewrite> {

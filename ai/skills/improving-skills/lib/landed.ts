@@ -1,7 +1,7 @@
 import path from "node:path";
 import { EVERY_SKILL, readLedger, type LedgerRow } from "./ledger.ts";
 import { git, SKILLS_PATH } from "./skill-tree.ts";
-import { RULES_SURFACE, RULES_TARGET, rulesAt, rulesChangesAt, rulesPartsAt, treeKeys } from "./target.ts";
+import { RULES_SURFACE, RULES_SURFACE_IN_HISTORY, RULES_TARGET, rulesAt, rulesChangesAt, rulesPartsAt, treeKeys } from "./target.ts";
 
 export const MAINLINE = "origin/main";
 export const START_TAG = "skill-loop-start";
@@ -19,9 +19,9 @@ export const repoRoot = (): string => git(["rev-parse", "--show-toplevel"]);
 
 export function parseCommits(revisionArguments: string[]): LandedCommit[] {
   const format = `--format=${RECORD_SEPARATOR}%H${FIELD_SEPARATOR}%cI${FIELD_SEPARATOR}%B${FIELD_SEPARATOR}`;
-  const log = git(["log", "-t", "--raw", "--no-abbrev", "--no-renames", format, ...revisionArguments, "--", SKILLS_PATH, ...RULES_SURFACE], repoRoot());
+  const log = git(["log", "-t", "--raw", "--no-abbrev", "--no-renames", format, ...revisionArguments, "--", SKILLS_PATH, ...RULES_SURFACE_IN_HISTORY], repoRoot());
   const records = log.split(RECORD_SEPARATOR).slice(1).map((record) => record.split(FIELD_SEPARATOR));
-  const rulesCommits = records.filter(([, , , changes = ""]) => RULES_SURFACE.some((file) => changes.includes(`\t${file}\n`) || changes.endsWith(`\t${file}`))).map(([commit = ""]) => commit);
+  const rulesCommits = records.filter(([, , , changes = ""]) => RULES_SURFACE_IN_HISTORY.some((file) => changes.includes(`\t${file}\n`) || changes.endsWith(`\t${file}`))).map(([commit = ""]) => commit);
   const rulesChanges = rulesChangesAt(rulesCommits);
   return records.map(([commit = "", committedAt = "", message = "", changes = ""]) => {
     const skillTrees = Array.from(changes.matchAll(/^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) [AMD]\tai\/skills\/([^/\n]+)$/gm), (match) => [match[2], match[1]] as [string, string]);

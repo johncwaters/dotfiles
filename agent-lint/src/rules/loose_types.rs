@@ -1,5 +1,6 @@
 use crate::file_kind::FileKind;
 use crate::language::Language::{Dart, Python, Tsx, TypeScript};
+use crate::linters::{Linted, Linter};
 use crate::pattern::Pattern;
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
 use crate::source::masked::MaskedText;
@@ -10,13 +11,16 @@ pub const LOOSE_TYPES: Rule = Rule {
     stage: Stage::Write,
     counting: Counting::NetGrowth,
     skipped_files: &[FileKind::Generated],
-    counted: Counted { one: "any type or double cast through unknown", many: "any types or double casts through unknown" },
+    counted: Counted { one: "any type, Function type or double cast through unknown", many: "any types, Function types or double casts through unknown" },
     why: "it switches the type checker off for every value it touches",
     instead: "write the real type, a generic parameter, or a Protocol; for a value from outside, take unknown (object in Python, Object? in Dart) and narrow it with a check or a schema",
     checks: &[
         Check::Tree { languages: &[TypeScript, Tsx], offsets: loose_script_types_in },
         Check::Tree { languages: &[Python], offsets: loose_python_types_in },
         Check::Text { languages: &[Dart], offsets: loose_dart_types_in },
+        Check::Linter(Linted::second_reading_by(Linter::Oxlint, &["typescript(no-explicit-any)"])),
+        Check::Linter(Linted::second_reading_by(Linter::Ruff, &["ANN401"])),
+        Check::Linter(Linted::by(Linter::Oxlint, &["typescript(no-unsafe-function-type)"])),
     ],
     rewrites: &[
         Rewrite {
@@ -24,6 +28,7 @@ pub const LOOSE_TYPES: Rule = Rule {
             refused: "const invoice: any = await reply.json();",
             write: "const invoice: unknown = await reply.json();\nif (!isInvoice(invoice)) throw new TypeError('not an invoice');",
         },
+        Rewrite { languages: &[TypeScript, Tsx], refused: "type Listener = { onSend: Function };", write: "type Listener = { onSend: (invoice: Invoice) => void };" },
         Rewrite { languages: &[Python], refused: "def send(invoice: Any) -> None:\n    post(invoice)", write: "def send(invoice: Invoice) -> None:\n    post(invoice)" },
         Rewrite { languages: &[Python], refused: "from typing import Any as Payload", write: "from invoices import Invoice as Payload" },
         Rewrite {

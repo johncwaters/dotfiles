@@ -6,6 +6,8 @@ import { stateDirectory } from "./ledger.ts";
 
 export const SKILLS_PATH = "ai/skills";
 export const OWN_SKILL = "improving-skills";
+export const LINT_RULES_PATH = path.join("agent-lint", "tools");
+export const EXPORTED_PATHS = ["ai", "agent-lint", "profiles", "GLOSSARY.md"];
 const REWRITTEN_EXTENSIONS = new Set([".md", ".ts", ".mjs", ".js", ".sh"]);
 
 export type Attempt = { attempt: string; skill: string; baseCommit: string };
@@ -16,7 +18,9 @@ export function git(args: string[], cwd: string = process.cwd()): string {
 
 export function exportTree(revision: string, destination: string): void {
   fs.mkdirSync(destination, { recursive: true });
-  const archive = execFileSync("git", ["archive", revision, "ai", "profiles", "GLOSSARY.md"], { cwd: git(["rev-parse", "--show-toplevel"]), maxBuffer: 256 * 1024 * 1024 });
+  const root = git(["rev-parse", "--show-toplevel"]);
+  const pathsAtRevision = git(["ls-tree", "--name-only", revision, "--", ...EXPORTED_PATHS], root).split("\n");
+  const archive = execFileSync("git", ["archive", revision, ...pathsAtRevision], { cwd: root, maxBuffer: 256 * 1024 * 1024 });
   execFileSync("tar", ["-x", "-C", destination], { input: archive });
 }
 
@@ -94,6 +98,7 @@ export function createBundle(baseDirectory: string, skillsDirectory: string, bun
   fs.cpSync(path.join(baseDirectory, "ai"), bundleDirectory, { recursive: true, filter: (source) => source !== path.join(baseDirectory, SKILLS_PATH) });
   fs.cpSync(skillsDirectory, path.join(bundleDirectory, "skills"), { recursive: true, filter: (source) => path.basename(source) !== "node_modules" });
   fs.copyFileSync(path.join(baseDirectory, "GLOSSARY.md"), path.join(bundleDirectory, "GLOSSARY.md"));
+  if (fs.existsSync(path.join(baseDirectory, LINT_RULES_PATH))) fs.cpSync(path.join(baseDirectory, LINT_RULES_PATH), path.join(bundleDirectory, "..", LINT_RULES_PATH), { recursive: true });
   fs.mkdirSync(path.join(bundleDirectory, ".claude-plugin"), { recursive: true });
   fs.writeFileSync(path.join(bundleDirectory, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "dotfiles", version: "0.0.0", description: "Shared skills under measurement" }));
   for (const file of filesUnder(bundleDirectory).filter((bundledFile) => REWRITTEN_EXTENSIONS.has(path.extname(bundledFile)))) {

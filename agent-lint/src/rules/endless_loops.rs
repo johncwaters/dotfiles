@@ -1,5 +1,6 @@
 use crate::file_kind::FileKind;
 use crate::language::Language::{self, C, CSharp, Dart, GdScript, Go, Java, Kotlin, Php, Python, Rust, Scala, Shell, Swift, Tsx, TypeScript};
+use crate::linters::{Linted, Linter};
 use crate::pattern::Pattern;
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
 use crate::source::masked::MaskedText;
@@ -8,6 +9,7 @@ static BRACED: Pattern = Pattern::new(r"\bfor\s*\([^;()]*;\s*;|\bwhile\s*\(\s*(?
 static BARE_WORD: Pattern = Pattern::new(r"\bwhile\s+\(?\s*true\s*\)?\s*[{:]");
 static GO: Pattern = Pattern::new(r"\bfor\s+(?:true\s*|;\s*;\s*)?\{(?!\s*select\b)");
 static PYTHON: Pattern = Pattern::new(r"\bwhile[ \t]+\(?(?:True|1|not[ \t]+(?:False|0))\)?[ \t]*:|\bin[ \t]+itertools\.count\(");
+static LOOP_WORD: Pattern = Pattern::new(r"(?<![\w$.])(?:while|for)\b");
 static SHELL: Pattern = Pattern::new(r"(?<![\w-])(?:while[ \t]+(?:true|:|\(\([ \t]*1[ \t]*\)\))|until[ \t]+false|for[ \t]*\(\([^;\n]{0,200};[ \t]*;)");
 
 pub const ENDLESS_LOOPS: Rule = Rule {
@@ -18,13 +20,19 @@ pub const ENDLESS_LOOPS: Rule = Rule {
     counted: Counted { one: "loop with no end condition", many: "loops with no end condition" },
     why: "the header says it never ends, so a reader has to find the way out in the body, and a missed one hangs the program",
     instead: "iterate the collection, stream or async iterator that feeds the loop, put the real end condition in the header, or cap the attempts",
-    checks: &[Check::Text { languages: &[TypeScript, Tsx, Dart, Java, C, CSharp, Kotlin, Php, Scala, Rust, Swift, GdScript, Go, Shell, Python], offsets: endless_loops_in }],
+    checks: &[
+        Check::Text { languages: &[TypeScript, Tsx, Dart, Java, C, CSharp, Kotlin, Php, Scala, Rust, Swift, GdScript, Go, Shell, Python], offsets: endless_loops_in },
+        Check::Linter(Linted::by(Linter::Oxlint, &["eslint(no-constant-condition)"]).on_lines(|line| is_a_loop(line) && !BRACED.matches(line))),
+        Check::Linter(Linted::by(Linter::Oxlint, &["eslint(for-direction)"])),
+    ],
     rewrites: &[
         Rewrite {
             languages: &[TypeScript, Tsx],
             refused: "while (true) {\n  const line = await reader.next();\n  if (line === null) break;\n  show(line);\n}",
             write: "for await (const line of reader) {\n  show(line);\n}",
         },
+        Rewrite { languages: &[TypeScript, Tsx], refused: "for (let i = 0; i < rows.length; i--) show(rows[i]);", write: "for (let i = 0; i < rows.length; i++) show(rows[i]);" },
+        Rewrite { languages: &[TypeScript, Tsx], refused: "while (\"open\") show(queue.next());", write: "while (queue.isOpen) show(queue.next());" },
         Rewrite {
             languages: &[Dart, Java, C, CSharp, Kotlin, Php, Scala],
             refused: "while (true) { if (queue.isEmpty()) { break; } show(queue.next()); }",
@@ -50,6 +58,10 @@ pub const ENDLESS_LOOPS: Rule = Rule {
         code: "package deck\n\nfunc listen(lines, done chan string) {\n\tfor {\n\t\tselect {\n\t\tcase line := <-lines:\n\t\t\tshow(line)\n\t\tcase <-done:\n\t\t\treturn\n\t\t}\n\t}\n}",
     }],
 };
+
+pub fn is_a_loop(line: &str) -> bool {
+    LOOP_WORD.matches(line)
+}
 
 fn pattern_of(language: Language) -> &'static Pattern {
     match language {

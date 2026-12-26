@@ -1,5 +1,5 @@
 use crate::generated::{has_generated_header, is_generated_path, path_in_repository};
-use crate::language::{file_name_of, is_test_file};
+use crate::language::{extension_of, file_name_of, is_test_file};
 use std::path::Path;
 
 const SETTINGS_FOLDERS: [&str; 3] = ["settings", "config", "conf"];
@@ -12,6 +12,7 @@ pub enum FileKind {
     Test,
     ToolSettings,
     Migration,
+    Svelte,
 }
 
 pub struct FileKinds {
@@ -44,6 +45,7 @@ impl FileKinds {
             (is_test_file(in_repository), FileKind::Test),
             (is_read_by_a_tool(in_repository), FileKind::ToolSettings),
             (is_a_migration(in_repository), FileKind::Migration),
+            (extension_of(file_path).as_deref() == Some("svelte"), FileKind::Svelte),
         ];
         Self { path: file_path.to_owned(), kinds: kinds.into_iter().filter(|(is_known_so, _)| *is_known_so).map(|(_, kind)| kind).collect() }
     }

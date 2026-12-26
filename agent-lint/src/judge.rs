@@ -1,5 +1,6 @@
 use crate::growth::{Findings, FoundLine, Growth};
 use crate::language::{Language, file_name_of};
+use crate::linters::Linting;
 use crate::rule::{Counting, Rule};
 use crate::source::Reader;
 use crate::text::{fingerprint_of, shortened};
@@ -16,14 +17,17 @@ const WAS_UNREADABLE: &str = "its earlier version cannot be parsed, so nothing s
 
 type ReadFindings = fn(&Reader, &str, &[&'static Rule]) -> Option<Vec<Findings>>;
 
+#[derive(Clone)]
 pub struct Replaced {
     pub before: String,
     pub after: String,
 }
 
+#[derive(Clone)]
 pub struct FileChange {
     pub file_path: String,
     pub whole_content: String,
+    pub is_whole: bool,
     pub parts: Vec<Replaced>,
     pub supplied: Option<String>,
 }
@@ -46,6 +50,7 @@ pub struct RuleGrowth {
     pub added: i64,
     pub new_lines: Vec<NewLine>,
     pub gone_lines: Vec<GoneLine>,
+    pub is_second_reading: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -77,7 +82,7 @@ fn supplied_lines(new_lines: &[FoundLine], supplied: Option<&str>) -> Vec<NewLin
 impl FileChange {
     pub fn whole(file_path: String, before: String, after: String) -> Self {
         let whole_content = if after.is_empty() { before.clone() } else { after.clone() };
-        Self { file_path, whole_content, parts: vec![Replaced { before, after }], supplied: None }
+        Self { file_path, whole_content, is_whole: true, parts: vec![Replaced { before, after }], supplied: None }
     }
 
     fn is_too_large(&self) -> bool {
@@ -131,6 +136,7 @@ impl FileChange {
             added: growth.added,
             new_lines,
             gone_lines: gone_lines.collect(),
+            is_second_reading: false,
         }
     }
 }
@@ -152,7 +158,7 @@ fn refusal_of(rule: &'static Rule, growths: &[&RuleGrowth], opening: &str) -> Op
     if let Some(rewrite) = rule.rewrite_for(first.language) {
         lines.push(format!("  refused:\n{}\n  write:\n{}", indented(rewrite.refused), indented(rewrite.write)));
     }
-    let file_paths = growing.iter().map(|found| found.file_path.clone()).collect();
+    let file_paths = unique(growing.iter().map(|found| found.file_path.clone()));
     Some(Refusal { rule, file_paths, added, shown, text: lines.join("\n") })
 }
 
@@ -161,14 +167,34 @@ fn refusals_from(growths: &[RuleGrowth], rules: &[&'static Rule], opening_for: i
     by_rule.filter_map(|(rule, found)| refusal_of(rule, &found, &opening_for(rule, &found))).collect()
 }
 
+fn unique<Item: PartialEq>(items: impl Iterator<Item = Item>) -> Vec<Item> {
+    items.fold(Vec::new(), |mut kept, item| {
+        if !kept.contains(&item) {
+            kept.push(item);
+        }
+        kept
+    })
+}
+
 fn growing_names<'growth>(growths: &[&'growth RuleGrowth], name_of: fn(&'growth str) -> &'growth str) -> String {
     let growing = growths.iter().filter(|found| found.added > 0).map(|found| name_of(&found.file_path));
-    growing.take(MAX_NAMED_FILES).collect::<Vec<_>>().join(", ")
+    unique(growing).into_iter().take(MAX_NAMED_FILES).collect::<Vec<_>>().join(", ")
+}
+
+fn without_second_readings(growths: Vec<RuleGrowth>) -> Vec<RuleGrowth> {
+    let (second, mut first): (Vec<_>, Vec<_>) = growths.into_iter().partition(|growth| growth.is_second_reading);
+    let is_news = |growth: &RuleGrowth| !first.iter().any(|known| known.added > 0 && known.rule.id == growth.rule.id && known.file_path == growth.file_path);
+    let news: Vec<RuleGrowth> = second.into_iter().filter(is_news).collect();
+    first.extend(news);
+    first
 }
 
 pub fn refused_writes(changes: &[FileChange], rules: &[&'static Rule]) -> Vec<Refusal> {
-    let growths: Vec<RuleGrowth> = changes.iter().flat_map(|change| change.growths_at_a_write(rules)).collect();
-    refusals_from(&growths, rules, |rule, found| format!("ERROR: {} refused this write to {}.", rule.id, growing_names(found, file_name_of)))
+    let linting = Linting::start(changes);
+    let read_here = changes.iter().flat_map(|change| change.growths_at_a_write(rules));
+    let mut growths: Vec<RuleGrowth> = read_here.collect();
+    growths.extend(linting.into_iter().flat_map(|started| started.growths(rules)));
+    refusals_from(&without_second_readings(growths), rules, |rule, found| format!("ERROR: {} refused this write to {}.", rule.id, growing_names(found, file_name_of)))
 }
 
 pub fn refused_commit(growths: &[RuleGrowth], rules: &[&'static Rule]) -> Vec<Refusal> {

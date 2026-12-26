@@ -148,6 +148,10 @@ fn text_with_other_quotes<'text>(text: &'text str, wanted: &str) -> Option<&'tex
 fn replayed(baseline: &str, replacements: &[Replacement]) -> Replay {
     let mut text = baseline.to_owned();
     for replacement in replacements {
+        if replacement.old.is_empty() && text.is_empty() {
+            text.clone_from(&replacement.new);
+            continue;
+        }
         if replacement.old.is_empty() {
             return Replay::Unmatched;
         }
@@ -171,17 +175,18 @@ fn replayed(baseline: &str, replacements: &[Replacement]) -> Replay {
 pub fn edited(file_path: String, replacements: Vec<Replacement>) -> Option<FileChange> {
     let first_new = replacements.first()?.new.clone();
     let supplied = Some(replacements.iter().map(|replacement| replacement.new.as_str()).collect::<Vec<_>>().join("\n"));
-    let baseline = match read_baseline(&file_path) {
-        Baseline::Text(before) => before,
-        Baseline::Missing | Baseline::Unreadable => String::new(),
+    let (baseline, is_known) = match read_baseline(&file_path) {
+        Baseline::Text(before) => (before, true),
+        Baseline::Missing => (String::new(), true),
+        Baseline::Unreadable => (String::new(), false),
         Baseline::TooLarge => return None,
     };
     match replayed(&baseline, &replacements) {
-        Replay::Text(after) if !baseline.is_empty() => return Some(FileChange { supplied, ..FileChange::whole(file_path, baseline, after) }),
+        Replay::Text(after) if is_known && !(baseline.is_empty() && after.is_empty()) => return Some(FileChange { supplied, ..FileChange::whole(file_path, baseline, after) }),
         Replay::TooLarge => return None,
         Replay::Text(_) | Replay::Unmatched => {}
     }
     let whole_content = if baseline.is_empty() { first_new } else { baseline };
     let parts = replacements.into_iter().map(|replacement| Replaced { before: replacement.old, after: replacement.new }).collect();
-    Some(FileChange { file_path, whole_content, parts, supplied })
+    Some(FileChange { file_path, whole_content, is_whole: false, parts, supplied })
 }

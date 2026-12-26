@@ -191,3 +191,51 @@ fn writes_that_add_no_else_and_calls_the_hook_cannot_read_pass_silently() {
     }
     assert_silent_pass("unknown", &recorded_payload("claude-write.json"));
 }
+
+#[test]
+fn a_linter_finding_is_refused_alike_in_all_three_agents() {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let written = "show(cards.at(0)!);";
+    std::fs::write(directory.join("linted.ts"), "show(cards);\n").unwrap();
+    let claude = json!({ "file_path": directory.join("linted.ts"), "old_string": "show(cards);", "new_string": written });
+    let patch = format!("*** Begin Patch\n*** Update File: linted.ts\n@@\n-show(cards);\n+{written}\n*** End Patch");
+    let codex = json!({ "tool_name": "apply_patch", "cwd": directory, "tool_input": { "command": patch } });
+    let agy = json!({ "toolCall": { "name": "edit_file", "args": { "Path": directory.join("linted.ts"), "Edits": [{ "Target": "show(cards);", "Replacement": written }] } } });
+    for (agent, payload_text) in [("claude", claude_payload("Edit", claude)), ("codex", codex.to_string()), ("agy", agy.to_string())] {
+        let reason = refusal_text(agent, &payload_text);
+        assert!(reason.starts_with("ERROR: no-non-null-assertions refused this write to linted.ts.\nWhy: it adds 1 non-null `!`;"), "{agent}: {reason}");
+        assert!(reason.contains(written), "{agent}: {reason}");
+    }
+}
+
+#[test]
+fn code_still_being_written_and_code_a_linter_misreads_pass() {
+    let correct = [
+        ("deck.ts", "import { load } from './cards.ts';\n\nconst size = 3;\nexport const draw = () => shuffle();\n"),
+        ("deck.py", "import json\n\n\ndef draw() -> Card:\n    size = 3\n    return shuffle()\n"),
+        ("deck.sh", "#!/usr/bin/env bash\nsource ./cards.sh\nsize=3\necho \"$deck\"\n"),
+        ("hint.sh", "#!/usr/bin/env bash\nCARGO_HOME= show \"~/.profile\"\n"),
+        (".zshrc", "path=($HOME/bin $path)\nsource $ZSH/oh-my-zsh.sh\n"),
+        ("List.svelte", "<script>\n  let cards = [];\n  const add = (card) => {\n    cards.push(card);\n    cards = cards;\n  };\n</script>\n<button on:click={add}>Add</button>\n"),
+        ("deck.test.ts", "expect(deck.cards).to.be.empty;\n"),
+        ("ansi.ts", "export const CURSOR_MOVE = /\\x1b\\[[0-9;]*H/;\n"),
+    ];
+    for (file_name, content) in correct {
+        assert_silent_pass("claude", &claude_payload("Write", json!({ "file_path": format!("/nonexistent/{file_name}"), "content": content })));
+    }
+}
+
+#[test]
+fn a_shell_script_repaired_where_the_linter_stopped_reading_is_not_charged_for_the_lines_below() {
+    let script = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("stray.sh");
+    std::fs::write(&script, "#!/usr/bin/env bash\necho ready\nfi\ncp $1 .\n").unwrap();
+    assert_silent_pass("claude", &claude_payload("Edit", json!({ "file_path": script, "old_string": "fi\ncp", "new_string": "cp" })));
+}
+
+#[test]
+fn a_file_an_edit_creates_and_a_script_named_only_by_its_first_line_reach_the_linters() {
+    let created = json!({ "file_path": "/nonexistent/deck.ts", "old_string": "", "new_string": "show(cards.at(0)!);\n" });
+    assert!(refusal_text("claude", &claude_payload("Edit", created)).starts_with("ERROR: no-non-null-assertions "));
+    let nameless = json!({ "file_path": "/nonexistent/deck", "content": "#!/usr/bin/env node\nvar total = 1;\nshow(total);\n" });
+    assert!(refusal_text("claude", &claude_payload("Write", nameless)).starts_with("ERROR: no-var "));
+}

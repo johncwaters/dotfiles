@@ -183,8 +183,10 @@
         "kind": "check",
         "by": [
           "agent-lint/src/rules/names.rs",
+          "agent-lint/src/rules/hidden_names.rs",
           "agent-lint/src/rules/loop_variables.rs",
-          "ai/hooks/recursion-scanner.py",
+          "agent-lint/src/rules/parameters.rs",
+          "agent-lint/tools/python-scopes.py",
           "ai/hooks/test/block-vague-names.test.mjs",
           "ai/hooks/test/diff-growth.test.mjs"
         ]
@@ -201,10 +203,14 @@
           "agent-lint/src/rules/recursion.rs",
           "agent-lint/src/rules/endless_loops.rs",
           "agent-lint/src/rules/uncapped_loops.rs",
-          "ai/hooks/growth-rules.mjs",
+          "agent-lint/src/linters/mod.rs",
+          "agent-lint/src/rules/declarations.rs",
+          "agent-lint/src/rules/known_mistakes.rs",
+          "agent-lint/src/rules/non_null.rs",
+          "agent-lint/src/rules/python_calls.rs",
           "ai/hooks/lint-growth.mjs",
           "ai/hooks/clippy-engine.mjs",
-          "ai/hooks/recursion-scanner.py",
+          "agent-lint/tools/python-scopes.py",
           "ai/hooks/import-circles.mjs",
           "ai/hooks/test/block-loose-code.test.mjs",
           "ai/hooks/test/block-fixed-sleep.test.mjs",

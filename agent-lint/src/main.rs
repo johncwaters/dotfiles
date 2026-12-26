@@ -7,6 +7,7 @@ mod generated;
 mod growth;
 mod judge;
 mod language;
+mod linters;
 mod memory;
 mod pattern;
 mod renames;
@@ -24,7 +25,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: agent-lint hook <pre-edit|post-edit> --agent=<claude|codex|agy>
        agent-lint commit --base <tree> --head <tree> --json
-       agent-lint rules --json | tools --json | self-test | doctor | version";
+       agent-lint rules --json | tools --json | self-test [--linters] | doctor | version";
 const COULD_NOT_RUN: u8 = 2;
 
 fn printed_with(exit_code: ExitCode, text: &str) -> ExitCode {
@@ -78,7 +79,7 @@ fn list_rules() -> ExitCode {
     let described: Vec<Value> = rules::ALL
         .iter()
         .map(|rule| {
-            let languages: Vec<&str> = rule.languages().map(language::Language::name).collect();
+            let languages: Vec<&str> = rule.languages().into_iter().map(language::Language::name).collect();
             json!({ "id": rule.id, "stage": rule.stage.name(), "languages": languages, "why": rule.why, "instead": rule.instead })
         })
         .collect();
@@ -90,8 +91,8 @@ fn list_edit_tools() -> ExitCode {
     printed(&Value::from(tools_by_agent).to_string())
 }
 
-fn run_self_test() -> ExitCode {
-    let failures: Vec<String> = rules::ALL.iter().flat_map(|rule| samples::failures_of(rule)).collect();
+fn run_self_test(through_linters: fn(&[&'static rule::Rule]) -> Vec<String>) -> ExitCode {
+    let failures: Vec<String> = rules::ALL.iter().flat_map(|rule| samples::failures_of(rule)).chain(through_linters(rules::ALL)).collect();
     if failures.is_empty() {
         return printed(&format!("{} rule(s) refuse and pass their samples", rules::ALL.len()));
     }
@@ -118,7 +119,8 @@ fn main() -> ExitCode {
         ["commit", "--base", base_tree, "--head", head_tree, "--json"] => judge_commit(base_tree, head_tree),
         ["rules", "--json"] => list_rules(),
         ["tools", "--json"] => list_edit_tools(),
-        ["self-test"] => run_self_test(),
+        ["self-test"] => run_self_test(|_| Vec::new()),
+        ["self-test", "--linters"] => run_self_test(linters::failures_through_linters),
         ["doctor"] => examine(),
         ["version"] => printed(build::SOURCE_HASH),
         _ => {

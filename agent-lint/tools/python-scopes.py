@@ -6,7 +6,6 @@ from typing import NamedTuple
 FUNCTION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
 RECEIVER_NAMES = {"self", "cls"}
 ITERATING_CALL_NAMES = {"map", "filter"}
-MAX_FUNCTIONS_PER_FILE = 2000
 NAMED_TYPES = (*FUNCTION_TYPES, ast.ClassDef, ast.ExceptHandler)
 COMPREHENSION_TYPES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 CAPTURE_TYPES = (ast.MatchAs, ast.MatchStar)
@@ -16,7 +15,14 @@ Function = ast.FunctionDef | ast.AsyncFunctionDef
 Scope = ast.Module | Function | ast.Lambda | ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 LexicalNames = dict[tuple[int, str], Function | None]
 MemberNames = dict[tuple[int, str], Function]
+ScopedNames = set[tuple[int, str]]
 Call = tuple[Function, Function, int]
+
+
+class Declarations(NamedTuple):
+    lexical: LexicalNames
+    members: MemberNames
+    parameters: ScopedNames
 
 
 class Binding(NamedTuple):
@@ -63,10 +69,10 @@ def placements_in(tree: ast.Module) -> list[Placement]:
     return placements
 
 
-def parameter_names(scope: Scope) -> set[str]:
-    if not isinstance(scope, (*FUNCTION_TYPES, ast.Lambda)):
+def parameter_names(node: ast.AST) -> set[str]:
+    if not isinstance(node, (*FUNCTION_TYPES, ast.Lambda)):
         return set()
-    arguments = scope.args
+    arguments = node.args
     listed = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg]
     return {argument.arg for argument in listed if argument is not None}
 
@@ -77,11 +83,13 @@ def bound_name_of(node: ast.AST) -> str | None:
     return node.id if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) else None
 
 
-def declared_names(placements: list[Placement]) -> tuple[LexicalNames, MemberNames]:
+def declared_names(placements: list[Placement]) -> Declarations:
     lexical: LexicalNames = {}
     members: MemberNames = {}
+    parameters: ScopedNames = set()
     for placement in placements:
         node = placement.node
+        parameters.update((id(node), name) for name in parameter_names(node))
         if isinstance(node, FUNCTION_TYPES) and placement.class_body is not None:
             members[(id(placement.class_body), node.name)] = node
             continue
@@ -91,38 +99,66 @@ def declared_names(placements: list[Placement]) -> tuple[LexicalNames, MemberNam
         bound_name = bound_name_of(node)
         if bound_name is not None and placement.class_body is None:
             lexical.setdefault((id(placement.scopes[0]), bound_name), None)
-    return lexical, members
+    return Declarations(lexical, members, parameters)
 
 
-def lexical_target(name: str, scopes: tuple[Scope, ...], lexical: LexicalNames) -> Function | None:
+def lexical_target(name: str, scopes: tuple[Scope, ...], declarations: Declarations) -> Function | None:
     for scope in scopes:
-        if name in parameter_names(scope):
+        if (id(scope), name) in declarations.parameters:
             return None
-        if (id(scope), name) in lexical:
-            return lexical[(id(scope), name)]
+        if (id(scope), name) in declarations.lexical:
+            return declarations.lexical[(id(scope), name)]
     return None
 
 
-def target_of(callee: ast.expr, placement: Placement, lexical: LexicalNames, members: MemberNames) -> Function | None:
+def target_of(callee: ast.expr, placement: Placement, declarations: Declarations) -> Function | None:
     if isinstance(callee, ast.Name):
-        return lexical_target(callee.id, placement.scopes, lexical)
+        return lexical_target(callee.id, placement.scopes, declarations)
     if not isinstance(callee, ast.Attribute) or not isinstance(callee.value, ast.Name):
         return None
     if placement.receiver_class is None or callee.value.id not in {*RECEIVER_NAMES, placement.receiver_class.name}:
         return None
-    return members.get((id(placement.receiver_class), callee.attr))
+    return declarations.members.get((id(placement.receiver_class), callee.attr))
 
 
-def reachable_from(start: Function, targets_by_caller: dict[int, list[Function]]) -> set[int]:
-    reached: set[int] = set()
-    pending = list(targets_by_caller.get(id(start), []))
-    while pending:
-        current = pending.pop()
-        if id(current) in reached:
-            continue
-        reached.add(id(current))
-        pending.extend(targets_by_caller.get(id(current), []))
-    return reached
+def neighbours_of(edges: list[tuple[int, int]]) -> dict[int, list[int]]:
+    neighbours: dict[int, list[int]] = {}
+    for start, end in edges:
+        neighbours.setdefault(start, []).append(end)
+    return neighbours
+
+
+def finish_order(edges: list[tuple[int, int]]) -> list[int]:
+    targets_by_caller = neighbours_of(edges)
+    seen: set[int] = set()
+    finished: list[int] = []
+    for start, _ in edges:
+        waiting = [(start, False)]
+        while waiting:
+            function_id, is_finished = waiting.pop()
+            if is_finished:
+                finished.append(function_id)
+                continue
+            if function_id in seen:
+                continue
+            seen.add(function_id)
+            waiting.append((function_id, True))
+            waiting.extend((target_id, False) for target_id in targets_by_caller.get(function_id, []))
+    return finished
+
+
+def circle_by_function(edges: list[tuple[int, int]]) -> dict[int, int]:
+    callers_by_target = neighbours_of([(target_id, caller_id) for caller_id, target_id in edges])
+    circles: dict[int, int] = {}
+    for root_id in reversed(finish_order(edges)):
+        waiting = [root_id]
+        while waiting:
+            function_id = waiting.pop()
+            if function_id in circles:
+                continue
+            circles[function_id] = root_id
+            waiting.extend(callers_by_target.get(function_id, []))
+    return circles
 
 
 def message_of(caller_name: str, target_name: str) -> str:
@@ -136,29 +172,24 @@ def called_nodes_of(call: ast.Call) -> list[ast.expr]:
 
 
 def resolved_calls(placements: list[Placement]) -> list[Call]:
-    lexical, members = declared_names(placements)
+    declarations = declared_names(placements)
     calls: list[Call] = []
     for placement in placements:
         node = placement.node
         if not isinstance(node, ast.Call) or placement.function is None:
             continue
-        targets = [target_of(called, placement, lexical, members) for called in called_nodes_of(node)]
+        targets = [target_of(called, placement, declarations) for called in called_nodes_of(node)]
         calls.extend((placement.function, target, node.lineno) for target in targets if target is not None)
     return sorted(calls, key=lambda call: call[2])
 
 
 def recursive_calls(placements: list[Placement]) -> list[dict[str, object]]:
-    if sum(isinstance(placement.node, FUNCTION_TYPES) for placement in placements) > MAX_FUNCTIONS_PER_FILE:
-        raise ValueError(f"more than {MAX_FUNCTIONS_PER_FILE} functions")
     calls = resolved_calls(placements)
-    targets_by_caller: dict[int, list[Function]] = {}
-    for caller, target, _ in calls:
-        targets_by_caller.setdefault(id(caller), []).append(target)
-    reached_by_target = {id(target): reachable_from(target, targets_by_caller) for _, target, _ in calls}
+    circles = circle_by_function([(id(caller), id(target)) for caller, target, _ in calls])
     return [
-        {"line": line, "message": message_of(caller.name, target.name)}
+        {"rule": "house(no-recursion)", "line": line, "message": message_of(caller.name, target.name)}
         for caller, target, line in calls
-        if caller is target or id(caller) in reached_by_target[id(target)]
+        if circles[id(caller)] == circles[id(target)]
     ]
 
 
@@ -185,14 +216,14 @@ def bindings_in(placements: list[Placement]) -> list[Binding]:
     return sorted(bindings, key=lambda binding: binding.line)
 
 
-def names_declared_elsewhere(placements: list[Placement], declaration: type[ast.Global] | type[ast.Nonlocal]) -> set[tuple[int, str]]:
+def names_declared_elsewhere(placements: list[Placement], declaration: type[ast.Global] | type[ast.Nonlocal]) -> ScopedNames:
     return {(id(placement.scopes[0]), name) for placement in placements if isinstance(placement.node, declaration) for name in placement.node.names}
 
 
-def owning_scopes(binding: Binding, nonlocal_names: set[tuple[int, str]], bound_names: set[tuple[int, str]]) -> tuple[Scope, ...]:
+def owning_scopes(binding: Binding, nonlocal_names: ScopedNames, own_names: ScopedNames) -> tuple[Scope, ...]:
     if (id(binding.scopes[0]), binding.name) not in nonlocal_names:
         return binding.scopes
-    owners = [index for index, scope in enumerate(binding.scopes) if (id(scope), binding.name) in bound_names - nonlocal_names]
+    owners = [index for index, scope in enumerate(binding.scopes) if (id(scope), binding.name) in own_names]
     return binding.scopes[owners[0]:] if owners else binding.scopes
 
 
@@ -200,15 +231,15 @@ def rebound_names(placements: list[Placement]) -> list[dict[str, object]]:
     global_names = names_declared_elsewhere(placements, ast.Global)
     nonlocal_names = names_declared_elsewhere(placements, ast.Nonlocal)
     bindings = [binding for binding in bindings_in(placements) if (id(binding.scopes[0]), binding.name) not in global_names]
-    bound_names = {(id(binding.scopes[0]), binding.name) for binding in bindings}
+    own_names = {(id(binding.scopes[0]), binding.name) for binding in bindings} - nonlocal_names
     parameters = {(id(binding.scopes[0]), binding.name) for binding in bindings if binding.is_parameter}
     rows: dict[tuple[str, int, str], dict[str, object]] = {}
     for binding in bindings:
-        scopes = owning_scopes(binding, nonlocal_names, bound_names)
+        scopes = owning_scopes(binding, nonlocal_names, own_names)
         key = (id(scopes[0]), binding.name)
         if not binding.is_parameter and key in parameters:
             rows.setdefault(("house(no-param-reassign)", *key), {"line": binding.line, "message": f"{binding.name} is a parameter; give the new value its own name"})
-        is_shadowing = any((id(outer_scope), binding.name) in bound_names - nonlocal_names for outer_scope in scopes[1:])
+        is_shadowing = any((id(outer_scope), binding.name) in own_names for outer_scope in scopes[1:])
         if is_shadowing and binding.name not in CONVENTIONAL_NAMES:
             rows.setdefault(("house(no-shadow)", *key), {"line": binding.line, "message": f"{binding.name} is already bound in an outer scope; rename one"})
     return [{"rule": rule, **row} for (rule, _, _), row in rows.items()]
@@ -227,7 +258,7 @@ def scanned_file(file_path: str) -> list[dict[str, object]]:
         rows = [*recursive_calls(placements), *rebound_names(placements), *nested_ternaries(placements)]
         return [{**row, "path": file_path} for row in rows]
     except (SyntaxError, ValueError, RecursionError, MemoryError) as unread:
-        return [{"unread": f"{file_path}: {unread}"}]
+        return [{"path": file_path, "unread": f"{file_path}: {unread}"}]
 
 
 def main() -> None:

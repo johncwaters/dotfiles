@@ -5,6 +5,7 @@ mod samples;
 
 use crate::file_kind::FileKind;
 use crate::language::Language::{Dart, Rust};
+use crate::linters::{Linted, Linter};
 use crate::rule::{Check, Counted, Counting, Report, Rule, Stage};
 
 pub const FUNCTION_LIMITS: Rule = Rule {
@@ -17,7 +18,14 @@ pub const FUNCTION_LIMITS: Rule = Rule {
     instead: "move a step that has its own name and few inputs into its own function, return early, or replace branches with a map; \
               pass a struct where the parameters belong together; \
               a function already past a limit may be edited as long as it does not grow",
-    checks: &[Check::TreeReports { languages: &[Rust], reports: |tree| rust::excesses_in_rust(tree) }, Check::TextReports { languages: &[Dart], reports: dart::excesses_in_dart }],
+    checks: &[
+        Check::TreeReports { languages: &[Rust], reports: |tree| rust::excesses_in_rust(tree) },
+        Check::TextReports { languages: &[Dart], reports: dart::excesses_in_dart },
+        Check::Linter(Linted::by(Linter::Oxlint, &["eslint(max-params)", "eslint(max-depth)", "eslint(complexity)"]).measured()),
+        Check::Linter(Linted::by(Linter::Oxlint, &["eslint(max-lines-per-function)"]).measured().except_in(&MAY_HOLD_LONG_FUNCTIONS)),
+        Check::Linter(Linted::by(Linter::Ruff, &["C901", "PLR0912", "PLR0913", "PLR1702"]).measured()),
+        Check::Linter(Linted::by(Linter::Ruff, &["PLR0915"]).measured().except_in(&MAY_HOLD_LONG_FUNCTIONS)),
+    ],
     rewrites: samples::REWRITES,
     passing: samples::PASSING,
 };

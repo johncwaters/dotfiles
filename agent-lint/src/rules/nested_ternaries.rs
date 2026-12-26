@@ -1,5 +1,6 @@
 use crate::file_kind::FileKind;
-use crate::language::Language::{Dart, Tsx, TypeScript};
+use crate::language::Language::{Dart, Python, Tsx, TypeScript};
+use crate::linters::{Linted, Linter};
 use crate::pattern::Pattern;
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
 use crate::source::masked::MaskedText;
@@ -17,7 +18,12 @@ pub const NESTED_TERNARIES: Rule = Rule {
     counted: Counted { one: "ternary inside a ternary", many: "ternaries inside ternaries" },
     why: "the reader has to match each branch to its condition by counting question marks",
     instead: "look the value up in a map, or move the choice into a named function that returns early",
-    checks: &[Check::Nodes { languages: &[TypeScript, Tsx], node_kinds: &[TERNARY], counts: is_a_branch_of_a_ternary }, Check::Text { languages: &[Dart], offsets: chained_ternaries_in }],
+    checks: &[
+        Check::Nodes { languages: &[TypeScript, Tsx], node_kinds: &[TERNARY], counts: is_a_branch_of_a_ternary },
+        Check::Text { languages: &[Dart], offsets: chained_ternaries_in },
+        Check::Linter(Linted::second_reading_by(Linter::Oxlint, &["eslint(no-nested-ternary)"])),
+        Check::Linter(Linted::by(Linter::PythonScopes, &["house(no-nested-ternary)"])),
+    ],
     rewrites: &[
         Rewrite {
             languages: &[TypeScript, Tsx],
@@ -29,10 +35,16 @@ pub const NESTED_TERNARIES: Rule = Rule {
             refused: "final label = isPaid ? 'Paid' : isLate ? 'Late' : 'Open';",
             write: "String labelOf(Invoice invoice) {\n  if (invoice.isPaid) return 'Paid';\n  return invoice.isLate ? 'Late' : 'Open';\n}",
         },
+        Rewrite {
+            languages: &[Python],
+            refused: "label = \"Paid\" if is_paid else \"Late\" if is_late else \"Open\"",
+            write: "def label_of(invoice: Invoice) -> str:\n    if invoice.is_paid:\n        return \"Paid\"\n    return \"Late\" if invoice.is_late else \"Open\"",
+        },
     ],
     passing: &[
         Passing { languages: &[TypeScript, Tsx], code: "const label = (isPaid ? first : second) ? \"Paid\" : \"Open\";" },
         Passing { languages: &[TypeScript, Tsx], code: "const label = isPaid ? labelOf(isLate ? first : second) : \"Open\";" },
+        Passing { languages: &[Python], code: "label = \"Paid\" if is_paid else label_of(\"Late\" if is_late else \"Open\")" },
         Passing { languages: &[Dart], code: "final label = isPaid ? labelOf(isLate ? first : second) : 'Open';" },
     ],
 };

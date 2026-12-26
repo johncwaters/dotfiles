@@ -9,8 +9,8 @@ import { judgeCandidate, type CaseRuns, type Interval, type Run, type Verdict } 
 import { START_TAG } from "./lib/landed.ts";
 import { appendLedger, stateDirectory } from "./lib/ledger.ts";
 import { addRuleHooks, assertRulesCanBeMeasured, checkerFaultOf, codeRulesText, rulesCheckerSetup } from "./lib/rules-run.ts";
-import { assertHouseRules, attemptDirectory, createBundle, exportTree, filesUnder, git, hashFiles, readAttempt, SKILLS_PATH, touchedSkills, tracesDirectory } from "./lib/skill-tree.ts";
-import { EXPORTED_PATHS, isTargetIn, RULES_TARGET, targetBytes, targetHash, targetTexts, touchedTargets } from "./lib/target.ts";
+import { assertHouseRules, attemptDirectory, createBundle, EXPORTED_PATHS, exportTree, filesUnder, git, hashFiles, LINT_RULES_PATH, readAttempt, SKILLS_PATH, touchedSkills, tracesDirectory } from "./lib/skill-tree.ts";
+import { isTargetIn, RULES_TARGET, targetBytes, targetHash, targetTexts, touchedTargets } from "./lib/target.ts";
 
 const SESSION_NOTE = "Shell commands in this session have a fixed network allowlist: a call that passes allowed_domains is refused, so leave that parameter out.";
 const RUNS_PER_ROUND = 3;
@@ -37,7 +37,7 @@ function measureVersion(version: Version, target: string, caseSet: CaseSet, case
   const systemPrompt = isRules ? `${SESSION_NOTE}\n\n${codeRulesText(version.treeDirectory)}` : SESSION_NOTE;
   return withEvalReport(runs, (bundleDirectory) => {
     createBundle(version.baseDirectory, path.join(version.treeDirectory, SKILLS_PATH), bundleDirectory);
-    if (isRules) addRuleHooks(bundleDirectory);
+    if (isRules) addRuleHooks(bundleDirectory, version.baseDirectory);
     for (const caseName of caseNames) addCaseToBundle(path.join(casesDirectory(target, caseSet), caseName), path.join(bundleDirectory, "evals", caseName), systemPrompt);
   }, (report, bundleDirectory) => {
     if (caseSet === "tuning") keepTuningTraces(report, version, target);
@@ -132,7 +132,8 @@ function printCases(cases: MeasuredCase[]): void {
 }
 
 async function measureBaseline(version: Version, skill: string, caseSet: CaseSet): Promise<Round> {
-  const treeId = git(["rev-parse", "HEAD:ai"], git(["rev-parse", "--show-toplevel"]));
+  const measuredFolders = ["ai", skill === RULES_TARGET ? "agent-lint" : LINT_RULES_PATH];
+  const treeId = git(["ls-tree", "HEAD", ...measuredFolders], git(["rev-parse", "--show-toplevel"]));
   const directory = casesDirectory(skill, caseSet);
   const storedCases = caseNamesOf(skill, caseSet).map((caseName) => ({
     caseName, runsPath: path.join(stateDirectory(), "baselines", skill, caseSet, `${caseName}.json`),

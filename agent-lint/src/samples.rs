@@ -1,4 +1,5 @@
 use crate::language::Language;
+use crate::linters::{codes_no_linter_reports, is_linted};
 use crate::rule::{Check, Rule};
 use crate::source::Reader;
 use crate::source::syntax::{has_syntax_errors, is_known_kind};
@@ -10,6 +11,7 @@ fn sample_failure(rule: &'static Rule, language: Language, code: &str, should_be
     }
     let found_count: usize = Reader::for_language(language).findings_by_rule(code, &[rule]).unwrap_or_default().iter().map(|findings| findings.count).sum();
     match (should_be_refused, found_count == 0) {
+        (true, true) if is_linted(rule, language) => None,
         (true, true) => Some(format!("{label} should be refused and passed")),
         (false, false) => Some(format!("{label} should pass and was refused {found_count} time(s)")),
         _ => None,
@@ -35,9 +37,10 @@ pub fn failures_of(rule: &'static Rule) -> Vec<String> {
     let rewritten = rule.rewrites.iter().flat_map(|rewrite| rewrite.languages.iter().filter_map(|language| sample_failure(rule, *language, rewrite.write, false)));
     let passing = rule.passing.iter().flat_map(|sample| sample.languages.iter().filter_map(|language| sample_failure(rule, *language, sample.code, false)));
     let judges_code = |language: &Language| !matches!(rule.check_for(*language), Some(Check::FileReports { .. }));
-    let without_rewrite = rule.languages().filter(|language| judges_code(language) && rule.rewrite_for(*language).is_none());
+    let without_rewrite = rule.languages().into_iter().filter(|language| judges_code(language) && rule.rewrite_for(*language).is_none());
     let mut failures: Vec<String> = refused.chain(rewritten).chain(passing).collect();
     failures.extend(without_rewrite.map(|language| format!("{} checks {} and shows no rewrite for it", rule.id, language.name())));
     failures.extend(unknown_kinds(rule));
+    failures.extend(codes_no_linter_reports(rule));
     failures
 }

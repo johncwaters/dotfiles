@@ -7,7 +7,7 @@ import { showTraces } from "./lib/case-text.ts";
 import { ensureStartTag, fetchMainline, isHeld, MAINLINE, movedOnMainline, parseCommits, readHistory, repoRoot, skillFilesOnMainline, TICKET_PREFIX } from "./lib/landed.ts";
 import { KEEP_RULE } from "./lib/keep-rule.ts";
 import { appendLedger, EVERY_SKILL, foldSkillStatus, MEASURED_MODEL, nextSkill, readLedger, stateDirectory, type AttemptRow, type SkillStatus } from "./lib/ledger.ts";
-import { attemptDirectory, exportTree, git, OWN_SKILL, readAttempt, SKILLS_PATH, tracesDirectory, type Attempt } from "./lib/skill-tree.ts";
+import { attemptDirectory, EXPORTED_PATHS, exportTree, git, OWN_SKILL, readAttempt, SKILLS_PATH, tracesDirectory, type Attempt } from "./lib/skill-tree.ts";
 import { recordedFailureCounts, RULES_SURFACE, RULES_TARGET, rulesChangeBetween, targetHash, touchedTargets } from "./lib/target.ts";
 
 const TRANSCRIPT_INDEX_LIFETIME_MS = 24 * 60 * 60 * 1000;
@@ -118,7 +118,7 @@ function adopt(attemptName: string): void {
   fs.rmSync(baseDirectory, { recursive: true, force: true });
   exportTree("HEAD^", baseDirectory);
   fs.writeFileSync(path.join(directory, "attempt.json"), JSON.stringify({ attempt, skill, baseCommit: git(["rev-parse", "HEAD^"]) }));
-  for (const exportedFolder of ["ai", "profiles"]) fs.rmSync(path.join(candidateDirectory, exportedFolder), { recursive: true, force: true });
+  for (const exportedPath of EXPORTED_PATHS) fs.rmSync(path.join(candidateDirectory, exportedPath), { recursive: true, force: true });
   exportTree("HEAD", candidateDirectory);
   console.log(`ADOPTED the committed text as the candidate of ${attemptName}; measure it again`);
 }

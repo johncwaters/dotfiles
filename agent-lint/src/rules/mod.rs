@@ -1,14 +1,21 @@
 mod button_labels;
+mod constant_conditions;
+mod declarations;
 mod effect_hooks;
 mod endless_loops;
 mod file_length;
 mod function_limits;
+mod hidden_names;
+mod known_mistakes;
 mod loop_variables;
 mod loose_types;
 mod names;
 mod nested_ternaries;
 mod no_comments;
 mod no_else;
+mod non_null;
+mod parameters;
+mod python_calls;
 mod recursion;
 mod risky_rust;
 mod suppressions;
@@ -23,17 +30,29 @@ pub const ALL: &[&Rule] = &[
     &names::VAGUE_NAMES,
     &names::BOOLEAN_NAMES,
     &names::DURATION_NAMES,
+    &hidden_names::HIDDEN_NAMES,
+    &parameters::OVERWRITTEN_PARAMETERS,
     &loop_variables::LOOP_VARIABLES,
+    &declarations::VAR,
+    &declarations::SHARED_DECLARATIONS,
+    &declarations::GLOBAL_STATEMENTS,
     &button_labels::BUTTON_LABELS,
     &timers::TIMERS,
     &loose_types::LOOSE_TYPES,
+    &non_null::NON_NULL_ASSERTIONS,
+    &python_calls::MISSING_ANNOTATIONS,
     &effect_hooks::EFFECT_HOOKS,
     &risky_rust::RISKY_RUST,
     &suppressions::SUPPRESSIONS,
+    &python_calls::BLIND_EXCEPTS,
+    &python_calls::UNCHECKED_SUBPROCESSES,
+    &python_calls::LOST_ASYNC_WORK,
     &file_length::FILE_LENGTH,
     &recursion::RECURSION,
     &function_limits::FUNCTION_LIMITS,
     &nested_ternaries::NESTED_TERNARIES,
+    &constant_conditions::CONSTANT_CONDITIONS,
     &endless_loops::ENDLESS_LOOPS,
     &uncapped_loops::UNCAPPED_LOOPS,
+    &known_mistakes::KNOWN_MISTAKES,
 ];

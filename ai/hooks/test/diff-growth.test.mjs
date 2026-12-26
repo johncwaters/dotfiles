@@ -242,7 +242,7 @@ test("a review stamp refuses Rust problems the change adds, leaves old ones alon
   const refused = stamp(owned);
   assert.equal(refused.status, 32, refused.stderr);
   assert.match(refused.stderr, /1 net-new clippy::unwrap_used\n  src\/deck\.rs:2 /);
-  assert.match(refused.stderr, /1 net-new clippy::shadow_reuse/);
+  assert.doesNotMatch(refused.stderr, /clippy::shadow/);
 
   writeInto(owned, "src/lib.rs", `#[cfg(feature = "extra")]\nmod deck;\n${oldCode}`);
   const gated = stamp(owned);

@@ -98,8 +98,7 @@ function runProgram(payload, env, cwd = process.cwd(), hookArguments = [payload?
 }
 
 export function runGrowthRule(ruleTitle, payload, env, cwd, hookArguments) {
-  const isInProgram = ruleTitle.startsWith("ERROR: ");
-  const hookProcess = isInProgram ? runProgram(payload, env, cwd, hookArguments) : runHook("edit-judge.mjs", payload, env, cwd, hookArguments);
+  const hookProcess = runProgram(payload, env, cwd, hookArguments);
   if (!hookProcess.stdout) return hookProcess;
   const decision = JSON.parse(hookProcess.stdout);
   const decisionHolder = decision.hookSpecificOutput ?? decision;

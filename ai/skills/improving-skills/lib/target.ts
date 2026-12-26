@@ -7,16 +7,17 @@ import { lintFindings, ruleSetIn } from "../../../hooks/lint-engines.mjs";
 import { npmGlobalRoots } from "../../../hooks/validate-file.mjs";
 import { readRetroLedger } from "../../running-retros/lib/ledger.ts";
 import { textsUnder } from "./case-text.ts";
-import { contentHash, filesUnder, git, hashFiles, markdownBytes, SKILLS_PATH, touchedSkills } from "./skill-tree.ts";
+import { contentHash, EXPORTED_PATHS, filesUnder, git, hashFiles, markdownBytes, SKILLS_PATH, touchedSkills } from "./skill-tree.ts";
 
 export const RULES_TARGET = "coding-rules";
 const AGENT_RULES_PATH = "ai/AGENTS.md";
-const OXLINT_CONFIG_PATH = "ai/lint/oxlint.json";
-const RUFF_RULES_PATH = "ai/lint/ruff-rules.json";
+const OXLINT_CONFIG_PATH = "agent-lint/tools/oxlint.json";
+const RUFF_RULES_PATH = "agent-lint/tools/ruff-rules.json";
 const STANDARD_OXLINT_PATH = path.join(import.meta.dirname, "..", "standard", "oxlint.json");
 export const RULES_SURFACE = [AGENT_RULES_PATH, OXLINT_CONFIG_PATH, RUFF_RULES_PATH];
+const FORMER_PATH_BY_FILE: Record<string, string> = { [OXLINT_CONFIG_PATH]: "ai/lint/oxlint.json", [RUFF_RULES_PATH]: "ai/lint/ruff-rules.json" };
+export const RULES_SURFACE_IN_HISTORY = [...RULES_SURFACE, ...Object.values(FORMER_PATH_BY_FILE)];
 
-export const EXPORTED_PATHS = ["ai", "profiles", "GLOSSARY.md"];
 const CODE_SECTION = /^<(code_[a-z_]+)>\n([\s\S]*?)^<\/\1>$/gm;
 const TAG_LINE = /^\s*<\/?[a-z_]+>/m;
 const MISSING_PART = "missing";
@@ -58,14 +59,18 @@ function rulesHash(texts: FileTexts): string | null {
 
 const rulesBytes = (texts: FileTexts): number => Buffer.byteLength(codeSections(texts.get(AGENT_RULES_PATH) ?? "").join("\n"));
 
+const pathsOverTime = (file: string): string[] => [file, FORMER_PATH_BY_FILE[file] ?? []].flat();
+
 function surfaceTexts(tree: string): FileTexts {
-  const presentFiles = RULES_SURFACE.filter((file) => fs.existsSync(path.join(tree, file)));
-  return new Map(presentFiles.map((file) => [file, fs.readFileSync(path.join(tree, file), "utf8")]));
+  return new Map(RULES_SURFACE.flatMap((file) => {
+    const presentPath = pathsOverTime(file).find((candidate) => fs.existsSync(path.join(tree, candidate)));
+    return presentPath === undefined ? [] : [[file, fs.readFileSync(path.join(tree, presentPath), "utf8")] as [string, string]];
+  }));
 }
 
 function surfaceTextsAt(revisions: string[]): Map<string, FileTexts> {
-  const names = revisions.flatMap((revision) => RULES_SURFACE.map((file) => ({ revision, file })));
-  const input = names.map(({ revision, file }) => `${revision}:${file}\n`).join("");
+  const names = revisions.flatMap((revision) => RULES_SURFACE.flatMap((file) => pathsOverTime(file).map((pathThen) => ({ revision, file, pathThen }))));
+  const input = names.map(({ revision, pathThen }) => `${revision}:${pathThen}\n`).join("");
   const blobs = execFileSync("git", ["cat-file", "--batch"], { cwd: git(["rev-parse", "--show-toplevel"]), input, maxBuffer: 256 * 1024 * 1024 });
   const textsByRevision = new Map(revisions.map((revision): [string, FileTexts] => [revision, new Map()]));
   let offset = 0;
@@ -74,7 +79,8 @@ function surfaceTextsAt(revisions: string[]): Map<string, FileTexts> {
     const size = blobs.toString("utf8", offset, headerEnd).match(/ blob (\d+)$/)?.[1];
     offset = headerEnd + 1;
     if (size === undefined) continue;
-    textsByRevision.get(revision)?.set(file, blobs.toString("utf8", offset, offset + Number(size)));
+    const texts = textsByRevision.get(revision);
+    if (!texts?.has(file)) texts?.set(file, blobs.toString("utf8", offset, offset + Number(size)));
     offset += Number(size) + 1;
   }
   return textsByRevision;
@@ -112,7 +118,7 @@ export function targetHash(tree: string, targets: string[]): string {
 
 export function recordedFailureCounts(targets: string[]): Map<string, number> {
   const { proposals } = readRetroLedger();
-  const isAbout = (proposalTarget: string, target: string): boolean => (target === RULES_TARGET ? RULES_SURFACE.some((file) => proposalTarget.includes(file)) : `${proposalTarget}/`.includes(`skills/${target}/`));
+  const isAbout = (proposalTarget: string, target: string): boolean => (target === RULES_TARGET ? RULES_SURFACE_IN_HISTORY.some((file) => proposalTarget.includes(file)) : `${proposalTarget}/`.includes(`skills/${target}/`));
   return new Map(targets.map((target) => [target, proposals.filter((proposal) => isAbout(proposal.target, target)).length]));
 }
 
@@ -146,7 +152,7 @@ export function rulesThatDoNotRun(tree: string): string[] {
   const sampleDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rules-sample-")));
   try {
     for (const [fileName, text] of Object.entries(LINT_SAMPLES)) fs.writeFileSync(path.join(sampleDirectory, fileName), text);
-    const { unjudged } = lintFindings({ root: sampleDirectory, files: Object.keys(LINT_SAMPLES), targets: undefined, isTypeAware: true, timeoutMs: LINT_TIMEOUT_MS, ruleSet: ruleSetIn(path.join(tree, "ai", "lint")) });
+    const { unjudged } = lintFindings({ root: sampleDirectory, files: Object.keys(LINT_SAMPLES), targets: undefined, isTypeAware: true, timeoutMs: LINT_TIMEOUT_MS, ruleSet: ruleSetIn(path.join(tree, path.dirname(OXLINT_CONFIG_PATH))) });
     return unjudged.map(({ engine, explanation }: { engine: string; explanation: string }) => `${engine} cannot run these rules: ${explanation}`);
   } finally {
     fs.rmSync(sampleDirectory, { recursive: true, force: true });
@@ -243,6 +249,6 @@ export function targetTexts(tree: string, targets: string[]): string[] {
 }
 
 export function isTargetIn(tree: string, target: string): boolean {
-  if (target === RULES_TARGET) return RULES_SURFACE.every((file) => fs.existsSync(path.join(tree, file)));
+  if (target === RULES_TARGET) return surfaceTexts(tree).size === RULES_SURFACE.length;
   return fs.existsSync(path.join(tree, SKILLS_PATH, target, "SKILL.md"));
 }

@@ -9,6 +9,7 @@ import { codeSectionsIn, rulesThatDoNotRun } from "./target.ts";
 
 const AI_DIRECTORY = path.join(import.meta.dirname, "..", "..", "..");
 const PROGRAM_DIRECTORY = path.join(AI_DIRECTORY, "..", "agent-lint");
+const CHECKER_PROGRAM_SOURCES = ["Cargo.lock", "Cargo.toml", "src", "tools/python-scopes.py"];
 const CHECKER_PATH = path.join(import.meta.dirname, "grade-workspace.mjs");
 const STANDARD_DIRECTORY = path.join(import.meta.dirname, "..", "standard");
 const CHECKER_SECONDS = 400;
@@ -38,7 +39,7 @@ function engineVersions(): string[] {
   return [...packages, ...pythonTools];
 }
 
-export const rulesCheckerSetup = (): string => [hashFiles(AI_DIRECTORY, checkerFiles()), execFileSync("bash", [path.join(PROGRAM_DIRECTORY, "source-hash.sh")], { encoding: "utf8" }).trim(), ...engineVersions()].join(" ");
+export const rulesCheckerSetup = (): string => [hashFiles(AI_DIRECTORY, checkerFiles()), hashFiles(PROGRAM_DIRECTORY, CHECKER_PROGRAM_SOURCES.flatMap((source) => filesUnder(path.join(PROGRAM_DIRECTORY, source)))), ...engineVersions()].join(" ");
 
 export const codeRulesText = (tree: string): string => `Rules for the code you write in this session:\n\n${codeSectionsIn(tree)}`;
 
@@ -57,18 +58,18 @@ export const linterLocations = (): Record<string, string> => ({
   PYTHONUSERBASE: execFileSync(pythonBin(), ["-m", "site", "--user-base"], { encoding: "utf8" }).trim(),
 });
 
-export const builtProgramPath = (): string => execFileSync("bash", [path.join(PROGRAM_DIRECTORY, "build.sh")], { encoding: "utf8" }).trim();
+export const builtProgramPath = (programDirectory: string = PROGRAM_DIRECTORY): string => execFileSync("bash", [path.join(programDirectory, "build.sh")], { encoding: "utf8" }).trim();
 
 const gradingDirectory = (bundleDirectory: string): string => path.join(bundleDirectory, "..", "grading");
 
-export function addRuleHooks(bundleDirectory: string): void {
+export function addRuleHooks(bundleDirectory: string, baseDirectory: string): void {
   const locations = Object.entries(linterLocations()).map(([name, location]) => `${name}=${JSON.stringify(location)}`).join(" ");
   const hookRunning = (scriptPath: string, timeout: number, argument = ""): { hooks: object[] } => ({ hooks: [{ type: "command", command: `${locations} node ${JSON.stringify(scriptPath)} ${argument}`.trim(), timeout }] });
   const editHook = (scriptName: string): object => ({ matcher: "Write|Edit|MultiEdit", ...hookRunning(path.join(bundleDirectory, "hooks", scriptName), 30) });
-  const programPath = builtProgramPath();
-  const checkerHook = hookRunning(CHECKER_PATH, CHECKER_SECONDS, `${JSON.stringify(gradingDirectory(bundleDirectory))} ${JSON.stringify(programPath)}`);
-  const programHook = { matcher: "Write|Edit|MultiEdit", hooks: [{ type: "command", command: `${JSON.stringify(programPath)} hook pre-edit --agent=claude`, timeout: 5 }] };
-  const hooks = { SessionStart: [checkerHook], PreToolUse: [programHook, editHook("edit-judge.mjs")], PostToolUse: [editHook("note-lint.mjs")], Stop: [checkerHook] };
+  const checkerHook = hookRunning(CHECKER_PATH, CHECKER_SECONDS, `${JSON.stringify(gradingDirectory(bundleDirectory))} ${JSON.stringify(builtProgramPath())}`);
+  const measuredProgram = path.join(baseDirectory, "agent-lint");
+  const programHooks = fs.existsSync(measuredProgram) ? [{ matcher: "Write|Edit|MultiEdit", hooks: [{ type: "command", command: `${locations} ${JSON.stringify(builtProgramPath(measuredProgram))} hook pre-edit --agent=claude`, timeout: 5 }] }] : [];
+  const hooks = { SessionStart: [checkerHook], PreToolUse: [...programHooks, editHook("edit-judge.mjs")], PostToolUse: [editHook("note-lint.mjs")], Stop: [checkerHook] };
   fs.writeFileSync(path.join(bundleDirectory, "hooks", "hooks.json"), JSON.stringify({ hooks }));
 }
 

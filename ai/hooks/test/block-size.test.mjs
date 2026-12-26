@@ -4,6 +4,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { makeOwnedRepository, runGrowthRule } from "./harness.mjs";
 
+const FUNCTION_RULE = "ERROR: function-limits";
 const ownedRepository = makeOwnedRepository("block-size-");
 after(() => fs.rmSync(ownedRepository, { recursive: true, force: true }));
 
@@ -33,15 +34,15 @@ test("a file may not grow past 500 lines, and an oversized one may shrink", () =
 });
 
 test("a function may not grow past the limit in JavaScript or Python, and an oversized one may shrink", () => {
-  assert.match(denialOf("Function-size guard", "save.ts", scriptFunction("save", 63)), /`save`[^]*\(63\)/);
-  assert.equal(denialOf("Function-size guard", "save.ts", scriptFunction("save", 60)), "");
-  assert.match(denialOf("Function-size guard", "load.ts", scriptFunction("load", 81), scriptFunction("load", 80)), /by 1 past/);
-  assert.equal(denialOf("Function-size guard", "load.ts", scriptFunction("load", 70), scriptFunction("load", 80)), "");
-  assert.match(denialOf("Function-size guard", "script.ts", `(() => {\n${statements(70, "  ")}})();\n`), /too many lines/);
-  assert.match(denialOf("Function-size guard", "job.py", `def run() -> None:\n${statements(70, "    ").replaceAll(";", "")}`), /70 > 50/);
+  assert.match(denialOf(FUNCTION_RULE, "save.ts", scriptFunction("save", 63)), /it adds 3 [^]*`save`[^]*\(63\)/);
+  assert.equal(denialOf(FUNCTION_RULE, "save.ts", scriptFunction("save", 60)), "");
+  assert.match(denialOf(FUNCTION_RULE, "load.ts", scriptFunction("load", 81), scriptFunction("load", 80)), /it adds 1 /);
+  assert.equal(denialOf(FUNCTION_RULE, "load.ts", scriptFunction("load", 70), scriptFunction("load", 80)), "");
+  assert.match(denialOf(FUNCTION_RULE, "script.ts", `(() => {\n${statements(70, "  ")}})();\n`), /too many lines/);
+  assert.match(denialOf(FUNCTION_RULE, "job.py", `def run() -> None:\n${statements(70, "    ").replaceAll(";", "")}`), /70 > 50/);
 });
 
 test("repairing a file that did not parse is not charged for the oversized function already in it", () => {
   const legacy = scriptFunction("legacy", 80);
-  assert.equal(denialOf("Function-size guard", "merged.ts", `export const limit = 1;\n${legacy}`, `<<<<<<< ours\nexport const limit = 1;\n=======\n>>>>>>> theirs\n${legacy}`), "");
+  assert.equal(denialOf(FUNCTION_RULE, "merged.ts", `export const limit = 1;\n${legacy}`, `<<<<<<< ours\nexport const limit = 1;\n=======\n>>>>>>> theirs\n${legacy}`), "");
 });

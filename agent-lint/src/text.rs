@@ -32,6 +32,10 @@ impl<'text> Lines<'text> {
         Self { text, starts: std::iter::once(0).chain(after_newlines).collect() }
     }
 
+    pub fn count(&self) -> usize {
+        self.starts.len()
+    }
+
     pub fn number_of(&self, offset: usize) -> usize {
         self.starts.partition_point(|start| *start <= offset).saturating_sub(1)
     }

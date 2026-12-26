@@ -16,7 +16,7 @@ Make every shared skill and the agent coding rules cheaper to use without making
 /improving-skills rollback <target>   undo a landed change: a commit, a skill, or all
 ```
 
-`coding-rules` goes wherever a skill's name does. It stands for the `code_` sections of `ai/AGENTS.md` and the lint rules in `ai/lint`; the hook code that applies them is off limits, as is every other rule.
+`coding-rules` goes wherever a skill's name does. It stands for the `code_` sections of `ai/AGENTS.md` and the lint rules in `agent-lint/tools`; the hook code that applies them is off limits, as is every other rule.
 
 `<skill-dir>` is the directory this file was loaded from. State, cases, and results stay in `~/.local/state/dotfiles/skill-loop/`, out of every repo: the cases hold private transcript text and the repo is public.
 
