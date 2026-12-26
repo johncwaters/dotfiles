@@ -21,6 +21,7 @@ mod risky_rust;
 mod suppressions;
 mod timers;
 mod typed_code;
+mod ui_slop;
 mod uncapped_loops;
 mod unit_tests;
 mod unproven_names;
@@ -45,6 +46,9 @@ pub const ALL: &[&Rule] = &[
     &declarations::GLOBAL_STATEMENTS,
     &button_labels::BUTTON_LABELS,
     &button_labels::GENERIC_BUTTON_LABELS,
+    &ui_slop::UI_SLOP_STYLES,
+    &ui_slop::UI_SLOP_MARKUP,
+    &ui_slop::UI_FONT_SIZES,
     &timers::TIMERS,
     &loose_types::LOOSE_TYPES,
     &non_null::NON_NULL_ASSERTIONS,
