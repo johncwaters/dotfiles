@@ -11,7 +11,7 @@ Most of an outside source duplicates what the carbon unit already runs. The job 
 
 A link or path to the source: a GitHub repo, a single skill or file, an npm package, a product site, or a local checkout. An optional focus ("only the review flow", "for glimmervoid"). A pasted list of tools, or "compare to my setup", runs `subskills/landscape.md` first.
 
-"A version of this" asks for the source's core: item 0 carries it.
+"A version of this" asks for the source's core: item 1 carries it.
 
 ## Output
 
@@ -26,15 +26,15 @@ Already have: <pieces it shares with dotfiles or glimmervoid, shipped or in flig
 Upstream caveats: <limits the source states or that its headline promise fails, or none found>.
 
 ## Worth taking, best first
-0. **Full adoption.** <What taking the source's core whole looks like here.> <Lands.> <Cost.>
-1. **<Piece>.** <What it does for the carbon unit.> Lands: <repo and path>. Touches: <callers and loaders of that path>. Probes: <what was checked, and its result>. Cost: <one file, a hook, a glimmervoid feature>.
-2. ...
+1. **Full adoption.** <What taking the source's core whole looks like here.> <Lands.> <Cost.>
+2. **<Piece>.** <What it does for the carbon unit.> Lands: <repo and path>. Touches: <callers and loaders of that path>. Probes: <what was checked, and its result>. Cost: <one file, a hook, a glimmervoid feature>.
+3. ...
 
 Blocked by a rule: <piece> (<the rule or limit>, worth taking if lifted), ...
 Dropped: <piece> (<why: duplicate of path, conflicts with an invariant, needs a setup the carbon unit lacks, never a missing language or stack>), ...
 ```
 
-The carbon unit answers by number ("drop 2, 3; keep 0 and 4"). Describe each piece by what it does for the carbon unit; an upstream file name goes in only as a pointer after that description.
+The carbon unit answers by number ("drop 2, 3; keep 1 and 4"). When rendering inside Glimmervoid Display choices, pass bare item labels without leading numbers, since choices already auto-number 1..N. Describe each piece by what it does for the carbon unit; an upstream file name goes in only as a pointer after that description.
 
 ### Rounds
 
@@ -94,7 +94,7 @@ A language or stack the target lacks is a cost, not a missing setup: such a piec
 
 ## Step 5: Probe the assumptions
 
-Run `subskills/probe.md` for each Take and Adapt. Rank by value over cost, put full adoption at 0, write the reply in the Output shape, and stop for picks.
+Run `subskills/probe.md` for each Take and Adapt. Rank by value over cost, put full adoption at 1, write the reply in the Output shape, and stop for picks.
 
 ## Step 6: Hand off the picks
 
