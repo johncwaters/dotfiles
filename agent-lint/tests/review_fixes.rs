@@ -139,6 +139,79 @@ fn button_labels_allow_item_a11y_and_plain_icon_pairs_while_refusing_state() {
 }
 
 #[test]
+fn button_labels_treat_symbol_only_visible_text_like_an_icon() {
+    let passing = [
+        (
+            "DeleteSymbol.tsx",
+            "export const Remove = ({ item, onRemove }: { item: { id: string; name: string }; onRemove: (id: string) => void }) => <button type=\"button\" onClick={() => onRemove(item.id)} aria-label={`Delete ${item.name}`}>\u{00d7}</button>;\n",
+        ),
+        ("DeleteSymbol.svelte", "<button type=\"button\" aria-label={`Delete ${item.name}`} on:click={() => onRemove(item.id)}>\u{00d7}</button>\n"),
+        ("DeleteEntity.svelte", "<button type=\"button\" aria-label={`Delete ${item.name}`} on:click={() => onRemove(item.id)}>&times;</button>\n"),
+        (
+            "CopyElementLabel.tsx",
+            "export const Copy = ({ shortcut, onCopy }: { shortcut?: string; onCopy: () => void }) => <Button type=\"button\" onClick={onCopy} label={<span>Copy</span>} title={shortcut ? `Copy (${shortcut})` : 'Copy'} />;\n",
+        ),
+    ];
+    let refused = [
+        (
+            "StarToggle.tsx",
+            "export const Star = ({ isStarred, toggle }: { isStarred: boolean; toggle: () => void }) => <button type=\"button\" onClick={toggle} aria-label={isStarred ? 'Unstar' : 'Star'}>\u{2605}</button>;\n",
+            "constant-button-labels",
+        ),
+        (
+            "CloseSymbol.tsx",
+            "export const Close = ({ isOpen, toggle }: { isOpen: boolean; toggle: () => void }) => <button type=\"button\" onClick={toggle} title={isOpen ? 'Close' : 'Open'}>\u{00d7}</button>;\n",
+            "constant-button-labels",
+        ),
+        ("StarToggle.svelte", "<button type=\"button\" aria-label={isStarred ? 'Unstar' : 'Star'} on:click={toggle}>\u{2605}</button>\n", "constant-button-labels"),
+        ("CloseEntity.svelte", "<button type=\"button\" title={isOpen ? 'Close' : 'Open'} on:click={toggle}>&times;</button>\n", "constant-button-labels"),
+        ("ZeroPaddedEntity.svelte", "<button type=\"button\" title={isOpen ? 'Close' : 'Open'} on:click={toggle}>&#00000215;</button>\n", "constant-button-labels"),
+        ("LegacyEntity.html", "<button type=\"button\" title=\"{isOpen ? 'Close' : 'Open'}\">&times</button>\n", "constant-button-labels"),
+        (
+            "CircledSymbol.tsx",
+            "export const Close = ({ isOpen, toggle }: { isOpen: boolean; toggle: () => void }) => <button type=\"button\" onClick={toggle} title={isOpen ? 'Close' : 'Open'}>\u{24e7}</button>;\n",
+            "constant-button-labels",
+        ),
+        (
+            "InfoEmoji.tsx",
+            "export const Info = ({ isOpen, toggle }: { isOpen: boolean; toggle: () => void }) => <button type=\"button\" onClick={toggle} title={isOpen ? 'Hide' : 'Show'}>\u{2139}\u{fe0f}</button>;\n",
+            "constant-button-labels",
+        ),
+    ];
+    assert_cases(&passing, &refused);
+}
+
+#[test]
+fn button_labels_refuse_escaped_and_icon_expression_symbol_buttons() {
+    let refused = [
+        (
+            "StarEscape.tsx",
+            "export const Star = ({ isStarred, toggle }: { isStarred: boolean; toggle: () => void }) => <button type=\"button\" onClick={toggle} aria-label={isStarred ? 'Unstar' : 'Star'}>{'\\u2605'}</button>;\n",
+            "constant-button-labels",
+        ),
+        ("CloseAtHtml.svelte", "<button type=\"button\" title={isOpen ? 'Close' : 'Open'} on:click={toggle}>{@html '&times;'}</button>\n", "constant-button-labels"),
+        ("StarAtRender.svelte", "<button type=\"button\" aria-label={isStarred ? 'Unstar' : 'Star'} on:click={toggle}>{@render starIcon()}</button>\n", "constant-button-labels"),
+        (
+            "StarNullComment.tsx",
+            "export const Star = ({ isStarred, toggle }: { isStarred: boolean; toggle: () => void }) => <button type=\"button\" onClick={toggle} aria-label={isStarred ? 'Unstar' : 'Star'}>{/*#__PURE__*/}{null}\u{2605}</button>;\n",
+            "constant-button-labels",
+        ),
+        (
+            "LabelIcon.tsx",
+            "export const Star = ({ isStarred, toggle }: { isStarred: boolean; toggle: () => void }) => <Button type=\"button\" onClick={toggle} label={<StarIcon />} aria-label={isStarred ? 'Unstar' : 'Star'} />;\n",
+            "constant-button-labels",
+        ),
+        (
+            "LabelEscape.tsx",
+            "export const Star = ({ isStarred, toggle }: { isStarred: boolean; toggle: () => void }) => <Button type=\"button\" onClick={toggle} label={'\\u2605'} aria-label={isStarred ? 'Unstar' : 'Star'} />;\n",
+            "constant-button-labels",
+        ),
+        ("LabelEscape.vue", "<template><Button type=\"button\" :label=\"'\\u00d7'\" :aria-label=\"isOpen ? 'Close' : 'Open'\" /></template>\n", "constant-button-labels"),
+    ];
+    assert_cases(&[], &refused);
+}
+
+#[test]
 fn endless_loops_and_ui_slop_handle_destructuring_nested_css_and_font_sizes() {
     let passing = [
         (

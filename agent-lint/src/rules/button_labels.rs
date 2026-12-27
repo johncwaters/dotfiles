@@ -4,6 +4,7 @@ mod dart;
 pub(crate) mod markup_tags;
 mod syntax_tags;
 mod template_branches;
+mod visible_text;
 
 use crate::file_kind::FileKinds;
 use crate::language::Language::{Astro, Dart, Markup, QuotedMarkup, Tsx, TypeScript};

@@ -1,5 +1,6 @@
 use super::attributes::attributes_in;
 use super::template_branches::{has_stateful_child_branch, has_stateful_svelte_if};
+use super::visible_text::{has_constant_text_beside_ternary, has_rendered_word_text, visible_attr_has_word_text};
 use crate::pattern::Pattern;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -204,30 +205,12 @@ fn has_state_lookup(label: &str, render_params: &HashSet<&str>) -> bool {
     })
 }
 
-fn has_constant_text_beside_ternary(label: &str) -> bool {
-    let without_ternaries = CHOSEN_TEXT.removed_from(label);
-    let mut brace_depth = 0_usize;
-    for byte in without_ternaries.bytes() {
-        if byte == b'{' {
-            brace_depth += 1;
-            continue;
-        }
-        if byte == b'}' {
-            brace_depth = brace_depth.saturating_sub(1);
-            continue;
-        }
-        if brace_depth == 0 && !byte.is_ascii_whitespace() {
-            return true;
-        }
-    }
-    false
-}
-
 fn has_chosen_text(label: &str, stateful_vars: &HashSet<&str>, allows_icon_pair: bool) -> bool {
+    let mut constant_text = None;
     CHOSEN_TEXT.captures_in(label).into_iter().any(|found| {
         let (condition, then_branch, else_branch) = (found.group(1).trim(), found.group(2).trim(), found.group(3).trim());
         let is_safe_default = condition == then_branch && is_safe_fallback(condition, "||", else_branch, stateful_vars);
-        let is_icon_pair = allows_icon_pair && then_branch.is_empty() && else_branch.is_empty() && has_constant_text_beside_ternary(label);
+        let is_icon_pair = allows_icon_pair && then_branch.is_empty() && else_branch.is_empty() && *constant_text.get_or_insert_with(|| has_constant_text_beside_ternary(label));
         !is_safe_default && !is_icon_pair
     })
 }
@@ -259,10 +242,10 @@ impl Button {
         let is_a11y_attr = |name: &str| A11Y_LABEL_ATTRIBUTES.iter().any(|attr| name.eq_ignore_ascii_case(attr));
         let label = attributes.iter().filter(|attribute| is_visible_attr(attribute.name)).map(formatted_attribute_label).collect();
         let a11y_label = attributes.iter().filter(|attribute| is_a11y_attr(attribute.name)).map(formatted_attribute_label).collect();
-        let has_non_empty_visible_attr = attributes.iter().filter(|attribute| is_visible_attr(attribute.name)).any(|attribute| {
-            let trimmed = attribute.value.trim();
-            strip_quotes(trimmed).map_or(!trimmed.is_empty(), |inner| !inner.is_empty())
-        });
+        let has_non_empty_visible_attr = attributes
+            .iter()
+            .filter(|attribute| is_visible_attr(attribute.name))
+            .any(|attribute| visible_attr_has_word_text(is_vue_binding(attribute.name), attribute.value, strip_quotes(attribute.value)));
         let attribute_labels = attributes
             .iter()
             .filter(|attribute| is_visible_attr(attribute.name) || is_named_attr(attribute.name, "aria-label"))
@@ -289,7 +272,7 @@ impl Button {
         if has_progress_label(&self.a11y_label) || has_embedded_progress_literal(&self.a11y_label) || COUNT.matches(&self.a11y_label) || SPINNER_VALUE.matches(&self.a11y_label) {
             return true;
         }
-        if self.has_non_empty_visible_attr || !self.inner_text.trim().is_empty() {
+        if self.has_non_empty_visible_attr || has_rendered_word_text(&self.inner_text) {
             return false;
         }
         uses_stateful_binding(&self.a11y_label, stateful_vars)
