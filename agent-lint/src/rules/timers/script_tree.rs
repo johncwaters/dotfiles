@@ -1,6 +1,7 @@
 use super::calls::is_refused_timer;
 use super::clock_loops::clock_loops_in;
 use super::lengths::is_fixed_length;
+use super::other_trees::compact_duration_text;
 use super::script_imports::renamed_timers_in;
 use super::syntax::syntax_of;
 use crate::call_target::script::ScriptTargets;
@@ -115,19 +116,14 @@ fn collect_object_constants(owner_name: &str, object: Place<'_>, bindings: &Hash
     }
 }
 
-fn enclosing_binding_scope(declarator: Place<'_>) -> Range<usize> {
-    let is_var = declarator.parent().is_some_and(|parent| parent.kind() == "variable_declaration");
-    let mut current = declarator.parent();
-    while let Some(node) = current {
-        let is_function_scope =
-            matches!(node.kind(), "program" | "function_declaration" | "generator_function_declaration" | "function_expression" | "generator_function" | "arrow_function" | "method_definition");
-        let is_block_scope = matches!(node.kind(), "program" | "statement_block" | "for_statement" | "for_in_statement" | "switch_body");
-        if (is_var && is_function_scope) || (!is_var && is_block_scope) {
-            return node.range();
-        }
-        current = node.parent();
-    }
-    declarator.range()
+const MAX_DURATION_TEXT_BYTES: usize = 512;
+
+fn is_function_scope_kind(kind: &str) -> bool {
+    matches!(kind, "program" | "function_declaration" | "generator_function_declaration" | "function_expression" | "generator_function" | "arrow_function" | "method_definition")
+}
+
+fn is_block_scope_kind(kind: &str) -> bool {
+    matches!(kind, "program" | "statement_block" | "for_statement" | "for_in_statement" | "switch_body")
 }
 
 fn pattern_identifiers(pattern: Place<'_>) -> Vec<String> {
@@ -161,7 +157,7 @@ fn script_mutation_at(place: Place<'_>) -> Option<(String, usize)> {
         "augmented_assignment_expression" => {
             let (left, right) = (place.field("left").filter(|node| node.kind() == "identifier")?, place.field("right")?);
             let op = place.operator().unwrap_or_default();
-            (!super::other_trees::is_noop_aug_assign(op, right.text())).then(|| (left.text().to_owned(), place.start()))
+            (right.text().len() > MAX_DURATION_TEXT_BYTES || !super::other_trees::is_noop_aug_assign(op, right.text())).then(|| (left.text().to_owned(), place.start()))
         }
         "update_expression" => place.field("argument").filter(|node| node.kind() == "identifier").map(|arg| (arg.text().to_owned(), place.start())),
         "assignment_expression" => {
@@ -188,7 +184,7 @@ fn invalidate_script_binding(bindings: &mut HashMap<String, Vec<ScopedConstant>>
     }
 }
 
-fn record_declarator_constant(place: Place<'_>, bindings: &mut HashMap<String, Vec<ScopedConstant>>, members: &mut HashSet<String>) {
+fn record_declarator_constant(place: Place<'_>, scope: Range<usize>, bindings: &mut HashMap<String, Vec<ScopedConstant>>, members: &mut HashSet<String>) {
     let (Some(pattern), Some(value)) = (place.field("name"), place.field("value")) else {
         return;
     };
@@ -199,31 +195,43 @@ fn record_declarator_constant(place: Place<'_>, bindings: &mut HashMap<String, V
     if inner.kind() == "object" {
         collect_object_constants(pattern.text(), inner, bindings, place.start(), members);
     }
-    let is_constant = is_constant_duration_expression(inner, bindings, place.start());
-    push_scoped_constant(bindings, enclosing_binding_scope(place), pattern.text().to_owned(), is_constant);
+    let is_constant = compact_duration_text(inner).is_some() && is_constant_duration_expression(inner, bindings, place.start());
+    push_scoped_constant(bindings, scope, pattern.text().to_owned(), is_constant);
 }
 
 fn collect_constants(tree: &SyntaxTree) -> ScriptConstants {
     let mut bindings: HashMap<String, Vec<ScopedConstant>> = HashMap::new();
     let mut member_constants = HashSet::new();
     let mut invalidations: Vec<(String, usize)> = Vec::new();
+    let mut function_scopes: Vec<Range<usize>> = Vec::new();
+    let mut block_scopes: Vec<Range<usize>> = Vec::new();
     for place in tree.places() {
+        while function_scopes.pop_if(|scope| scope.end <= place.start()).is_some() {}
+        while block_scopes.pop_if(|scope| scope.end <= place.start()).is_some() {}
         if let Some(mutation) = script_mutation_at(place) {
             invalidations.push(mutation);
             continue;
         }
         if place.kind() == "variable_declarator" {
-            record_declarator_constant(place, &mut bindings, &mut member_constants);
+            let is_var = place.parent().is_some_and(|parent| parent.kind() == "variable_declaration");
+            let scope = if is_var { function_scopes.last() } else { block_scopes.last() }.cloned().unwrap_or_else(|| place.range());
+            record_declarator_constant(place, scope, &mut bindings, &mut member_constants);
         }
         if place.kind() == "assignment_expression"
             && let (Some(left), Some(right)) = (place.field("left").filter(|node| node.kind() == "identifier"), place.field("right"))
-            && !super::other_trees::is_noop_self_assign(left.text(), right.text())
-            && !is_constant_duration_expression(right, &bindings, place.start())
+            && (right.text().len() > MAX_DURATION_TEXT_BYTES
+                || (!super::other_trees::is_noop_self_assign(left.text(), right.text()) && !is_constant_duration_expression(right, &bindings, place.start())))
         {
             invalidations.push((left.text().to_owned(), place.start()));
         }
         if matches!(place.kind(), "function_declaration" | "generator_function_declaration" | "function_expression" | "generator_function" | "arrow_function" | "method_definition") {
             collect_function_params(place, &mut bindings);
+        }
+        if is_function_scope_kind(place.kind()) {
+            function_scopes.push(place.range());
+        }
+        if is_block_scope_kind(place.kind()) {
+            block_scopes.push(place.range());
         }
     }
     for (name, offset) in invalidations {
@@ -276,7 +284,10 @@ impl ScriptConstants {
         if matches!(unwrapped.kind(), "string" | "template_string") || Self::is_zero_expression(unwrapped) {
             return false;
         }
-        let text = expression.text().trim();
+        let Some(compacted) = compact_duration_text(expression) else {
+            return false;
+        };
+        let text = compacted.trim();
         if text.is_empty() {
             return false;
         }
@@ -356,7 +367,8 @@ fn refuses_script_call(call: &ResolvedCall<'_>, kind: ScriptTimerKind, constants
             }
             let callee_end = call.call.field("function").map_or(call.call_start, |callee| callee.range().end);
             let open_paren = code[callee_end..].find('(').map_or(callee_end, |offset| callee_end + offset + 1);
-            let active_names = constants.names_in_text_at(call.call.text(), call.call_start);
+            let delay_text = arguments.get(1).copied().map_or("", Place::text);
+            let active_names = if delay_text.len() <= MAX_DURATION_TEXT_BYTES { constants.names_in_text_at(delay_text, call.call_start) } else { HashSet::new() };
             is_refused_timer(code, &(call.call_start..open_paren), &active_names)
         }
         ScriptTimerKind::AwaitedSleep => {
@@ -390,25 +402,32 @@ fn is_unsignallable_script_call(call: Place<'_>, constants: &ScriptConstants, ti
     let Some(callee) = call.field("function") else {
         return false;
     };
-    let callee_text = callee.text();
-    let arguments: Vec<Place> = call.field("arguments").map(|list| list.children().filter(|child| child.is_named()).collect()).unwrap_or_default();
-    if callee_text.ends_with("Atomics.wait") && arguments.len() >= 4 {
-        let first = arguments[0].text();
-        let is_private_buffer = first.contains("SharedArrayBuffer(") || local_buffers.contains(first.trim());
-        return is_private_buffer && constants.is_fixed_argument(arguments[3], call.start());
+    let property = (callee.kind() == "member_expression").then(|| callee.field("property").map(Place::text)).flatten();
+    let is_atomics = property == Some("wait") && callee.field("object").is_some_and(|object| object.text() == "Atomics" || object.field("property").map(Place::text) == Some("Atomics"));
+    if is_atomics {
+        let arguments: Vec<Place> = call.field("arguments").map(|list| list.children().filter(|child| child.is_named()).collect()).unwrap_or_default();
+        let is_private_buffer =
+            arguments.first().is_some_and(|arg| arg.range().len() <= MAX_DURATION_TEXT_BYTES && (arg.text().contains("SharedArrayBuffer(") || local_buffers.contains(arg.text().trim())));
+        return arguments.len() >= 4 && is_private_buffer && constants.is_fixed_argument(arguments[3], call.start());
     }
-    let is_abort_wait = callee_text == "once" || callee_text.ends_with(".once") || callee_text.ends_with(".addEventListener");
-    if !is_abort_wait {
+    if !(callee.kind() == "identifier" && callee.text() == "once") && !matches!(property, Some("once" | "addEventListener")) {
         return false;
     }
-    let has_timeout_signal = arguments.first().is_some_and(|argument| argument.text().contains("AbortSignal.timeout(") || timeout_signals.contains_key(argument.text().trim()))
-        || callee_text.contains("AbortSignal.timeout(")
-        || timeout_signals.keys().any(|signal_name| callee_text.starts_with(&format!("{signal_name}.")));
-    let watches_abort = arguments.iter().any(|argument| matches!(argument.text().trim(), "'abort'" | "\"abort\""));
-    has_timeout_signal && watches_abort
+    let arguments: Vec<Place> = call.field("arguments").map(|list| list.children().filter(|child| child.is_named()).collect()).unwrap_or_default();
+    if !arguments.iter().any(|argument| argument.range().len() <= 16 && matches!(argument.text().trim(), "'abort'" | "\"abort\"")) {
+        return false;
+    }
+    let callee_text = callee.text();
+    let is_callee_signal =
+        callee_text.len() <= MAX_DURATION_TEXT_BYTES && (callee_text.contains("AbortSignal.timeout(") || timeout_signals.keys().any(|signal| callee_text.starts_with(&format!("{signal}."))));
+    is_callee_signal
+        || arguments.first().is_some_and(|arg| arg.range().len() <= MAX_DURATION_TEXT_BYTES && (arg.text().contains("AbortSignal.timeout(") || timeout_signals.contains_key(arg.text().trim())))
 }
 
 fn unsignallable_script_timeouts(tree: &SyntaxTree, constants: &ScriptConstants) -> Vec<usize> {
+    if !tree.text.contains("AbortSignal.timeout") && !tree.text.contains("SharedArrayBuffer") {
+        return Vec::new();
+    }
     let mut offsets = Vec::new();
     let mut timeout_signals: HashMap<String, usize> = HashMap::new();
     let mut local_buffers: HashSet<String> = HashSet::new();

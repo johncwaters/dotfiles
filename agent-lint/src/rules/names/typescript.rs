@@ -1,7 +1,8 @@
 use super::binding::{Binding, Holds};
-use super::number::is_plain_number;
+use super::number::{is_plain_number, is_zero_literal};
+use super::words;
 use crate::source::syntax::{Place, SyntaxTree};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const SCRIPT_NAMES: [&str; 3] = ["identifier", "property_identifier", "private_property_identifier"];
 
@@ -68,10 +69,12 @@ fn is_counting(declaration: Place) -> bool {
 fn declared<'source>(name: Place<'source>, declarator: Place<'source>) -> Option<Binding<'source>> {
     let declaration = declarator.parent()?;
     let is_exported = declaration.parent().is_some_and(|parent| parent.kind() == "export_statement");
+    let is_const = declaration.first_child().is_some_and(|keyword| keyword.kind() == "const");
     let is_a_truth_literal = declarator.field("value").is_some_and(|value| TRUTH_LITERALS.contains(&value.kind()));
+    let is_const_zero = is_const && declarator.field("value").is_some_and(|value| is_zero_literal(value.text()));
     let holds = match held_by(declarator) {
         Holds::Truth if is_exported && is_a_truth_literal => Holds::Anything,
-        Holds::Number if is_exported && NAMES_A_FRAMEWORK_READS.contains(&name.text()) => Holds::Anything,
+        Holds::Number if is_const_zero || (is_exported && NAMES_A_FRAMEWORK_READS.contains(&name.text())) => Holds::Anything,
         written => written,
     };
     Some(Binding::of(name.text()).holding(holds).counting(is_counting(declaration)))
@@ -142,7 +145,35 @@ fn is_public_constructor_property(parameter: Place<'_>, owner: Place<'_>, import
     owner.parent().and_then(Place::parent).is_some_and(|class_node| imported_classes.contains(&class_node.start()))
 }
 
-fn taken<'source>(name: Place<'source>, parameter: Place<'source>, imported_classes: &HashSet<usize>) -> Option<Binding<'source>> {
+fn function_name_of(owner: Place<'_>) -> Option<&str> {
+    if let Some(name) = owner.field("name") {
+        return Some(name.text());
+    }
+    if owner.kind() == "arrow_function"
+        && let Some(declarator) = owner.parent().filter(|node| node.kind() == "variable_declarator")
+    {
+        return declarator.field("name").filter(|node| node.kind() == "identifier").map(Place::text);
+    }
+    None
+}
+
+fn is_data_bool_param(name: Place<'_>, parameter: Place<'_>, owner: Place<'_>, holds: Holds, bool_param_counts: &mut HashMap<usize, usize>) -> bool {
+    if holds != Holds::Truth || parameter.kind() != "required_parameter" {
+        return false;
+    }
+    let Some(parameters) = parameter.parent() else {
+        return false;
+    };
+    let Some(function_name) = function_name_of(owner) else {
+        return false;
+    };
+    let bool_count = *bool_param_counts
+        .entry(parameters.id())
+        .or_insert_with(|| parameters.children().filter(|child| matches!(child.kind(), "required_parameter" | "optional_parameter") && held_by(*child) == Holds::Truth).take(2).count());
+    words::is_bool_data_parameter(function_name, name.text(), bool_count)
+}
+
+fn taken<'source>(name: Place<'source>, parameter: Place<'source>, imported_classes: &HashSet<usize>, bool_param_counts: &mut HashMap<usize, usize>) -> Option<Binding<'source>> {
     let parameters = parameter.parent()?;
     let owner = parameters.parent()?;
     let is_alone = parameters.children().filter(|child| child.is_named()).nth(1).is_none();
@@ -150,7 +181,8 @@ fn taken<'source>(name: Place<'source>, parameter: Place<'source>, imported_clas
         return None;
     }
     let holds = if TYPES_THAT_DICTATE.contains(&owner.kind()) { Holds::Anything } else { held_by(parameter) };
-    Some(Binding::of(name.text()).holding(holds))
+    let is_data_bool = is_data_bool_param(name, parameter, owner, holds, bool_param_counts);
+    Some(Binding::of(name.text()).holding(holds).with_data_bool(is_data_bool))
 }
 
 fn walked<'source>(name: Place<'source>, for_loop: Place<'source>) -> Option<Binding<'source>> {
@@ -172,7 +204,9 @@ fn member<'source>(name: Place<'source>, holder: Place<'source>, imported_classe
     if !is_private_member(name, holder) && class_node.is_some_and(|owner| imported_classes.contains(&owner.start())) {
         return None;
     }
-    let holds = if holder.kind() == "public_field_definition" && !has_a_base_class(holder) { held_by(holder) } else { Holds::Anything };
+    let is_readonly_zero =
+        holder.kind() == "public_field_definition" && holder.children().any(|part| part.kind() == "readonly") && holder.field("value").is_some_and(|value| is_zero_literal(value.text()));
+    let holds = if holder.kind() == "public_field_definition" && !has_a_base_class(holder) && !is_readonly_zero { held_by(holder) } else { Holds::Anything };
     Some(Binding::of(name.text()).holding(holds))
 }
 
@@ -217,15 +251,49 @@ fn assigned_truth<'source>(name: Place<'source>, holder: Place<'source>) -> Opti
     (holds == Holds::Truth).then(|| Binding::of(name.text()).holding(holds))
 }
 
-fn binding_at<'source>(name: Place<'source>, imported_classes: &HashSet<usize>) -> Option<Binding<'source>> {
+fn coordinate_container_of(name: Place<'_>) -> Option<usize> {
+    let holder = name.parent()?;
+    match holder.kind() {
+        "variable_declarator" if name.is_field("name") => {
+            let declaration = holder.parent()?;
+            let outer = declaration.parent()?;
+            if outer.kind() == "export_statement" { outer.parent().map(Place::id) } else { Some(outer.id()) }
+        }
+        "required_parameter" | "optional_parameter" if name.is_field("pattern") => holder.parent().map(Place::id),
+        "public_field_definition" if name.is_field("name") => holder.parent().map(Place::id),
+        "array_pattern" if is_in_binding_pattern(holder) => Some(holder.id()),
+        _ => None,
+    }
+}
+
+fn collect_coordinate_containers(tree: &SyntaxTree<'_>) -> HashSet<usize> {
+    let mut masks: HashMap<usize, u8> = HashMap::new();
+    for place in tree.places() {
+        if !SCRIPT_NAMES.contains(&place.kind()) {
+            continue;
+        }
+        let bit = match place.text() {
+            "x" => 1,
+            "y" => 2,
+            _ => continue,
+        };
+        if let Some(container) = coordinate_container_of(place) {
+            *masks.entry(container).or_default() |= bit;
+        }
+    }
+    masks.into_iter().filter(|(_, mask)| *mask == 3).map(|(container, _)| container).collect()
+}
+
+fn binding_at<'source>(name: Place<'source>, imported_classes: &HashSet<usize>, coordinate_containers: &HashSet<usize>, bool_param_counts: &mut HashMap<usize, usize>) -> Option<Binding<'source>> {
     let holder = name.parent()?;
     let named = Binding::of(name.text());
-    match holder.kind() {
+    let is_coordinate = matches!(name.text(), "x" | "y" | "z") && coordinate_container_of(name).is_some_and(|container| coordinate_containers.contains(&container));
+    let binding = match holder.kind() {
         "variable_declarator" if name.is_field("name") => declared(name, holder),
-        "required_parameter" | "optional_parameter" if name.is_field("pattern") => taken(name, holder, imported_classes),
+        "required_parameter" | "optional_parameter" if name.is_field("pattern") => taken(name, holder, imported_classes, bool_param_counts),
         "rest_pattern" => {
             if let Some(parameter) = holder.parent().filter(|parent| parent.kind() == "required_parameter") {
-                return taken(name, parameter, imported_classes);
+                return taken(name, parameter, imported_classes, bool_param_counts);
             }
             is_in_binding_pattern(holder).then_some(named)
         }
@@ -242,11 +310,17 @@ fn binding_at<'source>(name: Place<'source>, imported_classes: &HashSet<usize>) 
         "method_definition" | "public_field_definition" if name.is_field("name") => member(name, holder, imported_classes),
         kind if NAMED_FUNCTIONS.contains(&kind) && name.is_field("name") => Some(named),
         _ => None,
-    }
+    };
+    binding.map(|known| known.with_coordinate(is_coordinate))
 }
 
 pub fn offsets_in<'tree>(tree: &'tree SyntaxTree<'tree>, is_refused: fn(&Binding<'tree>) -> bool) -> Vec<usize> {
     let imported_names = collect_imported_names(tree);
     let imported_classes = collect_imported_interface_classes(tree, &imported_names);
-    tree.places().filter(|place| SCRIPT_NAMES.contains(&place.kind()) && binding_at(*place, &imported_classes).is_some_and(|known| is_refused(&known))).map(Place::start).collect()
+    let coordinate_containers = collect_coordinate_containers(tree);
+    let mut bool_param_counts = HashMap::new();
+    tree.places()
+        .filter(|place| SCRIPT_NAMES.contains(&place.kind()) && binding_at(*place, &imported_classes, &coordinate_containers, &mut bool_param_counts).is_some_and(|known| is_refused(&known)))
+        .map(Place::start)
+        .collect()
 }

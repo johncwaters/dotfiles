@@ -1,6 +1,7 @@
+use super::assertions;
+
 const VAGUE_NAMES: &[&str] = &["data", "tmp", "temp", "info", "result", "res", "val", "obj"];
 const ABBREVIATIONS: &[&str] = &["cnt", "idx", "btn", "msg", "err", "ctx", "cfg", "num", "arr", "fn", "cb", "req", "opts", "prev", "curr", "cur", "evt", "el", "elem", "tok", "impl", "mgr"];
-const ASSERTION_WORDS: &[&str] = &["is", "are", "was", "were", "has", "have", "had", "can", "could", "should", "will", "would", "does", "did", "do", "must", "carries", "exists"];
 const DURATION_WORDS: &[&str] = &["timeout", "delay", "duration", "interval", "ttl", "elapsed", "latency", "cooldown", "debounce"];
 const UNIT_WORDS: &[&str] = &[
     "ms",
@@ -29,7 +30,6 @@ const UNIT_WORDS: &[&str] = &[
 ];
 const CODE_WORDS: &[&str] = &["error", "errno", "exit"];
 const HTTP_STATUS_DIGITS: usize = 3;
-const MIN_VERB_LETTERS: usize = 4;
 
 fn words_of(name: &str) -> Vec<String> {
     let mut words = vec![String::new()];
@@ -49,10 +49,6 @@ fn words_of(name: &str) -> Vec<String> {
     words
 }
 
-fn is_third_person_verb(word: &str) -> bool {
-    word.len() >= MIN_VERB_LETTERS && word.ends_with('s') && !word.ends_with("ss")
-}
-
 pub fn is_vague(name: &str) -> bool {
     VAGUE_NAMES.contains(&name) || words_of(name).iter().any(|word| ABBREVIATIONS.contains(&word.as_str()))
 }
@@ -62,8 +58,11 @@ pub fn is_single_letter(name: &str) -> bool {
 }
 
 pub fn asserts(name: &str) -> bool {
-    let words = words_of(name);
-    words.first().is_some_and(|word| is_third_person_verb(word)) || words.iter().any(|word| ASSERTION_WORDS.contains(&word.as_str()))
+    assertions::asserts_words(&words_of(name))
+}
+
+pub fn is_bool_data_parameter(function_name: &str, parameter_name: &str, bool_param_count: usize) -> bool {
+    assertions::is_bool_data_param(&words_of(function_name), &words_of(parameter_name), bool_param_count)
 }
 
 fn is_a_numbered_code(name: &str) -> bool {

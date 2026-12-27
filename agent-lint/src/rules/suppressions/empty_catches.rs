@@ -240,6 +240,212 @@ fn is_noop_rust_body(body: Place<'_>) -> bool {
     false
 }
 
+fn unwrap_pattern_modifiers(mut pattern: Place<'_>) -> Place<'_> {
+    for _ in 0..8 {
+        if matches!(pattern.kind(), "mut_pattern" | "ref_pattern" | "reference_pattern") {
+            let Some(inner) = pattern.children().find(|child| child.is_named() || child.kind() == "_") else {
+                break;
+            };
+            pattern = inner;
+            continue;
+        }
+        if pattern.kind() == "captured_pattern" {
+            let Some(inner) = pattern.children().filter(|child| child.is_named() || child.kind() == "_").nth(1) else {
+                break;
+            };
+            pattern = inner;
+            continue;
+        }
+        break;
+    }
+    pattern
+}
+
+fn is_enum_variant_type(type_text: &str) -> bool {
+    let mut segments = type_text.trim().rsplit("::");
+    let Some(variant) = segments.next() else {
+        return false;
+    };
+    let Some(owner) = segments.next() else {
+        return false;
+    };
+    variant.starts_with(|ch: char| ch.is_ascii_uppercase()) && owner.starts_with(|ch: char| ch.is_ascii_uppercase())
+}
+
+fn is_leaf_catchall(pattern: Place<'_>) -> bool {
+    let current = unwrap_pattern_modifiers(pattern);
+    match current.kind() {
+        "_" | "wildcard_pattern" | "remaining_field_pattern" => true,
+        "identifier" => current.text().starts_with(|ch: char| ch == '_' || ch.is_ascii_lowercase()),
+        _ => false,
+    }
+}
+
+fn is_catchall_struct_pattern(struct_pat: Place<'_>) -> bool {
+    if struct_pat.field("type").is_some_and(|node| is_enum_variant_type(node.text())) {
+        return false;
+    }
+    let fields: Vec<Place<'_>> = struct_pat.children().filter(|child| child.kind() == "field_pattern").collect();
+    fields.iter().all(|field| field.field("pattern").is_none_or(is_leaf_catchall))
+}
+
+fn is_catchall_pattern(pattern: Place<'_>) -> bool {
+    let mut pending = vec![pattern];
+    for _ in 0..64 {
+        let Some(node) = pending.pop() else {
+            return false;
+        };
+        let current = unwrap_pattern_modifiers(node);
+        if is_leaf_catchall(current) {
+            return true;
+        }
+        if current.kind() == "or_pattern" {
+            pending.extend(current.children().filter(|child| child.is_named() || child.kind() == "_"));
+            continue;
+        }
+        if current.kind() == "struct_pattern" && is_catchall_struct_pattern(current) {
+            return true;
+        }
+    }
+    false
+}
+
+fn top_level_or_branches<'tree>(match_pattern: Place<'tree>) -> Vec<Place<'tree>> {
+    let mut branches = Vec::new();
+    let Some(root) = match_pattern.children().find(|child| child.is_named() || child.kind() == "_") else {
+        return branches;
+    };
+    let mut pending = vec![root];
+    for _ in 0..32 {
+        let Some(current) = pending.pop() else {
+            break;
+        };
+        if current.kind() == "or_pattern" {
+            pending.extend(current.children().filter(|child| child.is_named() || child.kind() == "_"));
+            continue;
+        }
+        branches.push(current);
+    }
+    branches
+}
+
+fn bound_error_identifiers<'tree>(error_pattern: Place<'tree>) -> Vec<&'tree str> {
+    let mut names = Vec::new();
+    for (seen, node) in error_pattern.within().enumerate() {
+        if seen >= 64 {
+            break;
+        }
+        if node.kind() == "identifier" && !node.is_field("type") && node.text() != "_" && node.text().starts_with(|ch: char| ch == '_' || ch.is_ascii_lowercase()) {
+            names.push(node.text());
+        }
+    }
+    names
+}
+
+fn guard_uses_any_binding(condition: Place<'_>, bound_names: &[&str]) -> bool {
+    if bound_names.is_empty() {
+        return false;
+    }
+    for (seen, node) in condition.within().enumerate() {
+        if seen >= 128 {
+            return false;
+        }
+        if node.kind() == "identifier" && bound_names.contains(&node.text()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_specific_error_pattern(pattern: Place<'_>) -> bool {
+    let branches = top_level_or_branches(pattern);
+    if branches.is_empty() {
+        return false;
+    }
+    let mut has_catchall_branch = false;
+    let mut bound_names = Vec::new();
+    for branch in branches {
+        let unwrapped = unwrap_pattern_modifiers(branch);
+        if unwrapped.kind() != "tuple_struct_pattern" || !unwrapped.field("type").is_some_and(|kind| kind.text() == "Err" || kind.text().ends_with("::Err")) {
+            return false;
+        }
+        let args: Vec<Place<'_>> = unwrapped.children().filter(|child| (child.is_named() || child.kind() == "_") && !child.is_field("type")).collect();
+        if args.is_empty() || args.iter().any(|arg| is_catchall_pattern(*arg)) {
+            has_catchall_branch = true;
+            bound_names.extend(bound_error_identifiers(unwrapped));
+        }
+    }
+    if !has_catchall_branch {
+        return true;
+    }
+    pattern.field("condition").is_some_and(|cond| guard_uses_any_binding(cond, &bound_names))
+}
+
+fn is_discard_let(statement: Place<'_>) -> bool {
+    statement.kind() == "let_declaration" && statement.field("pattern").is_some_and(|pat| pat.text().trim() == "_")
+}
+
+fn is_swallowing_ok_body(body: Place<'_>) -> bool {
+    let mut current = body;
+    for _ in 0..8 {
+        if current.kind() == "block" {
+            let active: Vec<Place<'_>> = current.children().filter(|child| child.is_named() && !matches!(child.kind(), "line_comment" | "block_comment") && !is_discard_let(*child)).collect();
+            if active.is_empty() {
+                return true;
+            }
+            if active.len() != 1 {
+                return false;
+            }
+            current = active[0];
+            continue;
+        }
+        if matches!(current.kind(), "expression_statement" | "return_expression" | "parenthesized_expression") {
+            let Some(inner) = current.children().find(|child| child.is_named()) else {
+                return true;
+            };
+            current = inner;
+            continue;
+        }
+        break;
+    }
+    match current.kind() {
+        "unit_expression" => true,
+        "identifier" => current.text() == "None",
+        "scoped_identifier" => current.text().ends_with("::None"),
+        "call_expression" => current.field("function").is_some_and(|func| func.text() == "Ok" || func.text().ends_with("::Ok")),
+        _ => false,
+    }
+}
+
+fn arm_handles_remaining_errors(arm: Place<'_>) -> bool {
+    let Some(pattern) = arm.field("pattern") else {
+        return false;
+    };
+    let Some(value) = arm.field("value") else {
+        return false;
+    };
+    if pattern.field("condition").is_some() || is_noop_rust_body(value) || is_swallowing_ok_body(value) {
+        return false;
+    }
+    if pattern.text().contains("Err(") {
+        return true;
+    }
+    pattern.children().find(|child| child.is_named() || child.kind() == "_").is_some_and(is_catchall_pattern)
+}
+
+fn collect_noop_match_arms(match_block: Place<'_>, offsets: &mut Vec<usize>) {
+    let arms: Vec<Place<'_>> = match_block.children().filter(|child| child.kind() == "match_arm").collect();
+    let last_fallback_start = arms.iter().rev().find(|arm| arm_handles_remaining_errors(**arm)).map(|arm| arm.start());
+    for arm in arms {
+        if let Some(pattern) = arm.field("pattern").filter(|pat| pat.text().contains("Err("))
+            && arm.field("value").is_some_and(is_noop_rust_body)
+            && !(last_fallback_start.is_some_and(|fallback| arm.start() < fallback) && is_specific_error_pattern(pattern))
+        {
+            offsets.push(arm.start());
+        }
+    }
+}
+
 pub fn noop_handlers_in_rust(tree: &SyntaxTree) -> Vec<usize> {
     let mut offsets = Vec::new();
     for place in tree.places() {
@@ -249,8 +455,8 @@ pub fn noop_handlers_in_rust(tree: &SyntaxTree) -> Vec<usize> {
         {
             offsets.push(place.start());
         }
-        if place.kind() == "match_arm" && place.field("pattern").is_some_and(|pattern| pattern.text().contains("Err(")) && place.field("value").is_some_and(is_noop_rust_body) {
-            offsets.push(place.start());
+        if place.kind() == "match_block" {
+            collect_noop_match_arms(place, &mut offsets);
         }
         if place.kind() == "call_expression"
             && let Some(callee) = place.field("function").filter(|node| node.kind() == "field_expression")

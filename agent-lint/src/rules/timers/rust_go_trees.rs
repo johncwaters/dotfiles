@@ -1,6 +1,7 @@
 use super::clock_loops::clock_loops_in;
+use super::go_select::{bounding_timer_offsets_in, is_in_any_range, synctest_ranges_in};
 use super::lengths::{constant_names_in, has_duration_literal, has_go_duration_unit, is_fixed_length};
-use super::other_trees::{ZERO_VALUE, invalidate_innermost_scope, is_nonzero_literal, is_noop_aug_assign, is_noop_self_assign};
+use super::other_trees::{ZERO_VALUE, compact_duration_text, invalidate_innermost_scope, is_nonzero_literal, is_noop_aug_assign, is_noop_self_assign};
 use super::renamed_names::renamed_names_in;
 use super::syntax::syntax_of;
 use crate::call_target::rust::RustTargets;
@@ -21,17 +22,6 @@ fn rust_binding_identifier(pattern: Place<'_>) -> Option<&str> {
         return Some(pattern.text());
     }
     (pattern.kind() == "mut_pattern").then(|| pattern.children().find(|child| child.kind() == "identifier").map(Place::text)).flatten()
-}
-
-fn enclosing_scope_of(place: Place<'_>, scope_kinds: &[&str]) -> Range<usize> {
-    let mut current = place.parent();
-    while let Some(node) = current {
-        if scope_kinds.contains(&node.kind()) {
-            return node.range();
-        }
-        current = node.parent();
-    }
-    place.range()
 }
 
 fn text_mentions_ident(text: &str, name: &str) -> bool {
@@ -57,25 +47,27 @@ fn rust_constants(tree: &SyntaxTree) -> HashMap<String, Vec<(Range<usize>, bool)
     for name in constant_names_in(tree.text) {
         bindings.entry(name.to_owned()).or_default().push((file_scope.clone(), true));
     }
-    let scope_kinds = ["block", "function_item", "closure_expression", "source_file"];
     let mut invalidations: Vec<(String, usize)> = Vec::new();
+    let mut scopes: Vec<Range<usize>> = Vec::new();
     for place in tree.places() {
+        while scopes.pop_if(|scope| scope.end <= place.start()).is_some() {}
+        let current_scope = scopes.last().cloned().unwrap_or_else(|| place.range());
         if matches!(place.kind(), "let_declaration" | "const_item" | "static_item")
             && let (Some(bound), Some(value)) = (place.field("pattern").or_else(|| place.field("name")), place.field("value"))
             && let Some(name) = rust_binding_identifier(bound)
         {
-            bindings.entry(name.to_owned()).or_default().push((enclosing_scope_of(place, &scope_kinds), is_nonzero_literal(value.text())));
+            let is_const = compact_duration_text(value).is_some_and(|text| is_nonzero_literal(&text));
+            bindings.entry(name.to_owned()).or_default().push((current_scope.clone(), is_const));
         }
         if place.kind() == "compound_assignment_expr"
             && let (Some(left), Some(right)) = (place.field("left").filter(|node| node.kind() == "identifier"), place.field("right"))
-            && !is_noop_aug_assign(place.operator().unwrap_or_default(), right.text())
+            && !compact_duration_text(right).is_some_and(|text| is_noop_aug_assign(place.operator().unwrap_or_default(), &text))
         {
             invalidations.push((left.text().to_owned(), place.start()));
         }
         if place.kind() == "assignment_expression"
             && let (Some(left), Some(right)) = (place.field("left").filter(|node| node.kind() == "identifier"), place.field("right"))
-            && !is_noop_self_assign(left.text(), right.text())
-            && (right.text().len() > MAX_RHS_SCAN_BYTES || !is_nonzero_literal(right.text()) || text_mentions_ident(right.text(), left.text()))
+            && (right.text().len() > MAX_RHS_SCAN_BYTES || (!is_noop_self_assign(left.text(), right.text()) && (!is_nonzero_literal(right.text()) || text_mentions_ident(right.text(), left.text()))))
         {
             invalidations.push((left.text().to_owned(), place.start()));
         }
@@ -83,6 +75,9 @@ fn rust_constants(tree: &SyntaxTree) -> HashMap<String, Vec<(Range<usize>, bool)
             && let Some(name) = place.field("pattern").and_then(rust_binding_identifier)
         {
             bindings.entry(name.to_owned()).or_default().push((place.range(), false));
+        }
+        if matches!(place.kind(), "block" | "function_item" | "closure_expression" | "source_file") {
+            scopes.push(place.range());
         }
     }
     for (name, offset) in invalidations {
@@ -195,10 +190,14 @@ pub fn rust_timers_in(tree: &SyntaxTree) -> Vec<usize> {
             offsets.insert(call.call_start);
             continue;
         }
-        let first_argument = call.arguments.and_then(|list| list.children().find(|child| child.is_named())).map(Place::text).unwrap_or_default();
-        let active_names = names_active_at(&bindings, call.call_start);
-        if !first_argument.is_empty() && !ZERO_VALUE.matches(first_argument.trim()) && is_fixed_length(first_argument, &active_names) {
-            offsets.insert(call.call_start);
+        let Some(first_argument) = call.arguments.and_then(|list| list.children().find(|child| child.is_named())).and_then(compact_duration_text) else {
+            continue;
+        };
+        if !first_argument.is_empty() && !ZERO_VALUE.matches(first_argument.trim()) {
+            let active_names = names_active_at(&bindings, call.call_start);
+            if is_fixed_length(&first_argument, &active_names) {
+                offsets.insert(call.call_start);
+            }
         }
     }
     offsets.extend(unsignallable_rust_waits(tree));
@@ -232,9 +231,7 @@ fn is_go_const_duration(text: &str, active: &HashSet<&str>) -> bool {
     text.len() <= MAX_RHS_SCAN_BYTES && (has_duration_literal(text) || has_active_const_ident(text, active)) && is_fixed_length(text, active)
 }
 
-fn record_go_declaration(place: Place<'_>, bindings: &mut HashMap<String, Vec<(Range<usize>, bool)>>) {
-    let scope_kinds = ["block", "function_declaration", "method_declaration", "func_literal", "for_statement", "source_file"];
-    let scope = enclosing_scope_of(place, &scope_kinds);
+fn record_go_declaration(place: Place<'_>, scope: Range<usize>, bindings: &mut HashMap<String, Vec<(Range<usize>, bool)>>) {
     let (left_nodes, right_nodes): (Vec<Place>, Vec<Place>) = match place.kind() {
         "short_var_declaration" => (
             place.field("left").into_iter().flat_map(Place::children).filter(|child| child.is_named()).collect(),
@@ -271,16 +268,16 @@ fn record_go_assignment_mutations(place: Place<'_>, bindings: &HashMap<String, V
         };
         let rhs_text = rhs.text();
         if op != "=" {
-            if !is_noop_aug_assign(op, rhs_text) {
+            if rhs_text.len() > MAX_RHS_SCAN_BYTES || !is_noop_aug_assign(op, rhs_text) {
                 invalidations.push((lhs.text().to_owned(), place.start()));
             }
             continue;
         }
-        if is_noop_self_assign(lhs.text(), rhs_text) {
+        if rhs_text.len() <= MAX_RHS_SCAN_BYTES && is_noop_self_assign(lhs.text(), rhs_text) {
             continue;
         }
         let active = names_active_at(bindings, place.start());
-        let is_constant_rhs = !text_mentions_ident(rhs_text, lhs.text()) && is_go_const_duration(rhs_text, &active);
+        let is_constant_rhs = rhs_text.len() <= MAX_RHS_SCAN_BYTES && is_go_const_duration(rhs_text, &active) && !text_mentions_ident(rhs_text, lhs.text());
         if !is_constant_rhs {
             invalidations.push((lhs.text().to_owned(), place.start()));
         }
@@ -294,9 +291,12 @@ fn go_constants(tree: &SyntaxTree, code: &str) -> HashMap<String, Vec<(Range<usi
         bindings.entry(name.to_owned()).or_default().push((file_scope.clone(), true));
     }
     let mut invalidations: Vec<(String, usize)> = Vec::new();
+    let mut scopes: Vec<Range<usize>> = Vec::new();
     for place in tree.places() {
+        while scopes.pop_if(|scope| scope.end <= place.start()).is_some() {}
+        let current_scope = scopes.last().cloned().unwrap_or_else(|| place.range());
         if matches!(place.kind(), "short_var_declaration" | "var_spec" | "const_spec") {
-            record_go_declaration(place, &mut bindings);
+            record_go_declaration(place, current_scope, &mut bindings);
         }
         if matches!(place.kind(), "inc_statement" | "dec_statement")
             && let Some(target) = place.children().find(|child| child.kind() == "identifier")
@@ -306,6 +306,9 @@ fn go_constants(tree: &SyntaxTree, code: &str) -> HashMap<String, Vec<(Range<usi
         }
         if place.kind() == "assignment_statement" {
             record_go_assignment_mutations(place, &bindings, &mut invalidations);
+        }
+        if matches!(place.kind(), "block" | "function_declaration" | "method_declaration" | "func_literal" | "for_statement" | "source_file") {
+            scopes.push(place.range());
         }
     }
     for (name, offset) in invalidations {
@@ -382,19 +385,21 @@ fn record_go_timer_pairings(place: Place<'_>, scope: Range<usize>, timers: &mut 
 }
 
 fn go_timer_bindings(tree: &SyntaxTree<'_>) -> HashMap<String, Vec<(Range<usize>, bool)>> {
-    let scope_kinds = ["block", "function_declaration", "method_declaration", "func_literal", "for_statement", "source_file"];
     let mut timers: HashMap<String, Vec<(Range<usize>, bool)>> = HashMap::new();
+    let mut scopes: Vec<Range<usize>> = Vec::new();
     for place in tree.places() {
+        while scopes.pop_if(|scope| scope.end <= place.start()).is_some() {}
+        let current_scope = scopes.last().cloned().unwrap_or_else(|| place.range());
         if place.kind() == "parameter_declaration" && place.field("type").is_some_and(|node| is_go_timer_type(node.text())) {
-            let scope = enclosing_scope_of(place, &scope_kinds);
             for name in place.children().filter(|child| child.is_field("name") && child.kind() == "identifier") {
-                timers.entry(name.text().to_owned()).or_default().push((scope.clone(), true));
+                timers.entry(name.text().to_owned()).or_default().push((current_scope.clone(), true));
             }
-            continue;
         }
         if matches!(place.kind(), "short_var_declaration" | "assignment_statement" | "var_spec") {
-            let scope = enclosing_scope_of(place, &scope_kinds);
-            record_go_timer_pairings(place, scope, &mut timers);
+            record_go_timer_pairings(place, current_scope, &mut timers);
+        }
+        if matches!(place.kind(), "block" | "function_declaration" | "method_declaration" | "func_literal" | "for_statement" | "source_file") {
+            scopes.push(place.range());
         }
     }
     timers
@@ -439,8 +444,13 @@ pub fn go_timers_in(tree: &SyntaxTree) -> Vec<usize> {
         return Vec::new();
     };
     let bindings = go_constants(tree, &masked.code);
-    let mut offsets: BTreeSet<usize> = super::starts_of_timers_scoped(&masked.code, syntax, |offset| names_active_at(&bindings, offset)).into_iter().collect();
-    offsets.extend(go_timer_reset_offsets(tree, &bindings));
+    let bounding_timers = bounding_timer_offsets_in(tree);
+    let synctest_ranges = synctest_ranges_in(tree);
+    let mut offsets: BTreeSet<usize> = super::starts_of_timers_scoped(&masked.code, syntax, |offset| names_active_at(&bindings, offset))
+        .into_iter()
+        .chain(go_timer_reset_offsets(tree, &bindings))
+        .filter(|offset| !bounding_timers.contains(offset))
+        .collect();
     for place in tree.places().filter(|place| place.kind() == "select_statement") {
         let active = names_active_at(&bindings, place.start());
         if is_single_case_timer_select(place, &active) {
@@ -448,6 +458,7 @@ pub fn go_timers_in(tree: &SyntaxTree) -> Vec<usize> {
         }
     }
     offsets.extend(clock_loops_in(&masked, syntax));
+    offsets.retain(|offset| !is_in_any_range(&synctest_ranges, *offset));
     offsets.extend(renamed_names_in(&masked));
     offsets.into_iter().collect()
 }

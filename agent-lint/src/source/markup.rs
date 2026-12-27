@@ -35,8 +35,28 @@ fn window(text: &str, max_bytes: usize) -> &str {
     &text[..floor_boundary(text, max_bytes)]
 }
 
+fn find_tag_close(text: &str) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    for (index, byte) in text.bytes().enumerate() {
+        if let Some(open) = quote {
+            if byte == open {
+                quote = None;
+            }
+            continue;
+        }
+        if matches!(byte, b'"' | b'\'') {
+            quote = Some(byte);
+            continue;
+        }
+        if byte == b'>' {
+            return Some(index);
+        }
+    }
+    None
+}
+
 fn element_from<'markup>(markup: &'markup str, closings: &[usize], name_end: usize) -> Option<Element<'markup>> {
-    let attributes_length = window(&markup[name_end..], MAX_ATTRIBUTES_BYTES + 1).find('>')?;
+    let attributes_length = find_tag_close(window(&markup[name_end..], MAX_ATTRIBUTES_BYTES + 1))?;
     let attributes = &markup[name_end..name_end + attributes_length];
     let body_start = name_end + attributes_length + 1;
     if attributes.ends_with('/') {
@@ -139,6 +159,10 @@ fn style_language(attributes: &str) -> Language {
 pub fn scripts_in(markup: &str, language: Language, is_templated: bool) -> Vec<String> {
     let readable = |script: &str| if is_templated { without_template_tags(script) } else { script.to_owned() };
     script_ranges(markup, language).into_iter().map(|range| readable(&markup[range])).collect()
+}
+
+pub fn scripts_with_offsets(markup: &str, language: Language) -> String {
+    only(markup, &script_ranges(markup, language))
 }
 
 pub fn styles_in(markup: &str) -> Vec<(Language, String)> {

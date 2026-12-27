@@ -4,7 +4,7 @@ use crate::linters::{Linted, Linter};
 use crate::pattern::Pattern;
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
 use crate::source::masked::MaskedText;
-use crate::source::syntax::Place;
+use crate::source::syntax::SyntaxTree;
 
 const TERNARY: &str = "ternary_expression";
 
@@ -19,7 +19,7 @@ pub const NESTED_TERNARIES: Rule = Rule {
     why: "the reader has to match each branch to its condition by counting question marks",
     instead: "look the value up in a map, or move the choice into a named function that returns early",
     checks: &[
-        Check::Nodes { languages: &[TypeScript, Tsx], node_kinds: &[TERNARY], counts: is_a_branch_of_a_ternary },
+        Check::Tree { languages: &[TypeScript, Tsx], offsets: nested_ternaries_in },
         Check::Text { languages: &[Dart], offsets: chained_ternaries_in },
         Check::Linter(Linted::second_reading_by(Linter::Oxlint, &["eslint(no-nested-ternary)"])),
         Check::Linter(Linted::by(Linter::PythonScopes, &["house(no-nested-ternary)"])),
@@ -49,12 +49,20 @@ pub const NESTED_TERNARIES: Rule = Rule {
     ],
 };
 
-fn is_a_branch_of_a_ternary(ternary: Place) -> bool {
-    let mut branch = ternary;
-    while let Some(wrapper) = branch.parent().filter(|parent| parent.kind() == "parenthesized_expression") {
-        branch = wrapper;
+fn nested_ternaries_in(tree: &SyntaxTree) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    for place in tree.places() {
+        while stack.pop_if(|(end, _)| *end <= place.start()).is_some() {}
+        let is_direct_branch = place.parent().is_some_and(|parent| parent.kind() == TERNARY) && (place.is_field("consequence") || place.is_field("alternative"));
+        let is_in_branch = is_direct_branch || stack.last().is_some_and(|(_, active)| *active);
+        if place.kind() == TERNARY && is_in_branch {
+            offsets.push(place.start());
+        }
+        let propagates = place.kind() == "parenthesized_expression" && is_in_branch;
+        stack.push((place.range().end, propagates));
     }
-    branch.parent().is_some_and(|parent| parent.kind() == TERNARY) && (branch.is_field("consequence") || branch.is_field("alternative"))
+    offsets
 }
 
 fn chained_ternaries_in(masked: &MaskedText) -> Vec<usize> {

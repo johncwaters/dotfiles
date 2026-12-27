@@ -201,3 +201,199 @@ fn python_types_rust_leak_ruff_style_suppressions_names_and_ui_slop_avoid_false_
     ];
     assert_cases(&passing, &refused);
 }
+
+#[test]
+fn vague_names_booleans_and_zero_durations_allow_idiomatic_forms() {
+    let passing = [
+        ("fmt.rs", "use std::fmt;\nstruct Card;\nimpl fmt::Display for Card {\n    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n        write!(f, \"Card\")\n    }\n}\n"),
+        ("point.rs", "struct Point { x: f64, y: f64 }\nfn move_to(x: f64, y: f64) -> Point { let (x, y) = (x, y); Point { x, y } }\n"),
+        ("point.ts", "export function moveTo(x: number, y: number, z: number): number { return x + y + z; }\n"),
+        ("point.py", "def move_to(x: float, y: float) -> float:\n    return x + y\n"),
+        (
+            "stmt.ts",
+            "export function check(authEnabled: boolean, userLoggedIn: boolean, fileFound: boolean, tokenExpires: boolean, requestNeedsBody: boolean): boolean {\n  return authEnabled && userLoggedIn && fileFound && tokenExpires && requestNeedsBody;\n}\n",
+        ),
+        (
+            "prep.ts",
+            "export function check(inBounds: boolean, atEnd: boolean, betweenLines: boolean, withinLimit: boolean): boolean {\n  const outOfRange = !withinLimit;\n  return inBounds && atEnd && betweenLines && withinLimit && !outOfRange;\n}\n",
+        ),
+        ("encode.rs", "struct Writer;\nimpl Writer {\n    fn write_bool(&mut self, value: bool) -> bool { value }\n    fn encode(&mut self, value: bool) -> bool { value }\n}\n"),
+        ("encode.py", "def encode_bool(value: bool) -> bytes:\n    return b'1' if value else b'0'\n"),
+        ("zero.ts", "export const retryDelay = 0;\n"),
+        ("zero.py", "RETRY_DELAY = 0\n"),
+        ("zero.rs", "const TIMEOUT: u64 = 0;\n"),
+        ("zero.dart", "const int retryDelay = 0;\n"),
+    ];
+    let refused = [
+        ("bad_fmt.rs", "use std::fmt;\nstruct Card;\nimpl fmt::Display for Card {\n    fn fmt(&self, x: &mut fmt::Formatter<'_>) -> fmt::Result { write!(x, \"Card\") }\n}\n", "no-vague-names"),
+        ("bad_solo.rs", "struct Solo { x: f64 }\n", "no-vague-names"),
+        ("bad_bool.ts", "export function check(settled: boolean, sameStatus: boolean, selectedItem: boolean): boolean { return settled && sameStatus && selectedItem; }\n", "booleans-assert"),
+        ("bad_encode.rs", "struct Writer;\nimpl Writer { fn write_file(&mut self, path: &str, atomic: bool) -> bool { !path.is_empty() && atomic } }\n", "booleans-assert"),
+        ("bad_zero_let.ts", "export let retryDelay = 0;\n", "durations-name-their-unit"),
+        ("bad_nonzero.rs", "const TIMEOUT: u64 = 30;\n", "durations-name-their-unit"),
+    ];
+    assert_cases(&passing, &refused);
+}
+
+#[test]
+fn scopes_suppressions_buttons_go_timers_rust_as_ref_and_vue_computed_avoid_false_positives() {
+    let passing = [
+        ("comp.py", "def summarize(first: list[int], second: list[int]) -> list[int]:\n    total = 0\n    for item in first:\n        total += item\n    return [item + total for item in second]\n"),
+        ("same_import.py", "import os\ndef read_home() -> str:\n    import os\n    return os.getcwd()\n"),
+        ("type_alias.ts", "type Key = string;\ntype Box<Key> = { value: Key };\nexport type Out = Box<number>;\n"),
+        (
+            "match_err.rs",
+            "enum Problem { Missing, Broken }\nfn clean() -> Result<(), Problem> {\n    match step() {\n        Ok(()) => {},\n        Err(Problem::Missing) => {},\n        Err(other) => return Err(other),\n    }\n    Ok(())\n}\n",
+        ),
+        ("quote.rs", "fn expand() -> TokenStream {\n    quote! {\n        #[allow(dead_code)]\n        fn generated() {}\n    }\n}\n"),
+        (
+            "Combo.tsx",
+            "export function Picker({ selectedOption, isOpen }: { selectedOption: { label: string } | null; isOpen: boolean }) {\n  return <button role=\"combobox\" aria-expanded={isOpen}>{selectedOption ? selectedOption.label : \"Select item\"}</button>;\n}\n",
+        ),
+        ("Btn.svelte", "<script lang=\"ts\">\nlet { children } = $props();\n</script>\n<button>{#if children}{@render children()}{:else}Save{/if}</button>\n"),
+        (
+            "bounded.go",
+            "package net\nimport \"time\"\nfunc wait(ready <-chan struct{}) bool {\n\ttimer := time.NewTimer(time.Second)\n\tdefer timer.Stop()\n\tselect {\n\tcase <-ready:\n\t\treturn true\n\tcase <-timer.C:\n\t\treturn false\n\t}\n}\n",
+        ),
+        (
+            "integration/sync_test.go",
+            "package net\nimport (\n\t\"testing\"\n\t\"testing/synctest\"\n\t\"time\"\n)\nfunc TestClock(t *testing.T) {\n\tsynctest.Test(t, func(t *testing.T) {\n\t\ttime.Sleep(time.Second)\n\t})\n}\n",
+        ),
+        (
+            "as_ref.rs",
+            "struct Wrapper(String);\nimpl AsRef<str> for Wrapper { fn as_ref(&self) -> &str { &self.0 } }\ntrait Describe { fn describe(&self) -> usize; }\nimpl Describe for Wrapper {\n    fn describe(&self) -> usize { self.as_ref().describe() }\n}\n",
+        ),
+        ("Track.vue", "<script setup lang=\"ts\">\nimport { computed, ref } from \"vue\";\nconst trigger = ref(0);\nconst derived = computed(() => {\n  trigger.value;\n  return 1;\n});\n</script>\n"),
+    ];
+    let refused = [
+        (
+            "bad_comp.py",
+            "def summarize(groups: list[list[int]]) -> list[list[int]]:\n    output: list[list[int]] = []\n    for item in groups:\n        output.append([item * 2 for item in item])\n    return output\n",
+            "no-hidden-names",
+        ),
+        ("bad_import.py", "import os\ndef read_platform() -> str:\n    import sys as os\n    return os.platform\n", "no-hidden-names"),
+        ("bad_shadow.ts", "const card = 1;\nexport function show(): number { const card = 2; return card; }\n", "no-hidden-names"),
+        (
+            "bad_match.rs",
+            "enum Problem { Missing, Broken }\nfn clean() -> Result<(), Problem> {\n    match step() {\n        Ok(()) => {},\n        Err(_) => {},\n    }\n    Ok(())\n}\n",
+            "no-suppressions",
+        ),
+        ("bad_allow.rs", "#[allow(dead_code)]\nfn expand() -> TokenStream { quote! { fn generated() {} } }\n", "no-suppressions"),
+        (
+            "BadCombo.tsx",
+            "export function Picker({ selectedOption, isOpen }: { selectedOption: { label: string } | null; isOpen: boolean }) {\n  return <button aria-expanded={isOpen}>{selectedOption ? selectedOption.label : \"Select item\"}</button>;\n}\n",
+            "constant-button-labels",
+        ),
+        ("BadBtn.svelte", "<script lang=\"ts\">\nlet { isSaving } = $props();\n</script>\n<button>{#if isSaving}Saving...{:else}Save{/if}</button>\n", "constant-button-labels"),
+        ("bad_timer.go", "package net\nimport \"time\"\nfunc wait() { timer := time.NewTimer(time.Second); <-timer.C }\n", "no-timers"),
+        (
+            "integration/bad_sync_test.go",
+            "package net\nimport (\n\t\"testing\"\n\t\"testing/synctest\"\n\t\"time\"\n)\nfunc TestClock(t *testing.T) {\n\tsynctest.Test(t, func(t *testing.T) { time.Sleep(time.Second) })\n\ttime.Sleep(time.Second)\n}\n",
+            "no-timers",
+        ),
+        ("bad_as_ref.rs", "struct Node { child: Box<Node> }\nimpl Node { fn walk(&self) { self.child.as_ref().walk(); } }\n", "no-recursion"),
+        ("BadVue.vue", "<script setup lang=\"ts\">\nimport { ref } from \"vue\";\nconst trigger = ref(0);\nconst plain = () => { trigger.value; };\n</script>\n", "no-known-mistakes"),
+    ];
+    assert_cases(&passing, &refused);
+}
+
+#[test]
+fn go_bounding_select_timer_reset_passes_while_standalone_reset_refuses() {
+    let passing = [(
+        "bounded_reset.go",
+        "package net\nimport \"time\"\nfunc drain(incoming <-chan int) int {\n\ttimer := time.NewTimer(time.Second)\n\tdefer timer.Stop()\n\ttotal := 0\n\tfor {\n\t\tselect {\n\t\tcase value := <-incoming:\n\t\t\ttotal += value\n\t\t\ttimer.Reset(time.Second)\n\t\tcase <-timer.C:\n\t\t\treturn total\n\t\t}\n\t}\n}\n",
+    )];
+    let refused =
+        [("bad_reset.go", "package net\nimport \"time\"\nfunc sleepWithReset() {\n\ttimer := time.NewTimer(0)\n\tdefer timer.Stop()\n\ttimer.Reset(time.Second)\n\t<-timer.C\n}\n", "no-timers")];
+    assert_cases(&passing, &refused);
+}
+
+#[test]
+fn review_regressions_pass_for_valid_edge_cases() {
+    let passing = [
+        (
+            "lazy_timer.go",
+            "package net\nimport \"time\"\nfunc wait(ready <-chan struct{}) bool {\n\tvar timer *time.Timer\n\ttimer = time.NewTimer(time.Second)\n\tdefer timer.Stop()\n\tselect {\n\tcase <-ready:\n\t\treturn true\n\tcase <-timer.C:\n\t\treturn false\n\t}\n}\n",
+        ),
+        (
+            "wildcard_fallback.rs",
+            "enum Problem { Missing, Broken }\nfn clean() -> Result<(), Problem> {\n    match step() {\n        Ok(()) => {},\n        Err(Problem::Missing) => {},\n        _ => return Err(Problem::Broken),\n    }\n    Ok(())\n}\n",
+        ),
+        ("GenericShadow.vue", "<script setup lang=\"ts\" generic=\"T extends Record<string, unknown>\">type Key = string; type Box<Key> = { value: Key }; export type Out = Box<number>;</script>\n"),
+        ("out_var.ts", "type Key = string;\nexport interface Producer<out Key> { produce(): Key; }\nexport type Box<out Key> = () => Key;\nexport class Stream<const out Key> { value!: Key; }\n"),
+    ];
+    assert_cases(&passing, &[]);
+}
+
+#[test]
+fn review_regressions_refuse_rust_and_go_bypass_shapes() {
+    let refused = [
+        (
+            "vec_rc.rs",
+            "use std::cell::RefCell;\nuse std::rc::Rc;\nstruct Node { children: Vec<Rc<RefCell<Node>>> }\nimpl Node { fn walk(&self) { for child in &self.children { child.borrow().walk(); } } }\n",
+            "no-recursion",
+        ),
+        ("self_borrow.rs", "use std::borrow::Borrow;\nstruct Node;\nimpl Node { fn walk(&self) { self.borrow().walk(); } }\n", "no-recursion"),
+        ("closure_select.go", "package net\nimport \"time\"\nfunc wait() { timer := time.NewTimer(time.Second); defer timer.Stop(); go func() { select { case <-timer.C: } }() }\n", "no-timers"),
+        (
+            "sibling_timer.go",
+            "package net\nimport \"time\"\nfunc wait(ready <-chan struct{}, useFirst bool) {\n\tif useFirst { timer := time.NewTimer(time.Second); defer timer.Stop(); select { case <-ready: case <-timer.C: } }\n\tif !useFirst { timer := time.NewTimer(5 * time.Second); timer.Reset(5 * time.Second); timer.Stop() }\n}\n",
+            "no-timers",
+        ),
+        (
+            "guard_true.rs",
+            "enum Problem { Missing, Broken }\nfn clean() -> Result<(), Problem> {\n    match step() { Ok(()) => {}, Err(_) if true => {}, Err(other) => return Err(other) }\n    Ok(())\n}\n",
+            "no-suppressions",
+        ),
+        (
+            "struct_wild.rs",
+            "struct Problem { code: u32 }\nfn clean() -> Result<(), Problem> {\n    match step() { Ok(()) => {}, Err(Problem { .. }) => {}, Err(other) => return Err(other) }\n    Ok(())\n}\n",
+            "no-suppressions",
+        ),
+        (
+            "swallow_ok.rs",
+            "enum Problem { Missing, Broken }\nfn clean() -> Result<i32, Problem> {\n    match step() { Ok(value) => return Ok(value), Err(Problem::Missing) => {}, Err(other) => { let _ = other; Ok(0) } }\n    Ok(0)\n}\n",
+            "no-suppressions",
+        ),
+    ];
+    assert_cases(&[], &refused);
+}
+
+#[test]
+fn review_regressions_refuse_ui_scope_name_and_padded_bypass_shapes() {
+    let pad = " ".repeat(600);
+    let long_str = "a".repeat(300);
+    let padded_rust = format!("use std::time::Duration;\nfn pause() {{ std::thread::sleep(Duration::from_secs({pad}5{pad})); }}\n");
+    let padded_py = format!("import time\ntime.sleep(({pad}5{pad}))\n");
+    let long_loop_py = format!("while \"{long_str}\":\n    step()\n");
+    let refused = [
+        (
+            "plain_computed.ts",
+            "declare function computed<T>(callback: () => T): T;\nconst item = { value: 1 };\nexport const derived = computed(() => { item.value; return 1; });\n",
+            "no-known-mistakes",
+        ),
+        (
+            "ComboProg.tsx",
+            "export function Picker({ isLoading }: { isLoading: boolean }) { return <button role=\"combobox\">{isLoading ? \"Loading...\" : \"Select item\"}</button>; }\n",
+            "constant-button-labels",
+        ),
+        ("ComboGen.tsx", "export function Picker() { return <button role=\"combobox\">Submit</button>; }\n", "action-button-labels"),
+        (
+            "Trail.svelte",
+            "<script lang=\"ts\">\nlet { children } = $props();\nlet status = $state(\"idle\");\n</script>\n<button>{#if children}{@render children()} {status}{:else}Save{/if}</button>\n",
+            "constant-button-labels",
+        ),
+        (
+            "comp_iter.py",
+            "def summarize(groups: list[list[int]]) -> list[int]:\n    for item in groups:\n        if item:\n            break\n    return [item * 2 for item in item]\n",
+            "no-hidden-names",
+        ),
+        ("hex_f32.rs", "const TIMEOUT: u32 = 0x0f32;\n", "durations-name-their-unit"),
+        ("multi_zero.dart", "const int retryDelay = 0\n  + 5000;\n", "durations-name-their-unit"),
+        ("parse_bool.ts", "export function parseBool(strict: boolean): boolean { return strict; }\n", "booleans-assert"),
+        ("padded_rust.rs", padded_rust.as_str(), "no-timers"),
+        ("padded_py.py", padded_py.as_str(), "no-timers"),
+        ("long_loop.py", long_loop_py.as_str(), "no-endless-loops"),
+    ];
+    assert_cases(&[], &refused);
+}

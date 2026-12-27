@@ -100,6 +100,18 @@ enum LiteralValue {
     Bool(bool),
     Int(i64),
     Text(String),
+    LongNonEmptyText,
+}
+
+fn is_long_string_literal(node: Place<'_>, raw: &str) -> bool {
+    let is_string_kind = matches!(node.kind(), "string" | "string_literal" | "interpreted_string_literal" | "raw_string_literal")
+        || (node.kind() == "template_string" && !node.children().any(|child| child.kind() == "template_substitution"));
+    if !is_string_kind {
+        return false;
+    }
+    let bytes = raw.as_bytes();
+    let is_f_string = matches!(bytes.first(), Some(b'f' | b'F')) || matches!(bytes.get(..2), Some(b"rf" | b"fr" | b"rF" | b"Fr" | b"RF" | b"FR" | b"fR" | b"Rf"));
+    !is_f_string && bytes.last().is_some_and(|byte| matches!(byte, b'"' | b'\'' | b'`'))
 }
 
 fn unwrap_condition(place: Place<'_>) -> Place<'_> {
@@ -116,7 +128,11 @@ fn unwrap_condition(place: Place<'_>) -> Place<'_> {
 
 fn literal_of(place: Place<'_>) -> Option<LiteralValue> {
     let node = unwrap_condition(place);
-    let text = node.text().trim();
+    let raw = node.text();
+    if raw.len() > 256 {
+        return is_long_string_literal(node, raw).then_some(LiteralValue::LongNonEmptyText);
+    }
+    let text = raw.trim();
     match text {
         "true" | "True" => Some(LiteralValue::Bool(true)),
         "false" | "False" => Some(LiteralValue::Bool(false)),
@@ -133,6 +149,9 @@ fn literal_of(place: Place<'_>) -> Option<LiteralValue> {
 }
 
 fn eval_comparison(operator: &str, left: LiteralValue, right: LiteralValue) -> Option<bool> {
+    if matches!(left, LiteralValue::LongNonEmptyText) || matches!(right, LiteralValue::LongNonEmptyText) {
+        return None;
+    }
     match operator {
         "==" | "===" => Some(left == right),
         "!=" | "!==" => Some(left != right),
@@ -161,6 +180,7 @@ fn truth_of(literal: &LiteralValue) -> bool {
         LiteralValue::Bool(truth) => *truth,
         LiteralValue::Int(number) => *number != 0,
         LiteralValue::Text(text) => !text.is_empty(),
+        LiteralValue::LongNonEmptyText => true,
     }
 }
 
@@ -169,32 +189,14 @@ struct ScopedLiteral {
     value: Option<LiteralValue>,
 }
 
-fn enclosing_constant_scope(place: Place<'_>, language: Language) -> Range<usize> {
-    let mut current = place.parent();
-    while let Some(node) = current {
-        let is_scope = if language == Python {
-            matches!(node.kind(), "module" | "function_definition")
-        } else {
-            matches!(
-                node.kind(),
-                "program"
-                    | "source_file"
-                    | "statement_block"
-                    | "block"
-                    | "function_declaration"
-                    | "function_item"
-                    | "function_expression"
-                    | "arrow_function"
-                    | "method_definition"
-                    | "method_declaration"
-            )
-        };
-        if is_scope {
-            return node.range();
-        }
-        current = node.parent();
+fn is_constant_scope(kind: &str, language: Language) -> bool {
+    if language == Python {
+        return matches!(kind, "module" | "function_definition");
     }
-    place.range()
+    matches!(
+        kind,
+        "program" | "source_file" | "statement_block" | "block" | "function_declaration" | "function_item" | "function_expression" | "arrow_function" | "method_definition" | "method_declaration"
+    )
 }
 
 fn lookup_literal<'a>(bindings: &'a HashMap<&str, Vec<ScopedLiteral>>, name: &str, offset: usize) -> Option<&'a LiteralValue> {
@@ -312,8 +314,7 @@ fn invalidate_enclosing_literals<'source>(bindings: &mut HashMap<&'source str, V
     }
 }
 
-fn record_constant_binding<'source>(place: Place<'source>, language: Language, bindings: &mut HashMap<&'source str, Vec<ScopedLiteral>>) {
-    let scope = enclosing_constant_scope(place, language);
+fn record_constant_binding<'source>(place: Place<'source>, scope: Range<usize>, bindings: &mut HashMap<&'source str, Vec<ScopedLiteral>>) {
     match place.kind() {
         "variable_declarator" | "let_declaration" | "const_item" | "static_item" | "const_spec" | "var_spec" => {
             if let Some(named) = place.field("name").or_else(|| place.field("pattern")).filter(|node| node.kind() == "identifier") {
@@ -352,20 +353,37 @@ fn loop_condition_of(place: Place<'_>, language: Language) -> Option<Place<'_>> 
     }
 }
 
+fn has_pattern_match_in(pattern_ranges: &[Range<usize>], start: usize, end: usize) -> bool {
+    let index = pattern_ranges.partition_point(|found| found.start < start);
+    pattern_ranges.get(index).is_some_and(|found| found.start <= end)
+}
+
 fn endless_tree_loops_in(tree: &SyntaxTree, language: Language) -> Vec<usize> {
     let masked = tree.masked_text(language);
-    let pattern_ranges = pattern_of(language).ranges_in(&masked.code);
+    let mut pattern_ranges = pattern_of(language).ranges_in(&masked.code);
+    pattern_ranges.sort_unstable_by_key(|found| found.start);
     let mut offsets: BTreeSet<usize> = pattern_ranges.iter().map(|found| found.end - 1).collect();
-    let mut bindings: HashMap<&str, Vec<ScopedLiteral>> = HashMap::new();
-    for place in tree.places() {
-        record_constant_binding(place, language, &mut bindings);
+    let loops: Vec<(usize, Place)> = tree
+        .places()
+        .filter_map(|place| loop_condition_of(place, language).map(|condition| (place.start(), condition)))
+        .filter(|(start, condition)| !has_pattern_match_in(&pattern_ranges, *start, condition.range().end))
+        .collect();
+    if loops.is_empty() {
+        return offsets.into_iter().collect();
     }
+    let mut bindings: HashMap<&str, Vec<ScopedLiteral>> = HashMap::new();
+    let mut scopes: Vec<Range<usize>> = Vec::new();
     for place in tree.places() {
-        if let Some(condition) = loop_condition_of(place, language)
-            && !pattern_ranges.iter().any(|found| found.start >= place.start() && found.start <= condition.range().end)
-            && eval_constant_bool(condition, &bindings, place.start()) == Some(true)
-        {
-            offsets.insert(place.start());
+        while scopes.pop_if(|scope| scope.end <= place.start()).is_some() {}
+        let current_scope = scopes.last().cloned().unwrap_or_else(|| place.range());
+        record_constant_binding(place, current_scope, &mut bindings);
+        if is_constant_scope(place.kind(), language) {
+            scopes.push(place.range());
+        }
+    }
+    for (start, condition) in loops {
+        if eval_constant_bool(condition, &bindings, start) == Some(true) {
+            offsets.insert(start);
         }
     }
     offsets.into_iter().collect()

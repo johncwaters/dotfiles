@@ -1,5 +1,6 @@
 mod calls;
 mod clock_loops;
+mod go_select;
 mod lengths;
 mod other_trees;
 mod renamed_names;

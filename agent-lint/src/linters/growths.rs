@@ -1,6 +1,7 @@
 use super::Linter;
 use super::kea::KeaShadows;
 use super::owners::{Owner, Owners};
+use super::oxlint_filter::{OxlintContext, needs_ast_context};
 use super::reports::Reading;
 use super::workspace::Side;
 use super::{LintedFile, Weight};
@@ -65,8 +66,9 @@ fn has_typescript_this_parameter(lines: &Lines<'_>, line: usize) -> bool {
     is_word_at(first_param, 0, "this") && first_param["this".len()..].trim_start().starts_with(':')
 }
 
-pub fn adjusted_message<'finding>(reported: Reported<'finding>, lines: &Lines<'_>, kea_shadows: &KeaShadows) -> Option<Cow<'finding, str>> {
-    if reported.linter == Linter::Oxlint && reported.code == NO_SHADOW_CODE && kea_shadows.is_exempt(reported.offset, reported.outer_offset) {
+pub fn adjusted_message<'finding>(reported: Reported<'finding>, lines: &Lines<'_>, kea_shadows: &KeaShadows, oxlint_context: &OxlintContext) -> Option<Cow<'finding, str>> {
+    if reported.linter == Linter::Oxlint && ((reported.code == NO_SHADOW_CODE && kea_shadows.is_exempt(reported.offset, reported.outer_offset)) || oxlint_context.skips(reported.code, reported.offset))
+    {
         return None;
     }
     if reported.linter != Linter::Oxlint || reported.code != MAX_PARAMS_CODE || !has_typescript_this_parameter(lines, reported.line) {
@@ -126,16 +128,21 @@ fn growths_in(reading: &Reading, index: usize, file: &LintedFile, rules: &[&'sta
     let owners = Owners::at_a_write_of(file.path, rules, reading.linter);
     let (lines_before, lines_after) = (Lines::of(file.before), Lines::of(file.after));
     let has_shadow = reading.linter == Linter::Oxlint && reading.findings.iter().any(|finding| finding.file_index == index && finding.code == NO_SHADOW_CODE);
+    let has_ast_before = reading.linter == Linter::Oxlint && reading.findings.iter().any(|finding| finding.file_index == index && finding.side == Side::Before && needs_ast_context(&finding.code));
+    let has_ast_after = reading.linter == Linter::Oxlint && reading.findings.iter().any(|finding| finding.file_index == index && finding.side == Side::After && needs_ast_context(&finding.code));
     let kea_before = if has_shadow { KeaShadows::in_source(file.language, file.before) } else { KeaShadows::default() };
     let kea_after = if has_shadow { KeaShadows::in_source(file.language, file.after) } else { KeaShadows::default() };
+    let context_before = if has_ast_before { OxlintContext::of(file.path, file.language, file.before) } else { OxlintContext::default() };
+    let context_after = if has_ast_after { OxlintContext::of(file.path, file.language, file.after) } else { OxlintContext::default() };
     let mut reports_by_code: BTreeMap<(&str, &str), (&'static Rule, Reports)> = BTreeMap::new();
     for finding in reading.findings.iter().filter(|finding| finding.file_index == index) {
         let is_after = finding.side == Side::After;
         let source_lines = if is_after { &lines_after } else { &lines_before };
         let kea_shadows = if is_after { &kea_after } else { &kea_before };
+        let oxlint_context = if is_after { &context_after } else { &context_before };
         let line = line_text(source_lines, finding.line);
         let reported = Reported { linter: reading.linter, code: &finding.code, line: finding.line, offset: finding.offset, outer_offset: finding.outer_offset, message: &finding.message };
-        let Some(message) = adjusted_message(reported, source_lines, kea_shadows) else {
+        let Some(message) = adjusted_message(reported, source_lines, kea_shadows, oxlint_context) else {
             continue;
         };
         let Some(Owner { rule, weight, is_second_reading }) = owners.owner_of(&finding.code, line, &file.kinds) else {

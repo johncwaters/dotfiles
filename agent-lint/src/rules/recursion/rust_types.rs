@@ -3,17 +3,48 @@ use super::rust_names::without_generics;
 use crate::source::syntax::{Place, SyntaxTree};
 use std::collections::HashMap;
 
-const PRESERVE_METHODS: [&str; 9] = ["as_ref", "as_mut", "as_deref", "as_deref_mut", "borrow", "borrow_mut", "clone", "cloned", "copied"];
+const CLONE_METHODS: [&str; 3] = ["clone", "cloned", "copied"];
+const AS_REF_METHODS: [&str; 4] = ["as_ref", "as_mut", "as_deref", "as_deref_mut"];
+const BORROW_METHODS: [&str; 2] = ["borrow", "borrow_mut"];
+const DEREF_CONVERT_METHODS: [&str; 2] = ["as_deref", "as_deref_mut"];
 const UNWRAP_METHODS: [&str; 2] = ["unwrap", "expect"];
 const ITER_METHODS: [&str; 6] = ["iter", "iter_mut", "into_iter", "values", "values_mut", "into_values"];
 const GET_METHODS: [&str; 2] = ["get", "get_mut"];
 const TUPLE_INDICES: [&str; 8] = ["0", "1", "2", "3", "4", "5", "6", "7"];
+const DIRECT_WRAPPERS: [&str; 12] = ["Box", "Arc", "Rc", "RefCell", "Cell", "Mutex", "RwLock", "Weak", "Pin", "NonNull", "Cow", "ManuallyDrop"];
+const OPTIONAL_WRAPPERS: [&str; 2] = ["Option", "Result"];
+const MAP_COLLECTIONS: [&str; 4] = ["HashMap", "BTreeMap", "IndexMap", "DashMap"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RustOwn {
+    Direct,
+    Wrapped(u8),
+    Optional { inner_depth: u8 },
+    Collection { inner_depth: u8 },
+}
+
+impl RustOwn {
+    pub fn from_depth(depth: u8) -> Self {
+        if depth == 0 { Self::Direct } else { Self::Wrapped(depth) }
+    }
+
+    pub fn is_direct(self) -> bool {
+        matches!(self, Self::Direct | Self::Wrapped(_))
+    }
+
+    pub fn element(self) -> Self {
+        match self {
+            Self::Optional { inner_depth } | Self::Collection { inner_depth } => Self::from_depth(inner_depth),
+            other => other,
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct OwnTypes<'source> {
-    pub fields_by_type: HashMap<&'source str, HashMap<&'source str, OwnKind>>,
-    pub tuple_variant_fields: HashMap<(&'source str, &'source str), HashMap<usize, OwnKind>>,
-    pub struct_variant_fields: HashMap<(&'source str, &'source str), HashMap<&'source str, OwnKind>>,
+    pub fields_by_type: HashMap<&'source str, HashMap<&'source str, RustOwn>>,
+    pub tuple_variant_fields: HashMap<(&'source str, &'source str), HashMap<usize, RustOwn>>,
+    pub struct_variant_fields: HashMap<(&'source str, &'source str), HashMap<&'source str, RustOwn>>,
 }
 
 pub enum RustStep<'source> {
@@ -22,13 +53,141 @@ pub enum RustStep<'source> {
     UnwrapOptional,
     Iter,
     GetOptional,
+    Clone,
+    AsRefConvert { is_deref: bool },
+    BorrowConvert,
 }
 
-pub fn rust_own_type(type_text: &str, owner_name: &str) -> Option<OwnKind> {
-    own_type_kind(type_text, owner_name, TypeDialect::Rust)
+fn strip_rust_outer_refs(mut text: &str) -> &str {
+    for _ in 0..8 {
+        let trimmed = text.trim();
+        if let Some(inner) = trimmed.strip_prefix('(').and_then(|rest| rest.strip_suffix(')')) {
+            text = inner;
+            continue;
+        }
+        if let Some(after_amp) = trimmed.strip_prefix('&') {
+            let after_ws = after_amp.trim_start();
+            let after_life = after_ws.strip_prefix('\'').map_or(after_ws, |rest| {
+                let end = rest.find(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_').unwrap_or(rest.len());
+                rest[end..].trim_start()
+            });
+            text = after_life.strip_prefix("mut ").unwrap_or(after_life);
+            continue;
+        }
+        if let Some(inner) = trimmed.strip_prefix("*const ").or_else(|| trimmed.strip_prefix("*mut ")).or_else(|| trimmed.strip_prefix("mut ")) {
+            text = inner;
+            continue;
+        }
+        return trimmed;
+    }
+    text.trim()
 }
 
-fn record_tuple_fields<'source>(ordered: Place<'source>, owner_name: &'source str, fields: &mut HashMap<&'source str, OwnKind>) {
+fn outer_type_constructor(text: &str) -> Option<(&str, &str)> {
+    let trimmed = strip_rust_outer_refs(text);
+    let open = trimmed.find('<')?;
+    let close = trimmed.rfind('>')?;
+    if close + 1 != trimmed.len() {
+        return None;
+    }
+    let base = trimmed[..open].trim().trim_end_matches("::");
+    let short = base.rsplit("::").next().unwrap_or(base);
+    Some((short, trimmed[open + 1..close].trim()))
+}
+
+fn top_level_type_args(args: &str) -> Vec<&str> {
+    let mut depth = 0_usize;
+    let mut start = 0;
+    let mut items = Vec::new();
+    for (index, &byte) in args.as_bytes().iter().enumerate() {
+        match byte {
+            b'<' | b'(' | b'[' => depth += 1,
+            b'>' | b')' | b']' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                let part = args[start..index].trim();
+                if !part.is_empty() && !part.starts_with('\'') {
+                    items.push(part);
+                }
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = args[start..].trim();
+    if !tail.is_empty() && !tail.starts_with('\'') {
+        items.push(tail);
+    }
+    items
+}
+
+fn nth_type_arg(args: &str, target: usize) -> &str {
+    top_level_type_args(args).get(target).copied().unwrap_or("")
+}
+
+fn direct_wrapper_depth(type_text: &str) -> u8 {
+    let mut current = type_text;
+    let mut depth = 0_u8;
+    for _ in 0..8 {
+        let Some((short, args)) = outer_type_constructor(current) else {
+            break;
+        };
+        if !DIRECT_WRAPPERS.contains(&short) {
+            break;
+        }
+        depth = depth.saturating_add(1);
+        current = nth_type_arg(args, 0);
+    }
+    depth
+}
+
+fn optional_inner_depth(type_text: &str) -> u8 {
+    let mut current = type_text;
+    for _ in 0..8 {
+        let Some((short, args)) = outer_type_constructor(current) else {
+            return 0;
+        };
+        if OPTIONAL_WRAPPERS.contains(&short) {
+            return direct_wrapper_depth(nth_type_arg(args, 0));
+        }
+        if DIRECT_WRAPPERS.contains(&short) {
+            current = nth_type_arg(args, 0);
+            continue;
+        }
+        return 0;
+    }
+    0
+}
+
+fn collection_inner_depth(type_text: &str) -> u8 {
+    let mut current = type_text;
+    for _ in 0..8 {
+        let trimmed = strip_rust_outer_refs(current);
+        if let Some(inner) = trimmed.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            let item_type = inner.split(';').next().unwrap_or(inner).trim();
+            return direct_wrapper_depth(item_type);
+        }
+        let Some((short, args)) = outer_type_constructor(trimmed) else {
+            return 0;
+        };
+        if DIRECT_WRAPPERS.contains(&short) || OPTIONAL_WRAPPERS.contains(&short) {
+            current = nth_type_arg(args, 0);
+            continue;
+        }
+        let item_type = if MAP_COLLECTIONS.contains(&short) { nth_type_arg(args, 1) } else { nth_type_arg(args, 0) };
+        return direct_wrapper_depth(item_type);
+    }
+    0
+}
+
+pub fn rust_own_type(type_text: &str, owner_name: &str) -> Option<RustOwn> {
+    match own_type_kind(type_text, owner_name, TypeDialect::Rust)? {
+        OwnKind::Direct => Some(RustOwn::from_depth(direct_wrapper_depth(type_text))),
+        OwnKind::Optional => Some(RustOwn::Optional { inner_depth: optional_inner_depth(type_text) }),
+        OwnKind::Collection => Some(RustOwn::Collection { inner_depth: collection_inner_depth(type_text) }),
+    }
+}
+
+fn record_tuple_fields<'source>(ordered: Place<'source>, owner_name: &'source str, fields: &mut HashMap<&'source str, RustOwn>) {
     for (index, child) in ordered.children().filter(|node| node.is_named() && node.kind() != "visibility_modifier").enumerate() {
         if let (Some(&slot), Some(kind)) = (TUPLE_INDICES.get(index), rust_own_type(child.text(), owner_name)) {
             fields.insert(slot, kind);
@@ -108,8 +267,14 @@ pub fn rust_expr_step<'source>(place: Place<'source>) -> Option<(Option<RustStep
             let callee = place.field("function").filter(|node| node.kind() == "field_expression")?;
             let method = callee.field("field")?.text();
             let base = callee.field("value")?;
-            if PRESERVE_METHODS.contains(&method) {
-                return Some((None, base));
+            if CLONE_METHODS.contains(&method) {
+                return Some((Some(RustStep::Clone), base));
+            }
+            if AS_REF_METHODS.contains(&method) {
+                return Some((Some(RustStep::AsRefConvert { is_deref: DEREF_CONVERT_METHODS.contains(&method) }), base));
+            }
+            if BORROW_METHODS.contains(&method) {
+                return Some((Some(RustStep::BorrowConvert), base));
             }
             if UNWRAP_METHODS.contains(&method) {
                 return Some((Some(RustStep::UnwrapOptional), base));
@@ -123,7 +288,7 @@ pub fn rust_expr_step<'source>(place: Place<'source>) -> Option<(Option<RustStep
     }
 }
 
-pub fn match_pattern_bindings<'source>(pattern: Place<'source>, owner_name: &'source str, variant_name: &'source str, own_types: &OwnTypes<'source>) -> Vec<(Place<'source>, OwnKind)> {
+pub fn match_pattern_bindings<'source>(pattern: Place<'source>, owner_name: &'source str, variant_name: &'source str, own_types: &OwnTypes<'source>) -> Vec<(Place<'source>, RustOwn)> {
     let mut bindings = Vec::new();
     if pattern.kind() == "tuple_struct_pattern"
         && let Some(slots) = own_types.tuple_variant_fields.get(&(owner_name, variant_name))

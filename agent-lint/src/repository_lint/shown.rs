@@ -6,6 +6,7 @@ use crate::linters::Linter;
 use crate::linters::growths::{NO_SHADOW_CODE, Reported, adjusted_message, growth_language, line_text, weight_of};
 use crate::linters::kea::KeaShadows;
 use crate::linters::owners::Owners;
+use crate::linters::oxlint_filter::{OxlintContext, needs_ast_context};
 use crate::rule::{Rule, Stage};
 use crate::rules;
 use crate::text::{Lines, fingerprint_of, shortened};
@@ -40,11 +41,13 @@ fn owned_in_file(stage: Stage, root: &Path, file_path: &str, findings: Vec<Findi
     let language = growth_language(file_language);
     let lines = Lines::of(&text);
     let has_shadow = findings.iter().any(|finding| finding.linter == Linter::Oxlint && finding.code == NO_SHADOW_CODE);
+    let has_ast_filter = findings.iter().any(|finding| finding.linter == Linter::Oxlint && needs_ast_context(&finding.code));
     let kea_shadows = if has_shadow { KeaShadows::in_source(file_language, &text) } else { KeaShadows::default() };
+    let oxlint_context = if has_ast_filter { OxlintContext::of(file_path, file_language, &text) } else { OxlintContext::default() };
     let owned = findings.into_iter().filter_map(|mut finding| {
         let line = line_text(&lines, finding.line);
         let reported = Reported { linter: finding.linter, code: &finding.code, line: finding.line, offset: finding.offset, outer_offset: finding.outer_offset, message: &finding.message };
-        let adjusted = adjusted_message(reported, &lines, &kea_shadows)?;
+        let adjusted = adjusted_message(reported, &lines, &kea_shadows, &oxlint_context)?;
         finding.message = adjusted.into_owned();
         let owner = Owners::at(stage, rules::ALL, finding.linter).owner_of(&finding.code, line, &kinds)?;
         let weight = weight_of(&finding.message, owner.weight);

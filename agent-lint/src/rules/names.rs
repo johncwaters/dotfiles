@@ -1,7 +1,9 @@
+mod assertions;
 mod binding;
 mod dart;
 mod number;
 mod python;
+mod python_context;
 mod rust;
 mod samples;
 mod typescript;
@@ -11,8 +13,6 @@ use crate::file_kind::FileKind;
 use crate::language::Language::{Dart, Python, Rust, Tsx, TypeScript};
 use crate::rule::{Check, Counted, Counting, Rule, Stage};
 use binding::Binding;
-
-const RUST_NAMES: &[&str] = &["identifier", "field_identifier"];
 
 pub const VAGUE_NAMES: Rule = Rule {
     id: "no-vague-names",
@@ -26,7 +26,7 @@ pub const VAGUE_NAMES: Rule = Rule {
     checks: &[
         Check::Tree { languages: &[TypeScript, Tsx], offsets: |tree| typescript::offsets_in(tree, Binding::is_vague) },
         Check::Tree { languages: &[Python], offsets: |tree| python::offsets_in(tree, Binding::is_vague) },
-        Check::Nodes { languages: &[Rust], node_kinds: RUST_NAMES, counts: |name| holds(rust::binding_at(name), Binding::is_vague) },
+        Check::Tree { languages: &[Rust], offsets: |tree| rust::offsets_in(tree, Binding::is_vague) },
         Check::Text { languages: &[Dart], offsets: |masked| dart::offsets_of(masked, |binding| binding.is_vague()) },
     ],
     rewrites: samples::VAGUE_REWRITES,
@@ -44,7 +44,7 @@ pub const BOOLEAN_NAMES: Rule = Rule {
     checks: &[
         Check::Tree { languages: &[TypeScript, Tsx], offsets: |tree| typescript::offsets_in(tree, Binding::hides_its_truth) },
         Check::Tree { languages: &[Python], offsets: |tree| python::offsets_in(tree, Binding::hides_its_truth) },
-        Check::Nodes { languages: &[Rust], node_kinds: RUST_NAMES, counts: |name| holds(rust::binding_at(name), Binding::hides_its_truth) },
+        Check::Tree { languages: &[Rust], offsets: |tree| rust::offsets_in(tree, Binding::hides_its_truth) },
         Check::Text { languages: &[Dart], offsets: |masked| dart::offsets_of(masked, |binding| binding.hides_its_truth()) },
     ],
     rewrites: samples::BOOLEAN_REWRITES,
@@ -62,13 +62,9 @@ pub const DURATION_NAMES: Rule = Rule {
     checks: &[
         Check::Tree { languages: &[TypeScript, Tsx], offsets: |tree| typescript::offsets_in(tree, Binding::hides_its_unit) },
         Check::Tree { languages: &[Python], offsets: |tree| python::offsets_in(tree, Binding::hides_its_unit) },
-        Check::Nodes { languages: &[Rust], node_kinds: RUST_NAMES, counts: |name| holds(rust::binding_at(name), Binding::hides_its_unit) },
+        Check::Tree { languages: &[Rust], offsets: |tree| rust::offsets_in(tree, Binding::hides_its_unit) },
         Check::Text { languages: &[Dart], offsets: |masked| dart::offsets_of(masked, |binding| binding.hides_its_unit()) },
     ],
     rewrites: samples::DURATION_REWRITES,
     passing: samples::MEASURED,
 };
-
-fn holds<'source>(binding: Option<Binding<'source>>, is_refused: fn(&Binding<'source>) -> bool) -> bool {
-    binding.is_some_and(|known| is_refused(&known))
-}

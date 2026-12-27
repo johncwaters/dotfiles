@@ -123,15 +123,45 @@ pub(super) fn invalidate_innermost_scope(entries: &mut [(Range<usize>, bool)], o
     }
 }
 
-fn python_enclosing_scope(place: Place<'_>) -> Range<usize> {
-    let mut current = place.parent();
-    while let Some(node) = current {
-        if matches!(node.kind(), "function_definition" | "module") {
-            return node.range();
-        }
-        current = node.parent();
+const MAX_DURATION_TEXT_BYTES: usize = 512;
+const MAX_DURATION_AST_NODES: usize = 64;
+
+pub(super) fn compact_duration_text(node: Place<'_>) -> Option<String> {
+    let raw = node.text().trim();
+    if raw.len() <= MAX_DURATION_TEXT_BYTES {
+        return Some(raw.to_owned());
     }
-    place.range()
+    let mut stack = vec![node];
+    let mut compact = String::new();
+    let mut visited = 0_usize;
+    while let Some(current) = stack.pop() {
+        visited += 1;
+        if visited > MAX_DURATION_AST_NODES {
+            return None;
+        }
+        if matches!(current.kind(), "comment" | "line_comment" | "block_comment") {
+            continue;
+        }
+        let children: Vec<Place<'_>> = current.children().collect();
+        if !children.is_empty() {
+            stack.extend(children.into_iter().rev());
+            continue;
+        }
+        let token = current.text().trim();
+        if token.is_empty() {
+            continue;
+        }
+        let needs_space =
+            compact.bytes().last().is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_') && token.bytes().next().is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+        if compact.len() + usize::from(needs_space) + token.len() > MAX_DURATION_TEXT_BYTES {
+            return None;
+        }
+        if needs_space {
+            compact.push(' ');
+        }
+        compact.push_str(token);
+    }
+    Some(compact)
 }
 
 fn python_is_mutation(place: Place<'_>) -> Option<(String, usize)> {
@@ -139,7 +169,8 @@ fn python_is_mutation(place: Place<'_>) -> Option<(String, usize)> {
         && let (Some(left), Some(right)) = (place.field("left").filter(|node| node.kind() == "identifier"), place.field("right"))
     {
         let op = place.operator().unwrap_or_default();
-        return (!is_noop_aug_assign(op, right.text())).then(|| (left.text().to_owned(), place.start()));
+        let is_noop = compact_duration_text(right).is_some_and(|text| is_noop_aug_assign(op, &text));
+        return (!is_noop).then(|| (left.text().to_owned(), place.start()));
     }
     if place.kind() == "assignment"
         && let (Some(left), Some(right)) = (place.field("left").filter(|node| node.kind() == "identifier"), place.field("right"))
@@ -166,7 +197,7 @@ fn invalidate_python_binding(bindings: &mut HashMap<String, Vec<PythonScopedCons
     }
 }
 
-fn record_python_assignment(place: Place<'_>, bindings: &mut HashMap<String, Vec<PythonScopedConstant>>, members: &mut HashSet<String>, invalidations: &mut Vec<(String, usize)>) {
+fn record_python_assignment(place: Place<'_>, scope: Range<usize>, bindings: &mut HashMap<String, Vec<PythonScopedConstant>>, members: &mut HashSet<String>, invalidations: &mut Vec<(String, usize)>) {
     let (Some(left), Some(right)) = (place.field("left"), place.field("right")) else {
         return;
     };
@@ -177,12 +208,16 @@ fn record_python_assignment(place: Place<'_>, bindings: &mut HashMap<String, Vec
         record_python_dict_constants(left.text(), right, members);
         return;
     }
-    if is_noop_self_assign(left.text(), right.text()) {
+    let Some(right_text) = compact_duration_text(right) else {
+        invalidations.push((left.text().to_owned(), place.start()));
+        return;
+    };
+    if is_noop_self_assign(left.text(), &right_text) {
         return;
     }
-    let known: HashSet<&str> = PYTHON_WORD.ranges_in(right.text()).into_iter().map(|found| &right.text()[found]).filter(|word| is_python_name_constant_at(bindings, word, place.start())).collect();
-    if is_nonzero_literal(right.text()) || is_fixed_length(right.text(), &known) {
-        push_python_constant(bindings, python_enclosing_scope(place), left.text().to_owned(), true);
+    let known: HashSet<&str> = PYTHON_WORD.ranges_in(&right_text).into_iter().map(|found| &right_text[found]).filter(|word| is_python_name_constant_at(bindings, word, place.start())).collect();
+    if is_nonzero_literal(&right_text) || is_fixed_length(&right_text, &known) {
+        push_python_constant(bindings, scope, left.text().to_owned(), true);
         return;
     }
     invalidations.push((left.text().to_owned(), place.start()));
@@ -230,16 +265,22 @@ fn python_constants(tree: &SyntaxTree) -> PythonConstants {
     let mut bindings: HashMap<String, Vec<PythonScopedConstant>> = HashMap::new();
     let mut members = HashSet::new();
     let mut invalidations: Vec<(String, usize)> = Vec::new();
+    let mut scopes: Vec<Range<usize>> = Vec::new();
     for place in tree.places() {
+        while scopes.pop_if(|scope| scope.end <= place.start()).is_some() {}
         if let Some(mutation) = python_is_mutation(place) {
             invalidations.push(mutation);
             continue;
         }
         if place.kind() == "assignment" {
-            record_python_assignment(place, &mut bindings, &mut members, &mut invalidations);
+            let scope = scopes.last().cloned().unwrap_or_else(|| place.range());
+            record_python_assignment(place, scope, &mut bindings, &mut members, &mut invalidations);
         }
         if place.kind() == "function_definition" {
             record_python_params(place, &mut bindings);
+        }
+        if matches!(place.kind(), "module" | "function_definition") {
+            scopes.push(place.range());
         }
     }
     for (name, offset) in invalidations {
@@ -276,7 +317,7 @@ fn is_python_timer_call(target: &Target) -> Option<bool> {
 
 fn is_fixed_python_sleep_argument(argument_text: &str, names: &HashSet<&str>, members: &HashSet<String>) -> bool {
     let trimmed = argument_text.trim();
-    if trimmed.is_empty() || ZERO_VALUE.matches(trimmed) {
+    if trimmed.is_empty() || trimmed.len() > MAX_DURATION_TEXT_BYTES || ZERO_VALUE.matches(trimmed) {
         return false;
     }
     if members.contains(trimmed) || PY_TIMEDELTA.matches(trimmed) {
@@ -335,14 +376,12 @@ fn record_local_event(place: Place<'_>, local_events: &mut HashSet<String>) {
     }
 }
 
-fn sleep_argument_text<'a>(call: &ResolvedCall<'a>) -> &'a str {
-    let Some(first) = call.arguments.and_then(|list| list.children().find(|child| child.is_named())) else {
-        return "";
-    };
+fn sleep_argument_node<'a>(call: &ResolvedCall<'a>) -> Option<Place<'a>> {
+    let first = call.arguments?.children().find(|child| child.is_named())?;
     if first.kind() == "keyword_argument" {
-        return first.field("value").map(Place::text).unwrap_or_default();
+        return first.field("value");
     }
-    first.text()
+    Some(first)
 }
 
 fn is_escaped_local_event_use(place: Place<'_>) -> bool {
@@ -429,9 +468,11 @@ pub fn python_timers_in(tree: &SyntaxTree) -> Vec<usize> {
             offsets.insert(call.call_start);
             continue;
         }
-        let first_argument = sleep_argument_text(call);
-        let active = constants.names_in_text_at(first_argument, call.call_start);
-        if is_fixed_python_sleep_argument(first_argument, &active, &constants.members) {
+        let Some(first_argument) = sleep_argument_node(call).and_then(compact_duration_text) else {
+            continue;
+        };
+        let active = constants.names_in_text_at(&first_argument, call.call_start);
+        if is_fixed_python_sleep_argument(&first_argument, &active, &constants.members) {
             offsets.insert(call.call_start);
         }
     }

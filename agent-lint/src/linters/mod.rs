@@ -2,6 +2,7 @@ pub mod commands;
 pub mod growths;
 pub mod kea;
 pub mod owners;
+pub mod oxlint_filter;
 pub mod programs;
 pub mod reports;
 pub mod rule_data;
