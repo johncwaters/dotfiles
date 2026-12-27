@@ -86,7 +86,7 @@ function provenScores(touched: string[], committedHash: string): ComparisonRow[]
 
 function askAuditor(brief: string, folder: string): Pick<AuditRow, "verdict" | "droppedRules" | "reasons"> {
   const schemaPath = path.join(folder, "schema.json");
-  const fileList = filesUnder(folder).map((file) => path.relative(folder, file)).join("\n");
+  const fileList = filesUnder(path.resolve(folder)).join("\n");
   fs.writeFileSync(schemaPath, JSON.stringify(AUDIT_SCHEMA));
   const reply = spawnSync("agy", [`--print=${brief}\n${fileList}`, "--mode", "plan", "--model", AUDITOR_MODEL, "--output-format", "json", "--json-schema", schemaPath, "--add-dir", folder], { cwd: folder, encoding: "utf8", timeout: AUDIT_DEADLINE_MS, maxBuffer: 64 * 1024 * 1024 });
   if (reply.error || reply.status !== 0) throw new AuditUnfinishedError(reply.error?.message ?? `${reply.stdout}${reply.stderr}`.trim().slice(-500));
