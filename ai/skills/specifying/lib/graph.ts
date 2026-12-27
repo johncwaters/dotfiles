@@ -656,8 +656,8 @@ function isBinaryFile(filePath: string): boolean {
   }
 }
 
-function measureReadingBytes(resolvedRoot: string, listedPaths: string[], stopAboveBytes: number): ReadingMeasurement {
-  const visitedPaths = new Set<string>();
+const CHANGELOG_BASENAME_PATTERN = /(^|\/)CHANGELOG[^/]*$/;
+function measureReadingBytes(resolvedRoot: string, listedPaths: string[], stopAboveBytes: number, visitedPaths = new Set<string>()): ReadingMeasurement {
   const unmeasurablePaths: string[] = [];
   let totalBytes = 0;
   let hasUncountedPaths = false;
@@ -672,7 +672,7 @@ function measureReadingBytes(resolvedRoot: string, listedPaths: string[], stopAb
       visitedPaths.add(resolvedTarget);
       const fileStatus = fs.statSync(resolvedTarget);
       if (fileStatus.isFile()) {
-        if (!isBinaryFile(resolvedTarget)) totalBytes += fileStatus.size;
+        if (!isBinaryFile(resolvedTarget)) totalBytes += CHANGELOG_BASENAME_PATTERN.test(resolvedTarget.replace(/\\/g, "/")) ? Math.min(fileStatus.size, CHANGED_ONLY_PATH_CAP_BYTES) : fileStatus.size;
         return;
       }
       if (!fileStatus.isDirectory()) return;
@@ -923,32 +923,29 @@ export function validateGraph(value: unknown): string[] {
         addError(errors, 16, `node ${unit.id}`, `add a direct or transitive dependsOn path in either direction with ${otherUnit.id} to order changes sharing ${sharedRepoPath}, such as the edge {"from":"${dependentUnit.id}","kind":"dependsOn","to":"${dependencyUnit.id}"}`);
       }
     }
-  }
-  for (const unit of units) {
-    if (!isSliced) continue;
-    const isWaived = unit.budgetWaiver !== undefined;
-    const changedPaths = unit.changes.map((candidate) => path.resolve(spec.repoRoot, candidate));
-    const splitPath = unit.splits === undefined ? undefined : path.resolve(spec.repoRoot, unit.splits);
-    const allReadPaths = unit.reads.map((candidate) => path.resolve(spec.repoRoot, candidate));
-    if (splitPath !== undefined && !isSplitWellFormed(splitPath, allReadPaths, changedPaths, `node ${unit.id}`, errors)) continue;
-    const readPaths = allReadPaths.filter((readPath) => readPath !== splitPath);
-    const changedOnlyPaths = changedPaths.filter((changedPath) => !readPaths.some((readPath) => staysInside(readPath, changedPath)));
-    const stopAboveBytes = isWaived ? READING_BUDGET_BYTES : Number.POSITIVE_INFINITY;
-    const readMeasurement = measureReadingBytes(resolvedRoot, readPaths, stopAboveBytes);
-    const changedOnlyMeasurements = [...new Set(changedOnlyPaths)].filter((changedPath) => fs.existsSync(changedPath)).map((changedPath) => measureReadingBytes(resolvedRoot, [changedPath], stopAboveBytes));
-    const allMeasurements = [readMeasurement, ...changedOnlyMeasurements];
-    const totalBytes = changedOnlyMeasurements.reduce((runningBytes, measurement) => runningBytes + Math.min(measurement.totalBytes, CHANGED_ONLY_PATH_CAP_BYTES), readMeasurement.totalBytes);
-    const unmeasurablePaths = allMeasurements.flatMap((measurement) => measurement.unmeasurablePaths);
-    if (isWaived) {
-      const isEveryPathCounted = unmeasurablePaths.length === 0 && allMeasurements.every((measurement) => !measurement.hasUncountedPaths);
-      if (isEveryPathCounted && totalBytes <= READING_BUDGET_BYTES) addError(errors, 13, `node ${unit.id}`, `drop budgetWaiver: reads plus capped changes total ${totalBytes} bytes, within ${READING_BUDGET_BYTES} bytes`);
-      continue;
-    }
-    for (const unmeasurablePath of unmeasurablePaths) {
-      addError(errors, 13, `node ${unit.id}`, `path ${unmeasurablePath} cannot be measured; narrow reads and changes to readable paths or supply budgetWaiver`);
-    }
-    if (totalBytes <= READING_BUDGET_BYTES) continue;
-    addError(errors, 13, `node ${unit.id}`, `reads plus capped changes total ${totalBytes} bytes above ${READING_BUDGET_BYTES} bytes; narrow the paths or supply budgetWaiver`);
+    for (const unit of units) validateUnitReadingBudget(unit, spec.repoRoot, resolvedRoot, errors);
   }
   return errors;
+}
+
+function validateUnitReadingBudget(unit: Unit, repoRoot: string, resolvedRoot: string, errors: string[]): void {
+  const changedPaths = unit.changes.map((candidate) => path.resolve(repoRoot, candidate));
+  const splitPath = unit.splits === undefined ? undefined : path.resolve(repoRoot, unit.splits);
+  const allReadPaths = unit.reads.map((candidate) => path.resolve(repoRoot, candidate));
+  if (splitPath !== undefined && !isSplitWellFormed(splitPath, allReadPaths, changedPaths, `node ${unit.id}`, errors)) return;
+  const readPaths = allReadPaths.filter((readPath) => readPath !== splitPath);
+  const changedOnlyPaths = changedPaths.filter((changedPath) => fs.existsSync(changedPath) && !readPaths.some((readPath) => staysInside(readPath, changedPath)));
+  const stopAboveBytes = unit.budgetWaiver !== undefined ? READING_BUDGET_BYTES : Number.POSITIVE_INFINITY;
+  const visitedPaths = new Set<string>();
+  const readMeasurement = measureReadingBytes(resolvedRoot, readPaths, stopAboveBytes, visitedPaths);
+  const changedOnlyMeasurements = changedOnlyPaths.map((changedPath) => measureReadingBytes(resolvedRoot, [changedPath], stopAboveBytes, visitedPaths));
+  const allMeasurements = [readMeasurement, ...changedOnlyMeasurements];
+  const totalBytes = changedOnlyMeasurements.reduce((runningBytes, measurement) => runningBytes + Math.min(measurement.totalBytes, CHANGED_ONLY_PATH_CAP_BYTES), readMeasurement.totalBytes);
+  const unmeasurablePaths = allMeasurements.flatMap((measurement) => measurement.unmeasurablePaths);
+  if (unit.budgetWaiver !== undefined) {
+    if (unmeasurablePaths.length === 0 && allMeasurements.every((measurement) => !measurement.hasUncountedPaths) && totalBytes <= READING_BUDGET_BYTES) addError(errors, 13, `node ${unit.id}`, `drop budgetWaiver: reads plus capped changes total ${totalBytes} bytes, within ${READING_BUDGET_BYTES} bytes`);
+    return;
+  }
+  for (const unmeasurablePath of unmeasurablePaths) addError(errors, 13, `node ${unit.id}`, `path ${unmeasurablePath} cannot be measured; narrow reads and changes to readable paths or supply budgetWaiver`);
+  if (totalBytes > READING_BUDGET_BYTES) addError(errors, 13, `node ${unit.id}`, `reads plus capped changes total ${totalBytes} bytes above ${READING_BUDGET_BYTES} bytes; narrow the paths or supply budgetWaiver`);
 }
