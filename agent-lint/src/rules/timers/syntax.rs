@@ -47,8 +47,8 @@ static RUST: TimerSyntax = TimerSyntax {
     ..NO_TIMERS
 };
 static GO: TimerSyntax = TimerSyntax {
-    timers: Some(Pattern::new(r"\btime\.(?:AfterFunc|NewTimer|NewTicker|Tick)\(")),
-    sleeps: Some(Pattern::new(r"\btime\.Sleep\(|<-time\.After\(")),
+    timers: Some(Pattern::new(r"\btime\.(?:AfterFunc|NewTicker|Tick)\s*\(")),
+    sleeps: Some(Pattern::new(r"\btime\.(?:Sleep|NewTimer)\s*\(|<-time\.After\s*\(")),
     loops: Some((Pattern::new(r"\bfor\b"), Header::Until('{'))),
     ..NO_TIMERS
 };

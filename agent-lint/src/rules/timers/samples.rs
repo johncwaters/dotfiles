@@ -44,6 +44,11 @@ pub const REWRITES: &[Rewrite] = &[
         refused: "package poll\n\nfunc read(worker Worker) {\n\tworker.Start()\n\ttime.Sleep(2 * time.Second)\n}",
         write: "package poll\n\nfunc read(worker Worker) {\n\tworker.Start()\n\t<-worker.Ready\n}",
     },
+    Rewrite {
+        languages: &[Go],
+        refused: "package poll\n\nfunc read(worker Worker) {\n\ttimer := time.NewTimer(5 * time.Second)\n\t<-timer.C\n}",
+        write: "package poll\n\nfunc read(worker Worker) {\n\t<-worker.Ready\n}",
+    },
     Rewrite { languages: &[Java, C, CSharp], refused: "worker.start();\nThread.sleep(500);", write: "worker.start();\nworker.join(deadlineMs);" },
     Rewrite { languages: &[Swift], refused: "worker.start()\nThread.sleep(forTimeInterval: 0.5)", write: "for await reading in worker.readings {\n    show(reading)\n}" },
     Rewrite { languages: &[Kotlin], refused: "worker.start()\ndelay(500)", write: "worker.start()\nworker.join()" },
@@ -51,6 +56,7 @@ pub const REWRITES: &[Rewrite] = &[
     Rewrite { languages: &[GdScript], refused: "door.open()\nawait get_tree().create_timer(0.5).timeout", write: "door.open()\nawait door.animation_finished" },
     Rewrite { languages: &[Ruby], refused: "worker.start\nsleep 2", write: "worker.start\nworker.join(DEADLINE_SECONDS)" },
     Rewrite { languages: &[Shell], refused: "server &\nsleep 2\ncurl \"$url\"", write: "server &\ncurl --retry 5 --retry-connrefused --max-time 10 \"$url\"" },
+    Rewrite { languages: &[Shell], refused: "sleep $((2 + 3))", write: "sleep \"$retry_after\"" },
     Rewrite { languages: &[WorkflowStep], refused: "docker compose up --detach\nsleep 10", write: "docker compose up --detach --wait" },
 ];
 
@@ -65,5 +71,9 @@ pub const PASSING: &[Passing] = &[
     Passing { languages: &[Python], code: "await asyncio.sleep(retry_after)\nawait asyncio.sleep(0)" },
     Passing { languages: &[Rust], code: "async fn wait(retry_after: u64) {\n    sleep(Duration::from_secs(retry_after)).await;\n}" },
     Passing { languages: &[Go], code: "package poll\n\nfunc read(limit time.Duration) {\n\tselect {\n\tcase <-time.After(limit):\n\t}\n}" },
-    Passing { languages: &[Shell, WorkflowStep], code: "sleep \"$retry_after\"\ntimeout 5 curl \"$url\"\nsleep infinity" },
+    Passing { languages: &[Go], code: "package poll\n\nfunc retry(backoff time.Duration) {\n\ttimer := time.NewTimer(backoff)\n\tdefer timer.Stop()\n\t<-timer.C\n}" },
+    Passing {
+        languages: &[Shell, WorkflowStep],
+        code: "sleep \"$retry_after\"\nsleep $((attempt * 10))\nDELAY=1\nuntil ready; do\n  sleep \"$DELAY\"\n  DELAY=$((DELAY * 2))\ndone\ntimeout 5 curl \"$url\"\nsleep infinity",
+    },
 ];

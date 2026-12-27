@@ -263,6 +263,8 @@ pub fn judge(request: &Request, must_end_at: Instant, is_told: impl Fn(&str, usi
         message: format!("{} import each other in a circle; move what they share into a file that imports none of them", circle.members.join(" and ")),
         path: circle.file_path,
         line: circle.line,
+        offset: None,
+        outer_offset: None,
     }));
     for (scope, complaint) in reader.complaints {
         answer.note_about(request, Linter::ImportCircles, scope, &complaint);

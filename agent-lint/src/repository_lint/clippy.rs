@@ -208,7 +208,7 @@ fn findings_in(request: &Request, lints: &[String], workspace: &Workspace, messa
         let is_news = seen.insert((code, path.clone(), message["spans"].to_string()));
         let is_allowed = code == LINT_ALLOWED_IN_TESTS && is_test_file(&path);
         let words = message["message"].as_str().unwrap_or_default();
-        (is_news && !is_allowed).then(|| Finding { linter: Linter::Clippy, code: code.to_owned(), path, line, message: words.to_owned() })
+        (is_news && !is_allowed).then(|| Finding { linter: Linter::Clippy, code: code.to_owned(), path, line, offset: None, outer_offset: None, message: words.to_owned() })
     });
     found.collect()
 }

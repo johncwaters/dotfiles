@@ -1,4 +1,5 @@
-use super::markup::SkeletonTags;
+use super::css_blocks::{css_blocks_in, font_face_ranges};
+use super::markup::{SkeletonTags, merge_sorted_ranges};
 use crate::language::{Language, extension_of, file_name_of};
 use crate::pattern::Pattern;
 use crate::rule::{Report, WholeFile};
@@ -262,34 +263,6 @@ fn selector_subject_names_static_icon(selector: &str) -> bool {
     })
 }
 
-struct CssBlock {
-    selector: Range<usize>,
-    body: Range<usize>,
-}
-
-fn css_blocks_in(code: &str) -> Vec<CssBlock> {
-    let mut blocks = Vec::new();
-    let mut open_stack: Vec<(Range<usize>, usize)> = Vec::new();
-    let mut header_start = 0;
-    for (index, byte) in code.bytes().enumerate() {
-        match byte {
-            b';' => header_start = index + 1,
-            b'{' => {
-                open_stack.push((header_start..index, index + 1));
-                header_start = index + 1;
-            }
-            b'}' => {
-                if let Some((selector, body_start)) = open_stack.pop() {
-                    blocks.push(CssBlock { selector, body: body_start..index });
-                }
-                header_start = index + 1;
-            }
-            _ => {}
-        }
-    }
-    blocks
-}
-
 fn uncommented_offsets(masked: &MaskedText, pattern: &Pattern, body: &str, body_offset: usize) -> Vec<usize> {
     pattern.ranges_in(body).into_iter().filter(|found| !is_in_comment(masked, &(body_offset + found.start..body_offset + found.end))).map(|found| body_offset + found.start).collect()
 }
@@ -354,11 +327,17 @@ fn looping_pulse_class_offsets(masked: &MaskedText, skeletons: &SkeletonTags<'_>
 pub fn style_slop_in(masked: &MaskedText) -> Vec<usize> {
     let mut offsets = Vec::new();
     let transition_pattern = if masked.language == Language::TypeScript { &TIMED_TRANSITION_ALL } else { &CSS_TRANSITION_ALL };
-    for pattern in [&TAILWIND_TRANSITION_ALL, transition_pattern, &HOVER_SCALE_CLASS, &GRADIENT_TEXT, &HEAVY_WEIGHT, &TAILWIND_COLORED_SHADOW] {
+    for pattern in [&TAILWIND_TRANSITION_ALL, transition_pattern, &HOVER_SCALE_CLASS, &GRADIENT_TEXT, &TAILWIND_COLORED_SHADOW] {
         for range in pattern.ranges_in(masked.text) {
             if !is_in_comment(masked, &range) {
                 offsets.push(range.start);
             }
+        }
+    }
+    let font_faces = font_face_ranges(masked);
+    for range in HEAVY_WEIGHT.ranges_in(masked.text) {
+        if !is_in_comment(masked, &range) && !is_ignored_offset(&font_faces, range.start) {
+            offsets.push(range.start);
         }
     }
     let has_pulse_text = masked.text.contains("pulse") || masked.text.contains("PULSE") || masked.text.contains("ping") || masked.text.contains("bounce");
@@ -397,8 +376,7 @@ fn ignored_ranges(text: &str) -> Vec<Range<usize>> {
             ranges.extend(pattern.ranges_in(text));
         }
     }
-    ranges.sort_unstable_by_key(|range| range.start);
-    ranges
+    merge_sorted_ranges(ranges)
 }
 
 fn is_ignored_offset(ranges: &[Range<usize>], offset: usize) -> bool {

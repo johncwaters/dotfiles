@@ -59,6 +59,7 @@ pub const NAMED: &[Passing] = &[
     Passing { languages: &[Python], code: "for i, (low, high) in enumerate(pairs):\n    send(i, low, high)" },
     Passing { languages: &[TypeScript, Tsx, Python], code: "π = 3.14" },
     Passing { languages: &[Python], code: "class Reply:\n    data: bytes" },
+    Passing { languages: &[Python], code: "class Field(BaseField):\n    def to_internal_value(self, data: object) -> object:\n        return data" },
     Passing { languages: &[Python], code: "from typing import ParamSpec, TypeVar\nT = TypeVar('T')\nP = ParamSpec('P')" },
     Passing { languages: &[Rust], code: "impl Load for Deck {\n    fn data(&self) {\n        for i in 0..3 {\n            self.data.push(i);\n        }\n    }\n}" },
     Passing { languages: &[Rust], code: "fn load() {\n    match color {\n        Color::Red => 1,\n        Card { data, .. } => 2,\n    };\n}" },

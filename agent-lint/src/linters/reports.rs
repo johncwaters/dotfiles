@@ -13,6 +13,8 @@ pub struct Finding {
     pub side: Side,
     pub file_index: usize,
     pub line: usize,
+    pub offset: Option<usize>,
+    pub outer_offset: Option<usize>,
     pub code: String,
     pub message: String,
 }
@@ -26,6 +28,8 @@ pub struct Reading {
 pub struct Row {
     pub path: String,
     pub line: usize,
+    pub offset: Option<usize>,
+    pub outer_offset: Option<usize>,
     pub code: String,
     pub message: String,
 }
@@ -42,21 +46,39 @@ fn line_at(holder: &Value, pointer: &str) -> usize {
     holder.pointer(pointer).and_then(Value::as_u64).and_then(|number| usize::try_from(number).ok()).unwrap_or(1)
 }
 
+fn optional_usize_at(holder: &Value, pointer: &str) -> Option<usize> {
+    holder.pointer(pointer).and_then(Value::as_u64).and_then(|number| usize::try_from(number).ok())
+}
+
 fn oxlint_row(diagnostic: &Value) -> Row {
     let code = code_at(diagnostic, "/code");
     let message = text_at(diagnostic, "/message");
     let explained = if code == REJECTED_TYPE_CONFIG_CODE { format!("{message}: {}", text_at(diagnostic, "/help")) } else { message };
-    Row { path: text_at(diagnostic, "/filename"), line: line_at(diagnostic, "/labels/0/span/line"), code, message: explained }
+    Row {
+        path: text_at(diagnostic, "/filename"),
+        line: line_at(diagnostic, "/labels/0/span/line"),
+        offset: optional_usize_at(diagnostic, "/labels/0/span/offset"),
+        outer_offset: optional_usize_at(diagnostic, "/labels/1/span/offset"),
+        code,
+        message: explained,
+    }
 }
 
 fn ruff_row(diagnostic: &Value) -> Row {
-    Row { path: text_at(diagnostic, "/filename"), line: line_at(diagnostic, "/location/row"), code: code_at(diagnostic, "/code"), message: text_at(diagnostic, "/message") }
+    Row {
+        path: text_at(diagnostic, "/filename"),
+        line: line_at(diagnostic, "/location/row"),
+        offset: None,
+        outer_offset: None,
+        code: code_at(diagnostic, "/code"),
+        message: text_at(diagnostic, "/message"),
+    }
 }
 
 fn python_scope_row(row: &Value) -> Row {
     let unread = text_at(row, "/unread");
     let message = if unread.is_empty() { text_at(row, "/message") } else { unread };
-    Row { path: text_at(row, "/path"), line: line_at(row, "/line"), code: code_at(row, "/rule"), message }
+    Row { path: text_at(row, "/path"), line: line_at(row, "/line"), offset: None, outer_offset: None, code: code_at(row, "/rule"), message }
 }
 
 fn shellcheck_row(comment: &Value) -> Row {
@@ -65,11 +87,18 @@ fn shellcheck_row(comment: &Value) -> Row {
         unparsed if SHELL_CODES_OF_UNPARSED_FILES.contains(&unparsed) => UNPARSED_CODE.to_owned(),
         number => format!("SC{number}"),
     };
-    Row { path: text_at(comment, "/file"), line: line_at(comment, "/line"), code, message: text_at(comment, "/message") }
+    Row { path: text_at(comment, "/file"), line: line_at(comment, "/line"), offset: None, outer_offset: None, code, message: text_at(comment, "/message") }
 }
 
 fn biome_row(diagnostic: &Value) -> Row {
-    Row { path: text_at(diagnostic, "/location/path"), line: line_at(diagnostic, "/location/start/line"), code: text_at(diagnostic, "/category"), message: text_at(diagnostic, "/message") }
+    Row {
+        path: text_at(diagnostic, "/location/path"),
+        line: line_at(diagnostic, "/location/start/line"),
+        offset: None,
+        outer_offset: None,
+        code: text_at(diagnostic, "/category"),
+        message: text_at(diagnostic, "/message"),
+    }
 }
 
 fn is_a_biome_lint(diagnostic: &Value) -> bool {
@@ -79,7 +108,7 @@ fn is_a_biome_lint(diagnostic: &Value) -> bool {
 fn ty_row(diagnostic: &Value) -> Row {
     let check_name = text_at(diagnostic, "/check_name");
     let message = text_at(diagnostic, "/description").replacen(&format!("{check_name}: "), "", 1);
-    Row { path: text_at(diagnostic, "/location/path"), line: line_at(diagnostic, "/location/positions/begin/line"), code: format!("ty({check_name})"), message }
+    Row { path: text_at(diagnostic, "/location/path"), line: line_at(diagnostic, "/location/positions/begin/line"), offset: None, outer_offset: None, code: format!("ty({check_name})"), message }
 }
 
 pub fn rows_of(linter: Linter, output_text: &str) -> Option<Vec<Row>> {
@@ -104,7 +133,7 @@ pub fn rows_of(linter: Linter, output_text: &str) -> Option<Vec<Row>> {
 impl Reading {
     pub fn of(linter: Linter, output_text: &str) -> Option<Self> {
         let mut reading = Self { linter, findings: Vec::new(), unread_files: HashSet::new() };
-        for Row { path, line, code, message } in rows_of(linter, output_text)? {
+        for Row { path, line, offset, outer_offset, code, message } in rows_of(linter, output_text)? {
             let Some((side, file_index)) = Side::of_linted_path(&path) else {
                 continue;
             };
@@ -112,7 +141,7 @@ impl Reading {
                 reading.unread_files.insert((side, file_index));
                 continue;
             }
-            reading.findings.push(Finding { side, file_index, line, code, message });
+            reading.findings.push(Finding { side, file_index, line, offset, outer_offset, code, message });
         }
         Some(reading)
     }

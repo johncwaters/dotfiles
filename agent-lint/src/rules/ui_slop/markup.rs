@@ -5,6 +5,7 @@ use crate::rules::button_labels::attributes::attributes_in;
 use crate::rules::button_labels::buttons::{Shape, Tag};
 use crate::rules::button_labels::markup_tags::tags_in;
 use crate::source::masked::MaskedText;
+use crate::source::syntax::{Place, SyntaxTree};
 use std::ops::Range;
 
 static ICON_NAME: Pattern = Pattern::new(r"^(?:[Ii]con|svg)$|[-_]icon$|[a-z0-9]Icon$");
@@ -15,10 +16,8 @@ static OUT_OF_FLOW_POSITION: Pattern = Pattern::new(r#"position\s*:\s*["'`]?(?:a
 static PILCROW_SYMBOL: Pattern = Pattern::new(r"(?i)\u{00B6}|&(?:para|#0*182|#x0*b6);");
 static SECTION_SYMBOL: Pattern = Pattern::new(r"(?i)\u{00A7}|&(?:sect|#0*167|#x0*a7);");
 static MARKDOWN_HEADING_LINE: Pattern = Pattern::new(r"(?m)^[ \t]*#{1,6}[ \t]+[^\n]*");
-static SCRIPT_UI_CONTEXT: Pattern = Pattern::new(concat!(
-    r"(?i)<(?:div|span|button|h[1-6]|p|section|article|header|footer|nav|main|aside|ul|ol|li|a|svg|label|form|input|style|template)(?:[\s/>])",
-    r"|\b(?:innerHTML|outerHTML|insertAdjacentHTML|className|styled\.)|\b(?:css|html)`|::(?:before|after)\b"
-));
+static HTML_TAG_HINT: Pattern = Pattern::new(r"<(?:/?[A-Za-z][^>]*|/?\$\{[^}]+\}[^>]*)>");
+const MAX_CONCAT_BYTES: usize = 16_384;
 const VOID_TAGS: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
 const NON_PLACEHOLDER_TAGS: [&str; 16] = ["img", "svg", "path", "circle", "rect", "line", "polygon", "input", "button", "a", "hr", "br", "video", "audio", "iframe", "canvas"];
 const CONTENT_ATTRS: [&str; 12] = ["label", "text", "aria-label", "title", "alt", "src", "content", "children", "value", "placeholder", "icon", "name"];
@@ -81,9 +80,6 @@ fn is_emoji_char(ch: char) -> bool {
 }
 
 fn emoji_offsets(masked: &MaskedText) -> Vec<usize> {
-    if masked.language == Language::TypeScript && !SCRIPT_UI_CONTEXT.matches(masked.text) {
-        return Vec::new();
-    }
     let mut offsets = Vec::new();
     let mut chars = masked.text.char_indices().peekable();
     while let Some((byte_offset, ch)) = chars.next() {
@@ -214,7 +210,7 @@ fn heading_level_index(name: &str) -> Option<usize> {
     HEADING_TAGS.iter().position(|heading| name.eq_ignore_ascii_case(heading))
 }
 
-fn merge_sorted_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+pub(super) fn merge_sorted_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     ranges.sort_unstable_by_key(|range| (range.start, range.end));
     let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
     for range in ranges {
@@ -288,11 +284,156 @@ fn icon_tag_nudge_offsets(masked: &MaskedText, tags: &[Tag<'_>]) -> Vec<usize> {
     offsets
 }
 
+fn is_html_string(text: &str) -> bool {
+    text.contains('<') && HTML_TAG_HINT.matches(text)
+}
+
+fn is_styled_or_css_callee(callee: Place<'_>) -> bool {
+    let text = callee.text().trim();
+    text == "css" || text == "html" || text == "styled" || text.starts_with("styled.") || text.starts_with("styled(")
+}
+
+fn has_plus_parent(place: Place<'_>) -> bool {
+    let mut current = place.parent();
+    for _ in 0..8 {
+        let Some(parent) = current else {
+            return false;
+        };
+        if parent.kind() == "parenthesized_expression" {
+            current = parent.parent();
+            continue;
+        }
+        return parent.kind() == "binary_expression" && parent.operator() == Some("+");
+    }
+    false
+}
+
+fn is_html_concat(expression: Place<'_>) -> bool {
+    if !expression.text().contains('<') {
+        return false;
+    }
+    let mut stack = vec![expression];
+    let mut pieces: Vec<&str> = Vec::new();
+    let mut total_bytes = 0_usize;
+    while let Some(node) = stack.pop() {
+        if node.kind() == "parenthesized_expression" {
+            stack.extend(node.children().filter(|child| child.is_named()));
+            continue;
+        }
+        if node.kind() == "binary_expression" && node.operator() == Some("+") {
+            stack.extend(node.field("right"));
+            stack.extend(node.field("left"));
+            continue;
+        }
+        if !matches!(node.kind(), "string" | "template_string") {
+            pieces.push(" ");
+            continue;
+        }
+        let literal = node.text();
+        if is_html_string(literal) {
+            return true;
+        }
+        let inner = literal.trim_matches(['"', '\'', '`']);
+        if total_bytes + inner.len() <= MAX_CONCAT_BYTES {
+            total_bytes += inner.len();
+            pieces.push(inner);
+        }
+    }
+    pieces.len() >= 2 && is_html_string(&pieces.concat())
+}
+
+fn call_markup_range(call: Place<'_>) -> Option<Range<usize>> {
+    let callee = call.field("function")?;
+    if call.children().any(|child| child.kind() == "template_string") && is_styled_or_css_callee(callee) {
+        return Some(call.range());
+    }
+    if callee.kind() != "member_expression" {
+        return None;
+    }
+    let method = callee.field("property").map(Place::text)?;
+    let object = callee.field("object")?;
+    if method == "join" && object.kind() == "array" && object.children().any(|child| matches!(child.kind(), "string" | "template_string") && is_html_string(child.text())) {
+        return Some(object.range());
+    }
+    if method != "concat" {
+        return None;
+    }
+    let receiver_is_html = matches!(object.kind(), "string" | "template_string") && is_html_string(object.text());
+    let arg_is_html = call.field("arguments").is_some_and(|args| args.children().any(|child| matches!(child.kind(), "string" | "template_string") && is_html_string(child.text())));
+    (receiver_is_html || arg_is_html).then(|| call.range())
+}
+
+fn collect_html_variables<'source>(tree: &'source SyntaxTree<'source>) -> std::collections::HashSet<&'source str> {
+    let mut names = std::collections::HashSet::new();
+    for place in tree.places() {
+        let (target, value) = match place.kind() {
+            "variable_declarator" => (place.field("name"), place.field("value")),
+            "assignment_expression" | "augmented_assignment_expression" => (place.field("left"), place.field("right")),
+            _ => continue,
+        };
+        if let (Some(name), Some(rhs)) = (target, value)
+            && name.kind() == "identifier"
+            && is_html_string(rhs.text())
+        {
+            names.insert(name.text());
+        }
+    }
+    names
+}
+
+fn script_markup_ranges_in_tree(tree: &SyntaxTree<'_>) -> Vec<Range<usize>> {
+    let html_variables = collect_html_variables(tree);
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    for place in tree.places() {
+        let range = place.range();
+        if ranges.last().is_some_and(|earlier| range.start < earlier.end) {
+            continue;
+        }
+        let added = match place.kind() {
+            "string" | "template_string" if is_html_string(place.text()) => Some(range),
+            "binary_expression" if place.operator() == Some("+") && !has_plus_parent(place) && is_html_concat(place) => Some(range),
+            "call_expression" => call_markup_range(place),
+            "augmented_assignment_expression" if place.operator() == Some("+=") && place.field("left").is_some_and(|left| left.kind() == "identifier" && html_variables.contains(left.text())) => {
+                place.field("right").map(Place::range)
+            }
+            _ => None,
+        };
+        if let Some(found) = added {
+            ranges.push(found);
+        }
+    }
+    merge_sorted_ranges(ranges)
+}
+
+fn script_markup_ranges(masked: &MaskedText) -> Option<Vec<Range<usize>>> {
+    if masked.language != Language::TypeScript {
+        return None;
+    }
+    if !masked.text.contains('<') && !masked.text.contains("styled") && !masked.text.contains("css`") {
+        return Some(Vec::new());
+    }
+    if let Some(grammar) = Language::TypeScript.grammar()
+        && let Some(ranges) = SyntaxTree::read(masked.text, &grammar, masked.file_kinds, script_markup_ranges_in_tree)
+    {
+        return Some(ranges);
+    }
+    Some(masked.strings().filter(|range| is_html_string(&masked.text[(*range).clone()])).cloned().collect())
+}
+
+fn is_in_markup_surface(offset: usize, script_ranges: Option<&[Range<usize>]>) -> bool {
+    let Some(ranges) = script_ranges else {
+        return true;
+    };
+    let index = ranges.partition_point(|range| range.end <= offset);
+    ranges.get(index).is_some_and(|range| range.start <= offset)
+}
+
 pub fn markup_slop_in(masked: &MaskedText) -> Vec<usize> {
     let tags = if matches!(masked.language, Language::Css | Language::NestedCss) { Vec::new() } else { tags_in(masked.text) };
-    let mut offsets = emoji_offsets(masked);
+    let script_ranges = script_markup_ranges(masked);
+    let mut offsets: Vec<usize> = emoji_offsets(masked).into_iter().filter(|offset| is_in_markup_surface(*offset, script_ranges.as_deref())).collect();
     for range in PILCROW_SYMBOL.ranges_in(masked.text) {
-        if !is_in_comment(masked, &range) {
+        if !is_in_comment(masked, &range) && is_in_markup_surface(range.start, script_ranges.as_deref()) {
             offsets.push(range.start);
         }
     }
@@ -301,7 +442,7 @@ pub fn markup_slop_in(masked: &MaskedText) -> Vec<usize> {
         let is_stylesheet = matches!(masked.language, Language::Css | Language::NestedCss);
         let headings = if is_stylesheet { Vec::new() } else { heading_ranges_in(masked, &tags) };
         for range in section_ranges {
-            if !is_in_comment(masked, &range) && (is_stylesheet || is_within_merged(&headings, &range)) {
+            if !is_in_comment(masked, &range) && (is_stylesheet || is_within_merged(&headings, &range)) && is_in_markup_surface(range.start, script_ranges.as_deref()) {
                 offsets.push(range.start);
             }
         }

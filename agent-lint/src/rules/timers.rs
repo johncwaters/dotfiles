@@ -8,6 +8,7 @@ mod samples;
 mod script_imports;
 mod script_tree;
 mod shell_sleeps;
+mod shell_words;
 mod syntax;
 
 use crate::file_kind::FileKind;

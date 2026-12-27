@@ -51,6 +51,8 @@ pub struct Finding {
     pub code: String,
     pub path: String,
     pub line: usize,
+    pub offset: Option<usize>,
+    pub outer_offset: Option<usize>,
     pub message: String,
 }
 
@@ -255,8 +257,8 @@ fn reported_path(root: &Path, run: &PlannedRun, raw_path: &str, lowercase_view: 
 
 fn keep_rows(request: &Request, run: &PlannedRun, rows: Vec<Row>, lowercase_view: Option<&LowercaseView>, answer: &mut Answer) {
     let oxlint_limits = request.rule_data.limit_codes_of(Linter::Oxlint);
-    for Row { path, line, code, message } in rows {
-        let finding = Finding { linter: run.linter, code, path: reported_path(request.root, run, &path, lowercase_view), line, message };
+    for Row { path, line, offset, outer_offset, code, message } in rows {
+        let finding = Finding { linter: run.linter, code, path: reported_path(request.root, run, &path, lowercase_view), line, offset, outer_offset, message };
         match finding.code.as_str() {
             REJECTED_TYPE_CONFIG_CODE => {
                 let scope = NoteScope::TypeAwareIn(tsconfig_folder(&finding.path));

@@ -1,4 +1,5 @@
 mod css;
+mod css_blocks;
 mod markup;
 
 use crate::file_kind::FileKind;
@@ -39,6 +40,7 @@ pub const UI_SLOP_STYLES: Rule = Rule {
         Passing { languages: &[Tsx, Markup, Astro], code: "<div data-slot=\"skeleton\"\n  className=\"animate-pulse rounded-md\" />" },
         Passing { languages: &[Tsx, Markup, Astro], code: "<div className=\"p-[12px] p-[2px] font-semibold tracking-wider uppercase\">Label</div>" },
         Passing { languages: &[Css], code: ".badge-icon { position: absolute; top: 4px; }" },
+        Passing { languages: &[Css], code: "@font-face { font-family: Brand; font-weight: 800; }" },
     ],
 };
 
@@ -52,13 +54,14 @@ pub const UI_SLOP_MARKUP: Rule = Rule {
     instead: "use monochrome vector icons aligned with line-height math and plain headings without decorative symbols",
     checks: &[Check::Text { languages: MARKUP_LANGUAGES, offsets: markup::markup_slop_in }],
     rewrites: &[
-        Rewrite { languages: &[TypeScript], refused: "export const heading = \"\u{00B6} Returns\";", write: "export const heading = \"Returns\";" },
+        Rewrite { languages: &[TypeScript], refused: "export const heading = \"<h2>\u{00B6} Returns</h2>\";", write: "export const heading = \"<h2>Returns</h2>\";" },
         Rewrite { languages: &[Tsx, Markup, Astro, Mdx, Php], refused: "<h2>\u{00B6} Returns</h2>", write: "<h2>Returns</h2>" },
         Rewrite { languages: &[Css, NestedCss], refused: ".badge::before { content: \"\u{1F680}\"; }", write: ".badge::before { content: \"\"; }" },
         Rewrite { languages: &[Tsx, Markup, Astro, Mdx], refused: "<span>\u{1F680} Launch</span>", write: "<span>Launch</span>" },
         Rewrite { languages: &[Tsx, Markup, Astro, Mdx], refused: "<CheckIcon className=\"mt-0.5\" />", write: "<CheckIcon />" },
     ],
     passing: &[
+        Passing { languages: &[TypeScript], code: "export const stateMap = { '\u{1F994}': 'canvas' };" },
         Passing { languages: &[Tsx, Markup, Astro, Mdx], code: "<section><h2>Returns</h2><p>How to send it back</p></section>" },
         Passing { languages: &[Tsx, Markup, Astro, Mdx], code: "<CheckIcon className=\"absolute top-1\" />" },
     ],

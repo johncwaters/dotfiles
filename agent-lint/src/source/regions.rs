@@ -1,7 +1,6 @@
 use super::syntax::SyntaxTree;
 use super::{embedded, lexer, markup, notebook, workflow_steps};
 use crate::file_kind::FileKinds;
-use crate::generated::has_generated_header;
 use crate::language::{Language, extension_of};
 use std::borrow::Cow;
 
@@ -74,9 +73,6 @@ impl Host {
         let outside = Region { language: self.file_language, text: Cow::Owned(markup::outside_code(text, self.file_language)), scripts: scripts.clone() };
         let quoted_markup = scripts.iter().filter_map(|script| quoted_markup_in(script, self.code_language));
         let shown: Vec<Region> = std::iter::once(outside).chain(quoted_markup).collect();
-        if has_generated_header(text) {
-            return shown;
-        }
         let code = scripts.into_iter().map(|script| Region { language: self.code_language, text: Cow::Owned(script), scripts: Vec::new() });
         let styles = markup::styles_in(text).into_iter().map(|(language, style)| Region { language, text: Cow::Owned(style), scripts: Vec::new() });
         code.chain(shown).chain(styles).collect()

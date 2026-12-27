@@ -1,27 +1,27 @@
 use super::calls::{text_after, words_before};
 use super::other_trees::is_noop_self_assign;
+use super::shell_words::{extract_arithmetic_body, find_balanced_arithmetic_end, is_shell_redirection, scan_shell_word_end, scan_shell_word_from, split_shell_operands, unquote_shell_word};
 use crate::pattern::Pattern;
 use crate::source::masked::MaskedText;
 use crate::text::words_in;
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 
-const MAX_LENGTH_BYTES: usize = 80;
+const MAX_LENGTH_BYTES: usize = 4096;
 const MAX_SUBCOMMAND_BYTES: usize = 400;
 const SHELL_KEYWORDS: [&str; 7] = ["do", "then", "else", "if", "while", "until", "builtin"];
+const ASSIGNMENT_PREFIX_KEYWORDS: [&str; 4] = ["export", "readonly", "local", "declare"];
 const SIMPLE_WRAPPERS: [&str; 2] = ["nohup", "setsid"];
 const FLAG_VALUE_WRAPPERS: [&str; 4] = ["nice", "ionice", "chrt", "taskset"];
 const ENV_VALUE_FLAGS: [&str; 5] = ["-u", "-C", "-S", "--unset", "--chdir"];
 const SUDO_VALUE_FLAGS: [&str; 5] = ["-u", "-g", "-C", "-D", "-p"];
 const STDBUF_VALUE_FLAGS: [&str; 3] = ["-i", "-o", "-e"];
 
-static ASSIGNMENT: Pattern =
-    Pattern::new(r#"(?m)^[ \t]*(?:(?:export|readonly|local|declare(?:[ \t]+-\w+)*)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=((?:["']?\$\(\([^()\n]{1,80}\)\)["']?|[^\s;&|)\n#]{0,80}))"#);
+static ASSIGNMENT_HEAD: Pattern = Pattern::new(r"(?m)(?:^|[;&|{(])[ \t]*(?:(?:then|do|else|if|elif)[ \t]+)*(?:(?:export|readonly|local|declare(?:[ \t]+-\w+)*)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=");
 static PURE_NUMBER: Pattern = Pattern::new(r#"^["']?\+?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[smhd]?["']?$"#);
 static VARIABLE_REFERENCE: Pattern = Pattern::new(r#"^["']?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?["']?$"#);
 static DEFAULT_NUMBER: Pattern = Pattern::new(r#"^["']?\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=](["']?\+?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[smhd]?["']?)\}["']?$"#);
-static ARITHMETIC_EXPRESSION: Pattern = Pattern::new(r#"^["']?\$\(\(([^()]{1,80})\)\)["']?$"#);
-static TOKEN: Pattern = Pattern::new(r"[A-Za-z_][A-Za-z0-9_]*|\d+");
+static ARITH_TOKEN: Pattern = Pattern::new(r"0[xX][0-9A-Fa-f]+|\d+#[0-9A-Za-z@_]+|[A-Za-z_][A-Za-z0-9_]*|\d+");
 static LENGTH: Pattern = Pattern::new(r#"^([^\s;&|)]+)"#);
 static PATH_SLEEP: Pattern = Pattern::new(r"(?:/[A-Za-z0-9._-]+)+/sleep\b");
 static SUBSHELL_HEAD: Pattern = Pattern::new(r"\b(?:ba|da|z)?sh\b");
@@ -40,13 +40,18 @@ fn is_nonzero_number(text: &str) -> bool {
     mantissa.bytes().any(|digit| (b'1'..=b'9').contains(&digit))
 }
 
+fn is_nonzero_arith_literal(token: &str) -> bool {
+    let digits = token.strip_prefix("0x").or_else(|| token.strip_prefix("0X")).or_else(|| token.split_once('#').map(|(_, rest)| rest)).unwrap_or(token);
+    digits.bytes().any(|byte| byte != b'0')
+}
+
 fn is_constant_arithmetic(expression: &str, numeric_variables: &HashSet<String>) -> bool {
     let mut has_nonzero_digit = false;
     let mut has_variable = false;
-    for found in TOKEN.ranges_in(expression) {
+    for found in ARITH_TOKEN.ranges_in(expression) {
         let token = &expression[found];
-        if token.bytes().all(|byte| byte.is_ascii_digit()) {
-            has_nonzero_digit |= token.bytes().any(|digit| (b'1'..=b'9').contains(&digit));
+        if token.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            has_nonzero_digit |= is_nonzero_arith_literal(token);
             continue;
         }
         if !numeric_variables.contains(token) {
@@ -57,11 +62,72 @@ fn is_constant_arithmetic(expression: &str, numeric_variables: &HashSet<String>)
     has_nonzero_digit || has_variable
 }
 
+fn is_constant_arithmetic_word(operand: &str, numeric_variables: &HashSet<String>) -> bool {
+    if !operand.contains("$((") {
+        return false;
+    }
+    let mut cursor = 0_usize;
+    let mut has_arithmetic = false;
+    let mut has_nonzero = false;
+    while let Some(relative) = operand[cursor..].find("$((") {
+        let open = cursor + relative;
+        let prefix = unquote_shell_word(&operand[cursor..open]);
+        if !prefix.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'+' | b'.')) {
+            return false;
+        }
+        has_nonzero |= prefix.bytes().any(|byte| (b'1'..=b'9').contains(&byte));
+        let Some(end) = find_balanced_arithmetic_end(operand, open) else {
+            return false;
+        };
+        let body = &operand[open + 3..end - 2];
+        if body.trim().is_empty() {
+            return false;
+        }
+        for found in ARITH_TOKEN.ranges_in(body) {
+            let token = &body[found];
+            if token.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                has_nonzero |= is_nonzero_arith_literal(token);
+                continue;
+            }
+            if !numeric_variables.contains(token) {
+                return false;
+            }
+            has_nonzero = true;
+        }
+        has_arithmetic = true;
+        cursor = end;
+    }
+    let tail = unquote_shell_word(&operand[cursor..]);
+    let tail_without_unit = tail.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(&tail);
+    if !tail_without_unit.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.') {
+        return false;
+    }
+    has_nonzero |= tail_without_unit.bytes().any(|byte| (b'1'..=b'9').contains(&byte));
+    has_arithmetic && has_nonzero
+}
+
 static SHELL_FUNCTION_START: Pattern = Pattern::new(r"(?m)^[ \t]*(?:function[ \t]+[A-Za-z_][A-Za-z0-9_]*(?:[ \t]*\(\s*\))?|[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\s*\))[ \t]*\{");
 
 fn mutates_self(expression: &str, name: &str) -> bool {
-    let mentions = TOKEN.ranges_in(expression).into_iter().any(|found| &expression[found] == name);
+    let mentions = ARITH_TOKEN.ranges_in(expression).into_iter().any(|found| &expression[found] == name);
     mentions && !is_noop_self_assign(name, expression)
+}
+
+fn shell_assignments_in<'text>(unmasked_strings: &'text str, code: &str) -> Vec<(usize, &'text str, &'text str)> {
+    let mut rows = Vec::new();
+    let code_bytes = code.as_bytes();
+    for found in ASSIGNMENT_HEAD.captures_in(code) {
+        let name = found.group(1);
+        let eq_pos = found.range.end - 1;
+        let name_start = eq_pos.saturating_sub(name.len());
+        if code_bytes.get(eq_pos) != Some(&b'=') || code.get(name_start..eq_pos) != Some(name) || ASSIGNMENT_PREFIX_KEYWORDS.contains(&name) {
+            continue;
+        }
+        let value_start = found.range.end;
+        let value_end = scan_shell_word_from(unmasked_strings, value_start);
+        rows.push((found.range.start, &unmasked_strings[name_start..eq_pos], &unmasked_strings[value_start..value_end]));
+    }
+    rows
 }
 
 fn closing_brace_after(bytes: &[u8], open: usize) -> usize {
@@ -91,12 +157,11 @@ struct ScopedShellVars {
 impl ScopedShellVars {
     fn of(unmasked_strings: &str, code: &str) -> Self {
         let function_ranges = shell_function_ranges(code);
-        let assignments = ASSIGNMENT.captures_in(unmasked_strings);
+        let assignments = shell_assignments_in(unmasked_strings, code);
         let mut global_names = HashSet::new();
         let mut global_tainted = HashSet::new();
         let mut function_entries: Vec<(HashSet<String>, HashSet<String>)> = vec![(HashSet::new(), HashSet::new()); function_ranges.len()];
-        for assignment in &assignments {
-            let offset = assignment.range.start;
+        for (offset, name, assigned) in assignments {
             let function_index = function_ranges.iter().position(|range| range.contains(&offset));
             let (names, tainted) = match function_index {
                 Some(index) => {
@@ -105,12 +170,11 @@ impl ScopedShellVars {
                 }
                 None => (&mut global_names, &mut global_tainted),
             };
-            let (name, assigned) = (assignment.group(1), assignment.group(2));
-            if is_nonzero_number(assigned) {
+            if is_nonzero_number(assigned) || is_nonzero_number(&unquote_shell_word(assigned)) {
                 names.insert(name.to_owned());
                 continue;
             }
-            let is_const_arith = ARITHMETIC_EXPRESSION.captures_in(assigned).first().is_some_and(|found| !mutates_self(found.group(1), name) && is_constant_arithmetic(found.group(1), names));
+            let is_const_arith = extract_arithmetic_body(assigned).is_some_and(|body| !mutates_self(body, name) && is_constant_arithmetic(body, names));
             if is_const_arith || VARIABLE_REFERENCE.captures_in(assigned).first().is_some_and(|found| names.contains(found.group(1))) {
                 names.insert(name.to_owned());
                 continue;
@@ -235,7 +299,11 @@ fn starts_a_command(code: &str, start: usize) -> bool {
 }
 
 fn is_constant(length: &str, numeric_variables: &HashSet<String>) -> bool {
-    let Some(token) = LENGTH.captures_in(length).first().map(|found| found.group(1)) else {
+    let trimmed = length.trim();
+    if is_constant_arithmetic_word(trimmed, numeric_variables) {
+        return true;
+    }
+    let Some(token) = LENGTH.captures_in(trimmed).first().map(|found| found.group(1)) else {
         return false;
     };
     if is_nonzero_number(token) {
@@ -247,16 +315,25 @@ fn is_constant(length: &str, numeric_variables: &HashSet<String>) -> bool {
     if let Some(found) = DEFAULT_NUMBER.captures_in(token).first() {
         return is_nonzero_number(found.group(1));
     }
-    ARITHMETIC_EXPRESSION.captures_in(token).first().is_some_and(|found| is_constant_arithmetic(found.group(1), numeric_variables))
+    (!token.starts_with('$') || token.starts_with("$'")) && is_nonzero_number(&unquote_shell_word(token))
 }
 
-fn has_constant_sleep_operand(after: &str, numeric_variables: &HashSet<String>) -> bool {
+fn is_truncated_arithmetic(operand: &str, was_truncated: bool) -> bool {
+    if !was_truncated {
+        return false;
+    }
+    let Some(open) = operand.find("$((") else {
+        return false;
+    };
+    find_balanced_arithmetic_end(operand, open).is_none()
+}
+
+fn has_constant_sleep_operand(after: &str, was_truncated: bool, numeric_variables: &HashSet<String>) -> bool {
     let trimmed = after.trim_start_matches([' ', '\t']);
     if trimmed.len() == after.len() {
         return false;
     }
-    let command_tail = trimmed.split(['\n', ';', '&', '|', ')', '#']).next().unwrap_or_default();
-    let mut operands = command_tail.split_whitespace().peekable();
+    let mut operands = split_shell_operands(trimmed).into_iter().peekable();
     if operands.peek() == Some(&"--") {
         operands.next();
     }
@@ -266,80 +343,15 @@ fn has_constant_sleep_operand(after: &str, numeric_variables: &HashSet<String>) 
             is_redirect_target = false;
             continue;
         }
-        if operand.contains(['<', '>']) {
+        if is_shell_redirection(operand) {
             is_redirect_target = operand.ends_with(['<', '>']);
             continue;
         }
-        if is_constant(operand, numeric_variables) {
+        if is_constant(operand, numeric_variables) || is_truncated_arithmetic(operand, was_truncated) {
             return true;
         }
     }
     false
-}
-
-fn unquote_shell_word(word: &str) -> String {
-    let mut out = String::with_capacity(word.len());
-    let bytes = word.as_bytes();
-    let mut index = 0;
-    let mut quote: u8 = 0;
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if quote == 0 && byte == b'$' && matches!(bytes.get(index + 1), Some(b'\'' | b'"')) {
-            quote = bytes[index + 1];
-            index += 2;
-            continue;
-        }
-        if quote == 0 && matches!(byte, b'\'' | b'"') {
-            quote = byte;
-            index += 1;
-            continue;
-        }
-        if quote != 0 && byte == quote {
-            quote = 0;
-            index += 1;
-            continue;
-        }
-        if quote != b'\'' && byte == b'\\' && index + 1 < bytes.len() {
-            let next = word[index + 1..].chars().next();
-            out.extend(next);
-            index += 1 + next.map_or(1, char::len_utf8);
-            continue;
-        }
-        let Some(letter) = word[index..].chars().next() else {
-            break;
-        };
-        out.push(letter);
-        index += letter.len_utf8();
-    }
-    out
-}
-
-fn scan_shell_word_end(text: &str, start: usize) -> usize {
-    let bytes = text.as_bytes();
-    let mut index = start;
-    let mut quote: u8 = 0;
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if quote == 0 && (byte.is_ascii_whitespace() || b";&|()".contains(&byte)) {
-            break;
-        }
-        if quote != b'\'' && byte == b'\\' && index + 1 < bytes.len() {
-            index += 1 + text[index + 1..].chars().next().map_or(1, char::len_utf8);
-            continue;
-        }
-        if quote == 0 && matches!(byte, b'\'' | b'"') {
-            quote = byte;
-            index += 1;
-            continue;
-        }
-        if quote == byte {
-            quote = 0;
-            index += 1;
-            continue;
-        }
-        index += text[index..].chars().next().map_or(1, char::len_utf8);
-    }
-    index
 }
 
 fn obfuscated_sleep_commands_in(text: &str, code: &str, vars: &ScopedShellVars, skipped: &[&std::ops::Range<usize>]) -> Vec<usize> {
@@ -359,7 +371,9 @@ fn obfuscated_sleep_commands_in(text: &str, code: &str, vars: &ScopedShellVars, 
         }
         let unquoted = unquote_shell_word(token);
         let is_sleep = (unquoted == "sleep" || unquoted.ends_with("/sleep")) && !unquoted.bytes().any(|byte| byte.is_ascii_whitespace());
-        if is_sleep && starts_a_command(code, start) && has_constant_sleep_operand(text_after(text, index, MAX_LENGTH_BYTES), vars.at(start)) {
+        let after = text_after(text, index, MAX_LENGTH_BYTES);
+        let was_truncated = index + after.len() < text.len();
+        if is_sleep && starts_a_command(code, start) && has_constant_sleep_operand(after, was_truncated, vars.at(start)) {
             offsets.push(start);
         }
     }
@@ -375,7 +389,8 @@ fn sleep_commands_in(text: &str, code: &str, vars: &ScopedShellVars, skipped: &[
             continue;
         }
         let after = text_after(text, end, MAX_LENGTH_BYTES);
-        if has_constant_sleep_operand(after, vars.at(start)) {
+        let was_truncated = end + after.len() < text.len();
+        if has_constant_sleep_operand(after, was_truncated, vars.at(start)) {
             offsets.push(start);
         }
     }

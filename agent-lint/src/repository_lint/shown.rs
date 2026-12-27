@@ -2,7 +2,9 @@ use super::Finding;
 use crate::file_kind::FileKinds;
 use crate::judge::NewLine;
 use crate::language::Language;
-use crate::linters::growths::{adjusted_message, growth_language, line_text, weight_of};
+use crate::linters::Linter;
+use crate::linters::growths::{NO_SHADOW_CODE, Reported, adjusted_message, growth_language, line_text, weight_of};
+use crate::linters::kea::KeaShadows;
 use crate::linters::owners::Owners;
 use crate::rule::{Rule, Stage};
 use crate::rules;
@@ -34,11 +36,15 @@ impl Owned {
 fn owned_in_file(stage: Stage, root: &Path, file_path: &str, findings: Vec<Finding>) -> Vec<Owned> {
     let text = std::fs::read(root.join(file_path)).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
     let kinds = FileKinds::of_path(file_path).with_header_of(&text);
-    let language = growth_language(Language::of_file(file_path, &text).unwrap_or(Language::OtherScript));
+    let file_language = Language::of_file(file_path, &text).unwrap_or(Language::OtherScript);
+    let language = growth_language(file_language);
     let lines = Lines::of(&text);
+    let has_shadow = findings.iter().any(|finding| finding.linter == Linter::Oxlint && finding.code == NO_SHADOW_CODE);
+    let kea_shadows = if has_shadow { KeaShadows::in_source(file_language, &text) } else { KeaShadows::default() };
     let owned = findings.into_iter().filter_map(|mut finding| {
         let line = line_text(&lines, finding.line);
-        let adjusted = adjusted_message(finding.linter, &finding.code, &lines, finding.line, &finding.message)?;
+        let reported = Reported { linter: finding.linter, code: &finding.code, line: finding.line, offset: finding.offset, outer_offset: finding.outer_offset, message: &finding.message };
+        let adjusted = adjusted_message(reported, &lines, &kea_shadows)?;
         finding.message = adjusted.into_owned();
         let owner = Owners::at(stage, rules::ALL, finding.linter).owner_of(&finding.code, line, &kinds)?;
         let weight = weight_of(&finding.message, owner.weight);

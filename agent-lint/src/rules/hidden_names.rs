@@ -31,6 +31,10 @@ pub const HIDDEN_NAMES: Rule = Rule {
     ],
     passing: &[
         Passing { languages: &[TypeScript, Tsx], code: "function first(deck) {\n  const card = deck[0];\n  return card;\n}\nfunction last(deck) {\n  const card = deck.at(-1);\n  return card;\n}" },
+        Passing {
+            languages: &[TypeScript],
+            code: "import { actions, kea, key, listeners, props } from 'kea';\nexport const deckLogic = kea([\n  key((props) => props.id),\n  listeners(({ actions }) => ({ load: () => actions.load() })),\n]);",
+        },
         Passing { languages: &[Python], code: "def find(id: str) -> Card:\n    return cards[id]" },
     ],
 };

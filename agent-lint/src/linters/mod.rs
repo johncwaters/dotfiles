@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod growths;
+pub mod kea;
 pub mod owners;
 pub mod programs;
 pub mod reports;

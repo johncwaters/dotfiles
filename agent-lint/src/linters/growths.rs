@@ -1,4 +1,5 @@
 use super::Linter;
+use super::kea::KeaShadows;
 use super::owners::{Owner, Owners};
 use super::reports::Reading;
 use super::workspace::Side;
@@ -16,6 +17,16 @@ const MAX_SHOWN_MESSAGE_CHARACTERS: usize = 160;
 const MAX_KEPT_LINES: usize = 64;
 const MAX_HEADER_SCAN_BYTES: usize = 1024;
 const MAX_PARAMS_CODE: &str = "eslint(max-params)";
+pub const NO_SHADOW_CODE: &str = "eslint(no-shadow)";
+
+pub struct Reported<'finding> {
+    pub linter: Linter,
+    pub code: &'finding str,
+    pub line: usize,
+    pub offset: Option<usize>,
+    pub outer_offset: Option<usize>,
+    pub message: &'finding str,
+}
 
 #[derive(Default)]
 struct Reports {
@@ -54,16 +65,19 @@ fn has_typescript_this_parameter(lines: &Lines<'_>, line: usize) -> bool {
     is_word_at(first_param, 0, "this") && first_param["this".len()..].trim_start().starts_with(':')
 }
 
-pub fn adjusted_message<'message>(linter: Linter, code: &str, lines: &Lines<'_>, line: usize, message: &'message str) -> Option<Cow<'message, str>> {
-    if linter != Linter::Oxlint || code != MAX_PARAMS_CODE || !has_typescript_this_parameter(lines, line) {
-        return Some(Cow::Borrowed(message));
+pub fn adjusted_message<'finding>(reported: Reported<'finding>, lines: &Lines<'_>, kea_shadows: &KeaShadows) -> Option<Cow<'finding, str>> {
+    if reported.linter == Linter::Oxlint && reported.code == NO_SHADOW_CODE && kea_shadows.is_exempt(reported.offset, reported.outer_offset) {
+        return None;
     }
-    let numbers = numbers_in(message);
+    if reported.linter != Linter::Oxlint || reported.code != MAX_PARAMS_CODE || !has_typescript_this_parameter(lines, reported.line) {
+        return Some(Cow::Borrowed(reported.message));
+    }
+    let numbers = numbers_in(reported.message);
     let [.., measured, limit] = numbers.as_slice() else {
-        return Some(Cow::Borrowed(message));
+        return Some(Cow::Borrowed(reported.message));
     };
     let adjusted = measured.saturating_sub(1);
-    (adjusted > *limit).then(|| Cow::Owned(message.replacen(&format!("({measured})"), &format!("({adjusted})"), 1)))
+    (adjusted > *limit).then(|| Cow::Owned(reported.message.replacen(&format!("({measured})"), &format!("({adjusted})"), 1)))
 }
 
 pub fn weight_of(message: &str, weight: Weight) -> usize {
@@ -111,12 +125,17 @@ fn growth_of(rule: &'static Rule, file: &LintedFile, reports: &Reports) -> Optio
 fn growths_in(reading: &Reading, index: usize, file: &LintedFile, rules: &[&'static Rule]) -> Vec<RuleGrowth> {
     let owners = Owners::at_a_write_of(file.path, rules, reading.linter);
     let (lines_before, lines_after) = (Lines::of(file.before), Lines::of(file.after));
+    let has_shadow = reading.linter == Linter::Oxlint && reading.findings.iter().any(|finding| finding.file_index == index && finding.code == NO_SHADOW_CODE);
+    let kea_before = if has_shadow { KeaShadows::in_source(file.language, file.before) } else { KeaShadows::default() };
+    let kea_after = if has_shadow { KeaShadows::in_source(file.language, file.after) } else { KeaShadows::default() };
     let mut reports_by_code: BTreeMap<(&str, &str), (&'static Rule, Reports)> = BTreeMap::new();
     for finding in reading.findings.iter().filter(|finding| finding.file_index == index) {
         let is_after = finding.side == Side::After;
         let source_lines = if is_after { &lines_after } else { &lines_before };
+        let kea_shadows = if is_after { &kea_after } else { &kea_before };
         let line = line_text(source_lines, finding.line);
-        let Some(message) = adjusted_message(reading.linter, &finding.code, source_lines, finding.line, &finding.message) else {
+        let reported = Reported { linter: reading.linter, code: &finding.code, line: finding.line, offset: finding.offset, outer_offset: finding.outer_offset, message: &finding.message };
+        let Some(message) = adjusted_message(reported, source_lines, kea_shadows) else {
             continue;
         };
         let Some(Owner { rule, weight, is_second_reading }) = owners.owner_of(&finding.code, line, &file.kinds) else {

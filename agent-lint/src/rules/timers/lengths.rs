@@ -16,6 +16,7 @@ static NUMERIC_CONSTANT: Pattern = Pattern::new(r"\b(?:const|final)\s+(?:[\w.]+\
 static GO_CONSTANT_BLOCK: Pattern = Pattern::new(r"\bconst\s*\(([^()]{1,4000})\)");
 static GO_BLOCK_CONSTANT: Pattern = Pattern::new(r"(?m)^[ \t]*(\w+)[ \t]*=[ \t]*([^\n]{1,120})$");
 static CONST_ASSERTION: Pattern = Pattern::new(r"\bas\s+const\b");
+static GO_DURATION_UNIT: Pattern = Pattern::new(r"\b[A-Za-z_]\w*\.(?:(?:Nano|Micro|Milli)second|Second|Minute|Hour)\b");
 static PARAMETER_LIST: Pattern = Pattern::new(r"\(([^()]{0,400})\)(?=[^(){}=;\n]{0,80}(?:=>|\{|:[ \t]*\n))");
 static WORD: Pattern = Pattern::new(r"\w+");
 static AWAITED_DELAY: Pattern = Pattern::new(r"(?:\bawait\s|\breturn\s|=>|[\[,])\s*(?:\w+\.)?$");
@@ -23,6 +24,14 @@ static AWAITED_DELAY: Pattern = Pattern::new(r"(?:\bawait\s|\breturn\s|=>|[\[,])
 pub fn is_fixed_length(length: &str, constant_names: &HashSet<&str>) -> bool {
     let without_units = UNIT_WORDS.removed_from(length);
     NAME.ranges_in(&without_units).into_iter().map(|range| &without_units[range]).all(|name| UPPERCASE_CONSTANT.matches(name) || constant_names.contains(name))
+}
+
+pub fn has_go_duration_unit(length: &str) -> bool {
+    GO_DURATION_UNIT.matches(length)
+}
+
+pub fn has_duration_literal(length: &str) -> bool {
+    length.bytes().any(|byte| byte.is_ascii_digit()) || has_go_duration_unit(length)
 }
 
 fn is_numeric(length: &str) -> bool {

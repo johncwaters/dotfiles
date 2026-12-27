@@ -2,6 +2,7 @@ mod indented_branches;
 mod rust_values;
 mod text_branches;
 
+use crate::file_kind::FileKind;
 use crate::language::Language::{C, CSharp, Dart, GdScript, Go, Groovy, Java, Kotlin, Lua, Perl, Php, Python, Ruby, Rust, Scala, Shell, Swift, Tsx, TypeScript};
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
 use crate::source::syntax::Place;
@@ -10,7 +11,7 @@ pub const NO_ELSE: Rule = Rule {
     id: "no-else",
     stage: Stage::Write,
     counting: Counting::NetGrowth,
-    skipped_files: &[],
+    skipped_files: &[FileKind::Generated],
     counted: Counted { one: "else branch", many: "else branches" },
     why: "an else hides the happy path inside a branch",
     instead: "invert the condition and leave early, then write the work unindented; \
