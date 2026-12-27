@@ -1,6 +1,7 @@
 import { asObject, asText, contentText, isSyntheticPrompt, transcriptEntries } from "../skills/running-retros/lib/digest.ts";
-import { declaredAgent, normalizePayload } from "./agent-payload.mjs";
-import { codexRolloutEvents, skillNameAt } from "../skills/running-retros/lib/codex-rollout.mjs";
+import { declaredAgent } from "./agent-payload.mjs";
+import { agyTranscriptEvents } from "../skills/running-retros/lib/agy-transcript.mjs";
+import { codexRolloutEvents } from "../skills/running-retros/lib/codex-rollout.mjs";
 
 export { isSkillRun } from "./skill-run.mjs";
 
@@ -56,55 +57,6 @@ async function* claudeTranscriptEvents(transcriptPath) {
   const skillNamesByToolUseId = new Map();
   for await (const entry of transcriptEntries(transcriptPath)) {
     if (entry) yield* entryEvents(entry, skillNamesByToolUseId);
-  }
-}
-
-const AGY_SLASH_COMMAND = /^\/([\w.-]+)/;
-const AGY_STOP_FEEDBACK_PREFIX = "Stop hook blocked termination:";
-const AGY_READ_TOOLS = new Set(["read_file", "view_file"]);
-const AGY_STEP_TYPES_WITHOUT_TOOL_OUTPUT = new Set(["USER_INPUT", "PLANNER_RESPONSE", "SYSTEM_MESSAGE"]);
-
-function agyRequestText(content) {
-  return (/<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(content)?.[1] ?? content).trim();
-}
-
-function* agyToolCallEvents(step, pendingToolUseIds) {
-  const toolCalls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
-  for (const [callIndex, toolCall] of toolCalls.entries()) {
-    const call = asObject(toolCall) ?? {};
-    const id = `${step.step_index ?? ""}:${callIndex}`;
-    const normalized = normalizePayload({ toolCall: { name: call.name, args: call.args } }, "agy");
-    const input = asObject(normalized.tool_input) ?? {};
-    const skillName = AGY_READ_TOOLS.has(call.name) ? skillNameAt(asText(input.file_path) || asText(input.Path) || JSON.stringify(input)) : undefined;
-    if (skillName) yield { kind: "skillRun", name: skillName };
-    pendingToolUseIds.push(id);
-    yield { kind: "toolUse", id, name: asText(normalized.tool_name), input };
-  }
-}
-
-async function* agyTranscriptEvents(transcriptPath) {
-  const pendingToolUseIds = [];
-  for await (const step of transcriptEntries(transcriptPath)) {
-    if (!step) continue;
-    const content = asText(step.content);
-    if (step.type === "USER_INPUT") {
-      const requestText = agyRequestText(content);
-      const slashCommandName = requestText.match(AGY_SLASH_COMMAND)?.[1];
-      if (requestText) yield { kind: "prompt", text: requestText };
-      if (slashCommandName) yield { kind: "slashCommand", name: slashCommandName };
-      continue;
-    }
-    if (step.type === "SYSTEM_MESSAGE" && content.includes(AGY_STOP_FEEDBACK_PREFIX)) {
-      yield { kind: "stopFeedback", text: content };
-      continue;
-    }
-    if (step.type === "PLANNER_RESPONSE") {
-      if (content.trim()) yield { kind: "reply", text: content };
-      yield* agyToolCallEvents(step, pendingToolUseIds);
-      continue;
-    }
-    if (AGY_STEP_TYPES_WITHOUT_TOOL_OUTPUT.has(step.type) || pendingToolUseIds.length === 0) continue;
-    yield { kind: "toolResult", toolUseId: pendingToolUseIds.shift(), text: content, isError: step.status === "ERROR" };
   }
 }
 

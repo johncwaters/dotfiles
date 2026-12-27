@@ -1,9 +1,9 @@
-import fs from "node:fs";
 import path from "node:path";
 import { normalizePayload, splitPatch } from "../../../hooks/agent-payload.mjs";
-import { asObject, asText, transcriptEntries } from "./digest.ts";
+import { asObject, asText, skillNameAt, transcriptEntries } from "./transcript-lines.ts";
 
-const SKILL_FILE_PATH = /[\\/]skills[\\/]([\w.-]+)[\\/]SKILL\.md\b/;
+export { skillNameAt };
+
 const SCRIPT_TOKEN_SEPARATORS = /[\s"'`]+/;
 const CODEX_SKILL_MESSAGE = /^<skill>\s*<name>([^<]+)<\/name>/;
 const CODEX_SYNTHETIC_PROMPT = /^(?:# AGENTS\.md instructions|<environment_context>|<skill>|<user_instructions>|<turn_aborted>)/;
@@ -55,14 +55,6 @@ function* codexInnerToolCalls(script) {
     const command = commandKey ? readStringArgument(script, argumentsStart + commandKey[0].length) : null;
     if (command !== null) yield { name: "exec_command", input: { cmd: command } };
   }
-}
-
-export function skillNameAt(skillFilePath) {
-  const folderName = skillFilePath.match(SKILL_FILE_PATH)?.[1];
-  if (!folderName) return undefined;
-  const skillFile = skillFilePath.match(/\S*[\\/]skills[\\/][\w.-]+[\\/]SKILL\.md/)?.[0]?.replace(/^["'`]/, "");
-  const frontmatterName = skillFile && fs.existsSync(skillFile) ? /^name:\s*(\S+)/m.exec(fs.readFileSync(skillFile, "utf8"))?.[1] : undefined;
-  return frontmatterName ?? folderName;
 }
 
 function* codexScriptSkillRuns(script) {

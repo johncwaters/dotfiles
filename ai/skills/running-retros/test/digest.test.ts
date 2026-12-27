@@ -3,8 +3,9 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { codexRolloutLines } from "../../../hooks/test/harness.mjs";
+import { agyStep, codexRolloutLines } from "../../../hooks/test/harness.mjs";
 import type { SessionDigest } from "../lib/digest.ts";
 
 const scriptPath = join(import.meta.dirname, "../digest.ts");
@@ -191,6 +192,114 @@ test("CLI digests a Codex rollout: prompts, failed commands, a hook block, and a
   equal(digest.incidents.find((incident) => incident.kind === "hook-denial")?.toolName, "PreToolUse");
 });
 
+test("CLI digests an agy transcript by conversation id: skips SYSTEM_SDK injections, resolves cwd, drops recovered denials and lookup misses, and tracks MultiEdit, specPaths, compaction, rework, and oversized output", (context) => {
+  const rootDirectory = mkdtempSync(join(tmpdir(), "retro-agy-"));
+  context.after(() => rmSync(rootDirectory, { recursive: true, force: true }));
+  const brainDir = join(rootDirectory, "brain");
+  const sessionId = "11111111-2222-3333-4444-555555555555";
+  const logsDir = join(brainDir, sessionId, ".system_generated", "logs");
+  mkdirSync(logsDir, { recursive: true });
+  const workspaceDir = join(rootDirectory, "workspace");
+  mkdirSync(workspaceDir);
+  const database = new DatabaseSync(join(rootDirectory, "conversation_summaries.db"));
+  database.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT NOT NULL, non_top_level NUMERIC NOT NULL DEFAULT 0)");
+  database.prepare("INSERT INTO conversation_summaries (conversation_id, workspace_uris, non_top_level) VALUES (?, ?, ?)").run(
+    sessionId,
+    JSON.stringify([`file://${workspaceDir}`]),
+    0,
+  );
+  database.close();
+  const specPath = join(homedir(), ".agents/specs/dotfiles/agy-retro-spec.json");
+  const gateSkillPath = join(homedir(), ".gemini/config/skills/gating-reviews/SKILL.md");
+  const timed = (body: string) => `Created At: 2026-12-27T07:00:00-07:00\nCompleted At: 2026-12-27T07:00:01-07:00\n${body}`;
+  const withTime = (step: Record<string, unknown>, createdAt: string, extra: Record<string, unknown> = {}) => ({ ...step, created_at: createdAt, ...extra });
+  const steps = [
+    withTime(agyStep(0, "USER_INPUT", "<USER_REQUEST>\nFix the agy digest\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>"), "2026-12-27T14:00:00Z"),
+    withTime({ step_index: 1, source: "SYSTEM_SDK", type: "USER_INPUT", status: "DONE", content: "<USER_REQUEST>\nShow or explain at a glance in the Display pane; chat gets one line.\n</USER_REQUEST>" }, "2026-12-27T14:00:01Z"),
+    withTime(agyStep(2, "PLANNER_RESPONSE", "", [
+      { name: "edit_file", args: { Path: JSON.stringify("/repo/a.ts"), Target: JSON.stringify("old"), Replacement: JSON.stringify("new") } },
+      { name: "write_file", args: { Path: JSON.stringify(specPath), Content: "\"{\"status\":\"sliced\"", Overwrite: "true" } },
+      { name: "run_command", args: { CommandLine: JSON.stringify("which nonexistent-bin"), WaitMsBeforeAsync: "5000" } },
+      { name: "run_command", args: { CommandLine: JSON.stringify("npm test"), WaitMsBeforeAsync: "5000" } },
+      { name: "run_command", args: { CommandLine: JSON.stringify("echo log"), WaitMsBeforeAsync: "5000" } },
+    ]), "2026-12-27T14:00:02Z"),
+    withTime(agyStep(3, "GENERIC", timed("Encountered error in step execution: tool call denied by pre-tool hook: ERROR: function-limits refused"), [], "ERROR"), "2026-12-27T14:00:03Z", { error: "tool call denied by pre-tool hook: ERROR: function-limits refused" }),
+    withTime(agyStep(4, "GENERIC", timed("Created file."), [], "DONE"), "2026-12-27T14:00:04Z"),
+    withTime(agyStep(5, "GENERIC", timed("Command exited with code 1."), [], "DONE"), "2026-12-27T14:00:05Z", { exit_code: 1 }),
+    withTime(agyStep(6, "GENERIC", timed("Command exited with code 1.\nnot ok 1"), [], "DONE"), "2026-12-27T14:00:06Z", { exit_code: 1 }),
+    withTime(agyStep(7, "GENERIC", timed("tool call denied by pre-tool hook: printed from log"), [], "DONE"), "2026-12-27T14:00:06Z"),
+    withTime(agyStep(8, "PLANNER_RESPONSE", "", [
+      { name: "edit_file", args: { Path: "/repo/a.ts", Target: "old", Replacement: "smaller" } },
+      { name: "run_command", args: { CommandLine: "npm test", WaitMsBeforeAsync: 5000 } },
+      { name: "read_file", args: { Path: JSON.stringify(gateSkillPath) } },
+      { name: "read_file", args: { Path: JSON.stringify(gateSkillPath) } },
+      { name: "run_command", args: { CommandLine: "cat big.log", WaitMsBeforeAsync: 5000 } },
+      { name: "edit_file", args: { Path: "/repo/b.ts", Target: "x", Replacement: "y" } },
+    ]), "2026-12-27T14:00:07Z"),
+    withTime(agyStep(9, "GENERIC", timed("Applied 1 edit"), [], "DONE"), "2026-12-27T14:00:08Z"),
+    withTime(agyStep(10, "GENERIC", timed("Command exited with code 1.\nnot ok 2"), [], "DONE"), "2026-12-27T14:00:09Z", { exit_code: 1 }),
+    withTime(agyStep(11, "GENERIC", timed("skill text"), [], "DONE"), "2026-12-27T14:00:10Z"),
+    withTime(agyStep(12, "GENERIC", timed("skill text"), [], "DONE"), "2026-12-27T14:00:11Z"),
+    withTime(agyStep(13, "GENERIC", timed("x".repeat(60000)), [], "DONE"), "2026-12-27T14:00:12Z"),
+    withTime(agyStep(14, "GENERIC", timed("Encountered error in step execution: tool call denied by pre-tool hook: [spec-gate] run /specifying"), [], "ERROR"), "2026-12-27T14:00:13Z", { error: "tool call denied by pre-tool hook: [spec-gate] run /specifying" }),
+    withTime({ step_index: 15, source: "SYSTEM", type: "CHECKPOINT", status: "DONE", content: "# Resuming from a compaction\nSummary" }, "2026-12-27T14:00:14Z"),
+    withTime(agyStep(16, "USER_INPUT", "<USER_REQUEST>\nno, fix the parser instead\n</USER_REQUEST>"), "2026-12-27T14:00:15Z"),
+  ];
+  writeFileSync(join(logsDir, "transcript.jsonl"), `${steps.map((step) => JSON.stringify(step)).join("\n")}\n`);
+  const digestProcess = spawnSync(process.execPath, [scriptPath, sessionId, "--no-git", "--agy-dir", brainDir], { encoding: "utf8", timeout: 5000 });
+  equal(digestProcess.status, 0, digestProcess.stderr);
+  const digest = JSON.parse(digestProcess.stdout) as SessionDigest;
+  equal(digest.sessionId, sessionId);
+  equal(digest.cwd, workspaceDir);
+  equal(digest.startedAt, "2026-12-27T14:00:00Z");
+  equal(digest.endedAt, "2026-12-27T14:00:15Z");
+  equal(digest.promptCount, 2);
+  deepEqual(digest.prompts, [{ line: 17, excerpt: "no, fix the parser instead" }]);
+  deepEqual(digest.editedFiles, [specPath, "/repo/a.ts"]);
+  deepEqual(digest.specPaths, [specPath]);
+  deepEqual(digest.incidents.map((incident) => [incident.kind, incident.line, incident.toolName ?? null]), [
+    ["tool-error", 7, "Bash"],
+    ["review-rework", 9, null],
+    ["tool-error", 11, "Bash"],
+    ["repeated-failure", 11, "Bash"],
+    ["oversized-result", 14, "Bash"],
+    ["hook-denial", 15, "PreToolUse:MultiEdit"],
+    ["compaction", 16, null],
+    ["correction", 17, null],
+  ]);
+  equal(digest.incidents.some((incident) => incident.excerpt.includes("Created At:")), false);
+});
+
+test("CLI since selection discovers top-level agy transcripts, excludes non_top_level subagents, and isolates --agy-dir from Claude projects", (context) => {
+  const rootDirectory = mkdtempSync(join(tmpdir(), "retro-agy-since-"));
+  context.after(() => rmSync(rootDirectory, { recursive: true, force: true }));
+  const brainDir = join(rootDirectory, "brain");
+  const database = new DatabaseSync(join(rootDirectory, "conversation_summaries.db"));
+  database.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT NOT NULL, non_top_level NUMERIC NOT NULL DEFAULT 0)");
+  const insert = database.prepare("INSERT INTO conversation_summaries (conversation_id, workspace_uris, non_top_level) VALUES (?, ?, ?)");
+  const writeAgySession = (id: string, modifiedAt: string, nonTopLevel: number) => {
+    const logsDir = join(brainDir, id, ".system_generated", "logs");
+    mkdirSync(logsDir, { recursive: true });
+    const transcriptPath = join(logsDir, "transcript.jsonl");
+    writeFileSync(transcriptPath, `${JSON.stringify(agyStep(0, "USER_INPUT", "<USER_REQUEST>\nhello\n</USER_REQUEST>"))}\n`);
+    utimesSync(transcriptPath, new Date(modifiedAt), new Date(modifiedAt));
+    insert.run(id, "[]", nonTopLevel);
+    return transcriptPath;
+  };
+  writeAgySession("old-top", "2026-09-01", 0);
+  const laterPath = writeAgySession("later-top", "2026-10-03", 0);
+  const earlierPath = writeAgySession("earlier-top", "2026-10-02", 0);
+  writeAgySession("child-subagent", "2026-10-04", 1);
+  database.close();
+  const digestProcess = spawnSync(process.execPath, [scriptPath, "--since", "2026-10-01", "--no-git", "--agy-dir", brainDir], { encoding: "utf8", timeout: 5000 });
+  equal(digestProcess.status, 0, digestProcess.stderr);
+  const digests = JSON.parse(digestProcess.stdout) as SessionDigest[];
+  deepEqual(digests.map((digest) => [digest.sessionId, digest.transcriptPath]), [
+    ["earlier-top", earlierPath],
+    ["later-top", laterPath],
+  ]);
+});
+
 test("CLI refuses a transcript in no format it reads", (context) => {
   const transcriptDirectory = mkdtempSync(join(tmpdir(), "retro-digest-"));
   context.after(() => rmSync(transcriptDirectory, { recursive: true, force: true }));
@@ -198,5 +307,106 @@ test("CLI refuses a transcript in no format it reads", (context) => {
   writeFileSync(transcriptPath, `${JSON.stringify({ kind: "note", text: "hello" })}\n`);
   const digestProcess = spawnSync(process.execPath, [scriptPath, transcriptPath, "--no-git"], { encoding: "utf8", timeout: 5000 });
   equal(digestProcess.status, 2);
-  ok(digestProcess.stderr.includes("no line is a Claude Code or Codex entry"));
+  ok(digestProcess.stderr.includes("no line is a Claude Code, Codex, or Antigravity entry"));
+});
+
+test("CLI agy edge cases: step_index correlation across missing steps and ERROR_MESSAGE/EPHEMERAL_MESSAGE, CANCELED tool steps, background task completions, persisted-output marker, non-hook ERROR, truncated CRLF CommandLine, transcript_full.jsonl preference, relative --agy-dir, empty agy files, and locked Codex format", (context) => {
+  const rootDirectory = mkdtempSync(join(tmpdir(), "retro-agy-edges-"));
+  context.after(() => rmSync(rootDirectory, { recursive: true, force: true }));
+  const brainDir = join(rootDirectory, "brain");
+  const workspaceDir = join(rootDirectory, "workspace");
+  mkdirSync(workspaceDir);
+  const database = new DatabaseSync(join(rootDirectory, "conversation_summaries.db"));
+  database.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT NOT NULL, non_top_level NUMERIC NOT NULL DEFAULT 0)");
+  const insert = database.prepare("INSERT INTO conversation_summaries (conversation_id, workspace_uris, non_top_level) VALUES (?, ?, ?)");
+  const gateSkillPath = join(homedir(), ".gemini/config/skills/gating-reviews/SKILL.md");
+  const specPath = join(homedir(), ".agents/specs/dotfiles/agy-edge-spec.json");
+  const doubleTimed = (body: string) => `Created At: 2026-12-27T07:00:00-07:00\nCompleted At: 2026-12-27T07:00:01-07:00\nCreated At: 2026-12-27T07:00:00-07:00\nCompleted At: 2026-12-27T07:00:01-07:00\n${body}`;
+
+  const topId = "22222222-3333-4444-5555-666666666666";
+  const topLogs = join(brainDir, topId, ".system_generated", "logs");
+  mkdirSync(topLogs, { recursive: true });
+  writeFileSync(join(topLogs, "transcript.jsonl"), `${JSON.stringify(agyStep(0, "USER_INPUT", "<USER_REQUEST>\nstale compact\n</USER_REQUEST>"))}\n`);
+  const edgeSteps = [
+    agyStep(0, "USER_INPUT", "<USER_REQUEST>\nFix edge cases\n</USER_REQUEST>"),
+    agyStep(1, "PLANNER_RESPONSE", "", [{ name: "run_command", args: { CommandLine: "interrupted-cmd" } }]),
+    agyStep(3, "PLANNER_RESPONSE", "", [
+      { name: "read_file", args: { Path: gateSkillPath } },
+      { name: "edit_file", args: { Path: "/repo/cancel.ts", Target: "a", Replacement: "b" } },
+      { name: "run_command", args: { CommandLine: "node ~/.claude/skills/landing/land.ts", WaitMsBeforeAsync: 500 } },
+      { name: "run_command", args: { CommandLine: "npm test", WaitMsBeforeAsync: 500 } },
+      { name: "run_command", args: { CommandLine: "cat huge.log", WaitMsBeforeAsync: 5000 } },
+      { name: "run_command", args: { CommandLine: "npm run slow", WaitMsBeforeAsync: 5000 } },
+      { name: "run_command", args: { CommandLine: `"node ~/.claude/skills/specifying/validate.ts ${specPath}\\r\\ngrep -q missing foo`, WaitMsBeforeAsync: "5000" } },
+    ]),
+    agyStep(4, "GENERIC", "skill body", [], "DONE"),
+    { step_index: 99, source: "SYSTEM", type: "ERROR_MESSAGE", status: "DONE", content: "transient notice" },
+    { step_index: 100, source: "SYSTEM", type: "EPHEMERAL_MESSAGE", status: "DONE", content: "ephemeral" },
+    agyStep(5, "GENERIC", "Step was canceled", [], "CANCELED"),
+    agyStep(6, "GENERIC", "Tool is running as a background task with task id: conv/task-land", [], "RUNNING"),
+    agyStep(7, "GENERIC", "Tool is running as a background task with task id: conv/task-test", [], "RUNNING"),
+    agyStep(8, "GENERIC", "The tool's output was truncated due to being too long. You can find the full output in a file at file:///tmp/out.txt", [], "DONE"),
+    { ...agyStep(9, "GENERIC", doubleTimed("tool call denied by pre-tool hook: quoted in stdout"), [], "ERROR"), error: "command timed out after 30s" },
+    { ...agyStep(10, "GENERIC", "Command exited with code 1.", [], "DONE"), exit_code: 1 },
+    agyStep(11, "SYSTEM_MESSAGE", '<SYSTEM_MESSAGE>\n[Message] content=Task id "conv/task-land" finished with result:\nCommand exited with code 0.\n{"outcome":"COMMITTED","commit":"abc1234"}\n</SYSTEM_MESSAGE>'),
+    agyStep(12, "SYSTEM_MESSAGE", '<SYSTEM_MESSAGE>\n[Message] content=Task id "conv/task-test" finished with result:\nCommand exited with code 1.\nnot ok 1\n</SYSTEM_MESSAGE>'),
+    agyStep(13, "PLANNER_RESPONSE", "", [
+      { name: "read_file", args: { Path: gateSkillPath } },
+      { name: "run_command", args: { CommandLine: "npm run slow", WaitMsBeforeAsync: 5000 } },
+    ]),
+    agyStep(14, "GENERIC", "skill body", [], "DONE"),
+    agyStep(15, "GENERIC", "passed", [], "DONE"),
+  ];
+  writeFileSync(join(topLogs, "transcript_full.jsonl"), `${edgeSteps.map((step) => JSON.stringify(step)).join("\n")}\n`);
+  insert.run(topId, JSON.stringify([`file://${workspaceDir}`]), 0);
+
+  const emptyId = "33333333-4444-5555-6666-777777777777";
+  const emptyLogs = join(brainDir, emptyId, ".system_generated", "logs");
+  mkdirSync(emptyLogs, { recursive: true });
+  writeFileSync(join(emptyLogs, "transcript_full.jsonl"), "");
+  insert.run(emptyId, JSON.stringify([`file://${workspaceDir}`]), 0);
+
+  const ephemeralId = "44444444-5555-6666-7777-888888888888";
+  const ephemeralLogs = join(brainDir, ephemeralId, ".system_generated", "logs");
+  mkdirSync(ephemeralLogs, { recursive: true });
+  writeFileSync(join(ephemeralLogs, "transcript_full.jsonl"), `${JSON.stringify({ step_index: 0, source: "SYSTEM", type: "EPHEMERAL_MESSAGE", status: "DONE", content: "hi" })}\n`);
+  insert.run(ephemeralId, JSON.stringify([`file://${workspaceDir}`]), 0);
+
+  const subId = "55555555-6666-7777-8888-999999999999";
+  const subLogs = join(brainDir, subId, ".system_generated", "logs");
+  mkdirSync(subLogs, { recursive: true });
+  writeFileSync(join(subLogs, "transcript_full.jsonl"), `${JSON.stringify(agyStep(0, "USER_INPUT", "<USER_REQUEST>\nsub\n</USER_REQUEST>"))}\n`);
+  insert.run(subId, JSON.stringify([`file://${workspaceDir}`]), 1);
+  database.close();
+
+  const relSince = spawnSync(process.execPath, [scriptPath, "--since", "2020-01-01", "--no-git", "--agy-dir", "."], { cwd: brainDir, encoding: "utf8", timeout: 5000 });
+  equal(relSince.status, 0, relSince.stderr);
+  const sinceDigests = JSON.parse(relSince.stdout) as SessionDigest[];
+  deepEqual(sinceDigests.map((digest) => digest.sessionId).sort(), [topId, emptyId, ephemeralId].sort());
+  const topDigest = sinceDigests.find((digest) => digest.sessionId === topId);
+  ok(topDigest);
+  ok(topDigest.transcriptPath.endsWith("transcript_full.jsonl"));
+  deepEqual(topDigest.editedFiles, []);
+  deepEqual(topDigest.specPaths, [specPath]);
+  deepEqual(topDigest.incidents.map((incident) => [incident.kind, incident.line, incident.toolName ?? null]), [
+    ["tool-error", 7, "MultiEdit"],
+    ["oversized-result", 10, "Bash"],
+    ["tool-error", 11, "Bash"],
+    ["tool-error", 14, "Bash"],
+  ]);
+  equal(topDigest.incidents.some((incident) => incident.excerpt.includes("Created At:")), false);
+
+  const codexPath = join(rootDirectory, "codex-with-checkpoint.jsonl");
+  const codexLines = [
+    ...codexRolloutLines("codex_cli_rs", "Check format lock"),
+    { type: "response_item", payload: { type: "function_call", name: "exec_command", call_id: "c1", arguments: JSON.stringify({ cmd: "npm test" }) } },
+    { type: "response_item", payload: { type: "custom_tool_call_output", call_id: "c1", output: "Process exited with code 1\nfail" } },
+    { type: "CHECKPOINT", step_index: 4, content: "checkpoint" },
+  ];
+  writeFileSync(codexPath, `${codexLines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  const codexProcess = spawnSync(process.execPath, [scriptPath, codexPath, "--no-git"], { encoding: "utf8", timeout: 5000 });
+  equal(codexProcess.status, 0, codexProcess.stderr);
+  const codexDigest = JSON.parse(codexProcess.stdout) as SessionDigest;
+  equal(codexDigest.promptCount, 1);
+  deepEqual(codexDigest.incidents.map((incident) => [incident.kind, incident.line]), [["tool-error", 4]]);
 });
