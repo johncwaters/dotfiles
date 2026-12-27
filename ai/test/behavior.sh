@@ -43,6 +43,7 @@ fi
 check "auditing-brand census tests pass" node --test "$topicDir/skills/auditing-brand/test/census.test.ts"
 check "improving-skills keep rule, audit and rollback tests pass" node --test "$topicDir"/skills/improving-skills/test/*.test.ts
 check "securing-browser-code check tests pass" node --test "$topicDir/skills/securing-browser-code/test/check.test.ts"
+check "diagnosing-machine CLI tests pass" node --test "$topicDir/skills/diagnosing-machine/test/diagnose.test.ts"
 check "writing-in-voice draft lint tests pass" node --test "$topicDir/skills/writing-in-voice/test/lint-draft.test.mjs"
 check "designing-ui layout shift tests pass" node --test "$topicDir/skills/designing-ui/test/layout-shift.test.mjs"
 if ((${#workSkillTestFiles[@]} > 0)); then
