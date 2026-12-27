@@ -12,6 +12,7 @@ import {
   runGit,
   writeFile,
 } from "../../landing/test/helpers.ts";
+import { tagFormatPattern } from "../tag-format.ts";
 
 const PUBLISH_SCRIPT = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "publish.ts");
 
@@ -166,3 +167,34 @@ for (const refusal of REFUSALS) {
     });
   });
 }
+
+test("tagFormatPattern and publish accept build-number placeholder N in tag_format", () => {
+  const buildTagPattern = tagFormatPattern("vX.Y.Z+N");
+  assert.equal(buildTagPattern.test("v1.14.0+42"), true);
+  assert.equal(buildTagPattern.test("v1.14.0+N"), false);
+  assert.equal(buildTagPattern.test("v1.14.0"), false);
+
+  withFixture(({ origin, local, releaseCommit }) => {
+    writeFile(
+      local,
+      ".claude/release-profile.json",
+      JSON.stringify({ ...RELEASE_PROFILE, versioning: { tag_format: "vX.Y.Z+N" } }),
+    );
+    runGit(local, ["tag", "-a", "v1.14.0+N", "-m", "v1.14.0+N", "main"]);
+    runGit(local, ["tag", "-a", "v1.14.0", "-m", "v1.14.0", "main"]);
+    runGit(local, ["tag", "-a", "v1.14.0+42", "-m", "v1.14.0+42", "main"]);
+
+    const literalPlaceholderRun = runPublish(local, ["--tag", "v1.14.0+N"]);
+    assert.equal(literalPlaceholderRun.result.outcome, "TAG_INVALID");
+    assert.notEqual(literalPlaceholderRun.code, 0);
+
+    const missingBuildRun = runPublish(local, ["--tag", "v1.14.0"]);
+    assert.equal(missingBuildRun.result.outcome, "TAG_INVALID");
+    assert.notEqual(missingBuildRun.code, 0);
+
+    const buildTagRun = runPublish(local, ["--tag", "v1.14.0+42"]);
+    assert.equal(buildTagRun.result.outcome, "PUBLISHED");
+    assert.equal(buildTagRun.code, 0);
+    assert.equal(gitOutput(origin, ["rev-parse", "refs/tags/v1.14.0+42^{commit}"]), releaseCommit);
+  });
+});
