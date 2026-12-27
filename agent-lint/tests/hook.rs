@@ -14,8 +14,12 @@ fn hook_output(agent: &str, payload_text: &str) -> Output {
     hook.wait_with_output().expect("the hook exits")
 }
 
+fn manifest_directory() -> PathBuf {
+    std::env::var_os("CARGO_MANIFEST_DIR").filter(|value| !value.is_empty()).map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from)
+}
+
 fn recorded_payload(name: &str) -> String {
-    let payload_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/payloads").join(name);
+    let payload_path = manifest_directory().join("tests/payloads").join(name);
     std::fs::read_to_string(payload_path).expect("the payload exists")
 }
 
@@ -394,8 +398,36 @@ fn generated_django_files_skip_style_rules_but_keep_suppressions() {
     assert!(refusal_text("claude", &claude_payload("Write", json!({ "file_path": "/nonexistent/0002_next.py", "content": suppressed_generated }))).contains("ERROR: no-suppressions refused"));
 }
 
+fn wired_pre_edit_timeout_seconds(agent: &str, wiring_file: &str) -> f64 {
+    let wiring_path = manifest_directory().parent().expect("crate sits inside repository").join(wiring_file);
+    let wiring: Value = serde_json::from_str(&std::fs::read_to_string(&wiring_path).expect("hook wiring file exists")).expect("hook wiring is JSON");
+    let expected_suffix = format!("hook pre-edit --agent={agent}");
+    let has_pre_edit_command = |command: &str| command.strip_suffix(&expected_suffix).is_some_and(|prefix| prefix.ends_with("bin/agent-lint ") || prefix.ends_with("bin/agent-lint\" "));
+    let limits_seconds: Vec<f64> = wiring["hooks"]["PreToolUse"]
+        .as_array()
+        .expect("PreToolUse hook list exists")
+        .iter()
+        .flat_map(|matcher_entry| matcher_entry["hooks"].as_array().into_iter().flatten())
+        .filter(|hook_entry| hook_entry["command"].as_str().is_some_and(has_pre_edit_command))
+        .map(|hook_entry| hook_entry["timeout"].as_f64().expect("pre-edit hook declares a numeric timeout"))
+        .collect();
+    assert_eq!(limits_seconds.len(), 1, "{wiring_file} must wire exactly one {expected_suffix} entry");
+    let timeout_seconds = limits_seconds[0];
+    assert!(timeout_seconds.is_finite() && timeout_seconds > 0.0, "{wiring_file} timeout must be positive");
+    timeout_seconds
+}
+
+fn pre_edit_limit_seconds() -> f64 {
+    [("claude", "ai/settings.base.json"), ("codex", "ai/codex-hooks.base.json"), ("agy", "ai/agy-hooks.base.json")]
+        .into_iter()
+        .map(|(agent, wiring_file)| wired_pre_edit_timeout_seconds(agent, wiring_file))
+        .reduce(f64::min)
+        .expect("at least one agent wiring file is configured")
+}
+
 #[test]
 fn deeply_nested_expressions_finish_fast_and_still_refuse_violations() {
+    let limit_seconds = pre_edit_limit_seconds();
     let depth = 100_000;
     let nested_brackets = format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
     let nested_calls = format!("{}1{}", "f(".repeat(depth), ")".repeat(depth));
@@ -413,7 +445,7 @@ fn deeply_nested_expressions_finish_fast_and_still_refuse_violations() {
         let started = std::time::Instant::now();
         let reason = refusal_text("claude", &claude_payload("Write", json!({ "file_path": format!("/nonexistent/{file_name}"), "content": content })));
         let elapsed_seconds = started.elapsed().as_secs_f64();
-        assert!(elapsed_seconds < 3.0, "{file_name} took {elapsed_seconds:.2}s");
+        assert!(elapsed_seconds < limit_seconds, "{file_name} took {elapsed_seconds:.2}s (hook limit is {limit_seconds:.2}s)");
         assert!(reason.contains("ERROR: no-else refused"), "{file_name}: {reason}");
     }
 }
