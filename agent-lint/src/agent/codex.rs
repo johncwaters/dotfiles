@@ -1,10 +1,42 @@
 use super::patch::{FilePatch, Matcher, Operation, file_patches};
 use super::{Baseline, Replacement, edited, path_under, read_baseline, text_field, written};
+use crate::file_kind::{FileKind, FileKinds};
 use crate::judge::FileChange;
+use crate::language::Language;
 use crate::repository_lint::after_edit::EditedFile;
+use crate::rules::ui_slop::is_token_stylesheet_path;
 use serde_json::Value;
 
 pub const EDIT_TOOL: &str = "apply_patch";
+
+const EXEMPTING_KINDS: [FileKind; 6] = [FileKind::Generated, FileKind::Test, FileKind::ToolSettings, FileKind::Migration, FileKind::Svelte, FileKind::DrivesTheProgram];
+
+fn same_language_family(before_language: Language, after_language: Language) -> bool {
+    if before_language == after_language {
+        return true;
+    }
+    let is_script = |language: Language| matches!(language, Language::TypeScript | Language::Tsx);
+    let is_style = |language: Language| matches!(language, Language::Css | Language::NestedCss);
+    (is_script(before_language) && is_script(after_language)) || (is_style(before_language) && is_style(after_language))
+}
+
+fn keeps_moved_baseline(read_path: &str, before: &str, written_path: &str, after: &str) -> bool {
+    let Some(before_language) = Language::of_file(read_path, before) else {
+        return false;
+    };
+    let Some(after_language) = Language::of_file(written_path, after) else {
+        return true;
+    };
+    if !same_language_family(before_language, after_language) {
+        return false;
+    }
+    let before_kinds = FileKinds::of_path(read_path).with_header_of(before).judged_by_its_code(before_language, before);
+    let after_kinds = FileKinds::of_path(written_path).with_header_of(after).judged_by_its_code(after_language, after);
+    if EXEMPTING_KINDS.iter().any(|kind| before_kinds.include(*kind) && !after_kinds.include(*kind)) {
+        return false;
+    }
+    !(is_token_stylesheet_path(read_path, before) && !is_token_stylesheet_path(written_path, after))
+}
 
 fn added(file_path: String, file_patch: &FilePatch) -> Option<FileChange> {
     let new_lines: Vec<&str> = file_patch.hunks.iter().flat_map(|hunk| hunk.new_lines.iter().map(String::as_str)).collect();
@@ -15,7 +47,8 @@ fn updated(file_path: String, read_path: &str, file_patch: &FilePatch, matcher: 
     match read_baseline(read_path) {
         Baseline::Text(before) => {
             let after = file_patch.applied_to(&before, matcher)?;
-            Some(FileChange::whole(file_path, before, after))
+            let baseline = if file_patch.read_path != file_patch.written_path && !keeps_moved_baseline(read_path, &before, &file_path, &after) { String::new() } else { before };
+            Some(FileChange::whole(file_path, baseline, after))
         }
         Baseline::Missing => {
             let hunks = file_patch.hunks.iter();

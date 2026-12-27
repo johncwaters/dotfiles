@@ -159,6 +159,20 @@ pub fn written(file_path: String, content: &str) -> Option<FileChange> {
     }
 }
 
+pub fn appended(file_path: String, content: &str) -> Option<FileChange> {
+    match read_baseline(&file_path) {
+        Baseline::Text(before) => {
+            let addition = with_plain_line_ends(content);
+            let mut after = String::with_capacity(before.len() + addition.len());
+            after.push_str(&before);
+            after.push_str(&addition);
+            Some(FileChange { supplied: Some(addition), ..FileChange::whole(file_path, before, after) })
+        }
+        Baseline::Missing => Some(FileChange::whole(file_path, String::new(), content.to_owned())),
+        Baseline::TooLarge | Baseline::Unreadable => None,
+    }
+}
+
 enum Replay {
     Text(String),
     TooLarge,

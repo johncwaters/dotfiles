@@ -1,3 +1,4 @@
+use crate::deadline;
 use crate::growth::{Findings, FoundLine, Growth};
 use crate::language::{Language, file_name_of};
 use crate::linters::Linting;
@@ -82,6 +83,19 @@ fn supplied_lines(new_lines: &[FoundLine], supplied: Option<&str>) -> Vec<NewLin
     lines.map(NewLine::of).filter(|line| seen.insert(line.shown.clone())).take(A_WRITE.max_shown).collect()
 }
 
+fn matching_before(reader: &Reader, before_text: &str, read: ReadFindings, rules: &[&'static Rule], after: &[Findings]) -> Result<Vec<(usize, Findings)>, &'static str> {
+    let active_indexes: Vec<usize> = after.iter().enumerate().filter(|(_, found)| !found.is_empty()).map(|(index, _)| index).collect();
+    if active_indexes.is_empty() {
+        return Ok(Vec::new());
+    }
+    if before_text.is_empty() {
+        return Ok(active_indexes.into_iter().map(|index| (index, Findings::default())).collect());
+    }
+    let active_rules: Vec<&'static Rule> = active_indexes.iter().map(|&index| rules[index]).collect();
+    let before = read(reader, before_text, &active_rules).ok_or(WAS_UNREADABLE)?;
+    Ok(active_indexes.into_iter().zip(before).collect())
+}
+
 impl FileChange {
     pub fn whole(file_path: String, before: String, after: String) -> Self {
         let whole_content = if after.is_empty() { before.clone() } else { after.clone() };
@@ -116,24 +130,39 @@ impl FileChange {
         Growth::between(found_before, found_after, rule.counting)
     }
 
+    fn changed_growths(&self, rules: &[&'static Rule], growths: &[Growth], losses: Losses, file_language: Language) -> Vec<RuleGrowth> {
+        let changed = rules.iter().zip(growths).filter(|(_, growth)| growth.added > 0 || (losses == Losses::Counted && (growth.added < 0 || !growth.gone_lines.is_empty())));
+        changed.map(|(rule, growth)| self.named(rule, growth, losses, file_language)).collect()
+    }
+
     fn growths_read_by(&self, read: ReadFindings, rules: &[&'static Rule], losses: Losses) -> Result<Vec<RuleGrowth>, &'static str> {
+        if deadline::is_expired() {
+            return Err(IS_UNREADABLE);
+        }
         let Some(reader) = self.reader() else {
             return Ok(Vec::new());
         };
         let mut growths: Vec<Growth> = rules.iter().map(|_| Growth::default()).collect();
-        for part in &self.parts {
+        if let [part] = self.parts.as_slice()
+            && losses == Losses::Ignored
+        {
             let after = read(&reader, &part.after, rules).ok_or(IS_UNREADABLE)?;
-            let has_nothing_to_compare = losses == Losses::Ignored && self.parts.len() == 1 && after.iter().all(Findings::is_empty);
-            if has_nothing_to_compare {
-                return Ok(Vec::new());
+            for (index, found_before) in matching_before(&reader, &part.before, read, rules, &after)? {
+                growths[index].absorb(self.growth_of(rules[index], &reader, &part.before, (&found_before, &after[index])));
             }
+            return Ok(self.changed_growths(rules, &growths, losses, reader.language()));
+        }
+        for part in &self.parts {
+            if deadline::is_expired() {
+                return Err(IS_UNREADABLE);
+            }
+            let after = read(&reader, &part.after, rules).ok_or(IS_UNREADABLE)?;
             let before = read(&reader, &part.before, rules).ok_or(WAS_UNREADABLE)?;
             for ((rule, growth), found) in rules.iter().zip(&mut growths).zip(before.iter().zip(&after)) {
                 growth.absorb(self.growth_of(rule, &reader, &part.before, found));
             }
         }
-        let changed = rules.iter().zip(&growths).filter(|(_, growth)| growth.added > 0 || (losses == Losses::Counted && (growth.added < 0 || !growth.gone_lines.is_empty())));
-        Ok(changed.map(|(rule, growth)| self.named(rule, growth, losses, reader.language())).collect())
+        Ok(self.changed_growths(rules, &growths, losses, reader.language()))
     }
 
     fn named(&self, rule: &'static Rule, growth: &Growth, losses: Losses, file_language: Language) -> RuleGrowth {
@@ -207,8 +236,13 @@ fn without_second_readings(growths: Vec<RuleGrowth>) -> Vec<RuleGrowth> {
 
 pub fn refused_writes(changes: &[FileChange], rules: &[&'static Rule]) -> Vec<Refusal> {
     let linting = Linting::start(changes);
-    let read_here = changes.iter().flat_map(|change| change.growths_at_a_write(rules));
-    let mut growths: Vec<RuleGrowth> = read_here.collect();
+    let mut growths: Vec<RuleGrowth> = Vec::new();
+    for change in changes {
+        if deadline::is_expired() {
+            break;
+        }
+        growths.extend(change.growths_at_a_write(rules));
+    }
     growths.extend(linting.into_iter().flat_map(|started| started.growths(rules)));
     refusals_from(&without_second_readings(growths), rules, &A_WRITE, |rule, found| format!("ERROR: {} refused this write to {}.", rule.id, growing_names(found, file_name_of)))
 }

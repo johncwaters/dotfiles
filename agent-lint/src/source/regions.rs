@@ -1,5 +1,6 @@
 use super::syntax::SyntaxTree;
 use super::{embedded, lexer, markup, notebook, workflow_steps};
+use crate::deadline;
 use crate::file_kind::FileKinds;
 use crate::language::{Language, extension_of};
 use std::borrow::Cow;
@@ -71,21 +72,33 @@ impl Host {
     fn markup_regions(&self, text: &str) -> Vec<Region<'static>> {
         let scripts = markup::scripts_in(text, self.file_language, self.is_templated);
         let outside = Region { language: self.file_language, text: Cow::Owned(markup::outside_code(text, self.file_language)), scripts: scripts.clone() };
-        let quoted_markup = scripts.iter().filter_map(|script| quoted_markup_in(script, self.code_language));
-        let shown: Vec<Region> = std::iter::once(outside).chain(quoted_markup).collect();
+        let mut shown = vec![outside];
+        for script in &scripts {
+            if deadline::is_expired() {
+                return Vec::new();
+            }
+            if let Some(region) = quoted_markup_in(script, self.code_language) {
+                shown.push(region);
+            }
+        }
         let code = scripts.into_iter().map(|script| Region { language: self.code_language, text: Cow::Owned(script), scripts: Vec::new() });
         let styles = markup::styles_in(text).into_iter().map(|(language, style)| Region { language, text: Cow::Owned(style), scripts: Vec::new() });
         code.chain(shown).chain(styles).collect()
     }
 
     pub fn regions_in<'text>(&self, text: &'text str) -> Option<Vec<Region<'text>>> {
+        if deadline::is_expired() {
+            return None;
+        }
         if markup::is_markup(self.file_language) {
-            return Some(self.markup_regions(text));
+            let regions = self.markup_regions(text);
+            return (!deadline::is_expired()).then_some(regions);
         }
         if self.file_language == Language::Notebook {
             return notebook::code_in(text).map(|code| vec![Region { language: Language::Notebook, text: Cow::Owned(code), scripts: Vec::new() }]);
         }
         let code = Region { language: self.file_language, text: embedded::without_embedded_text(text, self.file_language), scripts: Vec::new() };
-        Some(std::iter::once(code).chain(regions_inside(text, self.file_language)).collect())
+        let regions: Vec<Region<'text>> = std::iter::once(code).chain(regions_inside(text, self.file_language)).collect();
+        (!deadline::is_expired()).then_some(regions)
     }
 }

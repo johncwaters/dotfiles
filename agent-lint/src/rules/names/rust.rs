@@ -147,7 +147,7 @@ fn coordinate_container_of(name: Place) -> Option<usize> {
     }
     let pattern = std::iter::successors(Some(name), |part| part.parent().filter(|parent| is_pattern_part(*parent))).take(MAX_WRAPPINGS).last()?;
     let owner = pattern.parent().filter(|owner| is_whole_pattern(pattern, *owner))?;
-    if matches!(pattern.kind(), "tuple_pattern" | "slice_pattern") {
+    if matches!(pattern.kind(), "tuple_pattern" | "slice_pattern" | "tuple_struct_pattern") {
         return Some(pattern.id());
     }
     match owner.kind() {
@@ -180,7 +180,7 @@ fn is_coordinate(name: Place, coordinate_containers: &HashSet<usize>) -> bool {
 }
 
 fn bound<'source>(name: Place<'source>, coordinate_containers: &HashSet<usize>, bool_param_counts: &mut HashMap<usize, usize>) -> Option<Binding<'source>> {
-    if name.is_field("type") || name.text().starts_with(|letter: char| letter.is_ascii_uppercase()) {
+    if name.kind() == "field_identifier" || name.is_field("type") || name.text().starts_with(|letter: char| letter.is_ascii_uppercase()) {
         return None;
     }
     let pattern = std::iter::successors(Some(name), |part| part.parent().filter(|parent| is_pattern_part(*parent))).take(MAX_WRAPPINGS).last()?;

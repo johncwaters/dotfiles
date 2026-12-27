@@ -1,10 +1,12 @@
 use super::attributes::attributes_in;
+use super::template_branches::{has_stateful_child_branch, has_stateful_svelte_if};
 use crate::pattern::Pattern;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-const LABEL_ATTRIBUTES: [&str; 13] = ["label", "text", "children", "title", "content", ":label", "v-bind:label", "aria-label", ":aria-label", "v-bind:aria-label", "value", ":value", "v-bind:value"];
+const VISIBLE_LABEL_ATTRIBUTES: [&str; 9] = ["label", "text", "children", "content", ":label", "v-bind:label", "value", ":value", "v-bind:value"];
+const A11Y_LABEL_ATTRIBUTES: [&str; 6] = ["aria-label", ":aria-label", "v-bind:aria-label", "title", ":title", "v-bind:title"];
 const BUTTON_NAMES: [&str; 4] = ["Button", "button", "btn", "Btn"];
 const SUBMIT_TYPES: [&str; 3] = ["submit", "button", "reset"];
 
@@ -17,12 +19,9 @@ static PROGRESS_LABEL: Pattern = Pattern::new(concat!(
 ));
 static CHOSEN_TEXT: Pattern = Pattern::new(r#"\{((?:[^{}?]|\{[^{}]*\})*)\?((?:[^{}:]|\{[^{}]*\})*):((?:[^{}]|\{[^{}]*\})*)\}"#);
 static REACTIVE_EXPR: Pattern = Pattern::new(r#"\{[^{}]*&&[^{}]*\}|\{[^{}]*`[^`]*\$\{[^{}]+\}[^`]*`[^{}]*\}|\{\{\s*[A-Za-z_$][\w$.]*\s*\(\s*[^'"`)\s][^)]*\)\s*\}\}"#);
+static STATEFUL_A11Y_EXPR: Pattern = Pattern::new(r#"\{[^{}]*&&[^{}]*\}|\{\{\s*[A-Za-z_$][\w$.]*\s*\(\s*[^'"`)\s][^)]*\)\s*\}\}"#);
 static FALLBACK_EXPR: Pattern = Pattern::new(r"\{\s*([^{}]*?)\s*(\?\?|\|\|)\s*([^{}]*?)\s*\}");
-static PLAIN_PROP_LHS: Pattern = Pattern::new(r"^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*$");
-static SVELTE_SLOT_CONDITION: Pattern = Pattern::new(r"^\$\$slots(?:\.[A-Za-z_$][\w$]*)?$");
-static VUE_SLOT_IF: Pattern = Pattern::new(r#"(?i)^<slot\b[^>]*\bv-if\s*=\s*['"]\s*\$slots(?:\.[A-Za-z_$][\w$]*)?\s*['"][^>]*>$"#);
-static VUE_PLAIN_ELSE: Pattern = Pattern::new(r"(?i)\bv-else(?:\s|>|/)");
-static VUE_ELSE_IF: Pattern = Pattern::new(r"(?i)\bv-else-if\s*=");
+pub(super) static PLAIN_PROP_LHS: Pattern = Pattern::new(r"^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*$");
 static STATE_LOOKUP: Pattern = Pattern::new(concat!(
     r#"\{[^{}]*(?:(?:[A-Za-z_$][\w$]*|\]|\))\s*\[([^\[\]'"`]*[A-Za-z_$][^\[\]'"`]*)\]"#,
     r#"|\.(?:get|at)\(([^()'"`]*[A-Za-z_$][^()'"`]*)\))[^{}]*\}"#,
@@ -33,14 +32,13 @@ static COUNT: Pattern = Pattern::new(concat!(
     r"|(?:\b|_)total(?:\b|_|[A-Z])|(?:\b|[a-z0-9_])Total(?:\b|_|[A-Z])|(?:\b|_)TOTAL(?:\b|_))[^{}]*\}"
 ));
 static SPINNER: Pattern = Pattern::new(concat!(
-    r"(?i)<(?:[A-Z][\w.]*)?(?:Spinner|Loader|CircularProgress|ProgressCircular|ProgressIndicator|ActivityIndicator|ProgressBar|LinearProgress|Skeleton)\b",
+    r"(?i)<(?:[A-Z][\w.]*)?(?:Spinner\w*|Loader\w*|CircularProgress|ProgressCircular|ProgressIndicator|ActivityIndicator|ProgressBar|LinearProgress|Skeleton)\b",
     r"|<[a-z]+-(?:spinner|loader|progress-circular|progress)\b|<progress\b|\brole\s*=\s*['\x22](?:progressbar|status)['\x22]",
     r"|\banimate-(?:spin|pulse|bounce)\b|\bspinner\b|\bv-text\s*=|<Show\b|<Switch\b",
     r"|\b(?:is)?[lL]oading\s*=\s*\{|\b(?::|v-bind:)loading\s*=",
 ));
-static CHILD_BRANCH_DIRECTIVE: Pattern = Pattern::new(r"(?i)\b(?:v-if|v-else)\s*=");
 static SPINNER_VALUE: Pattern = Pattern::new(r"(?i)\{[^{}]*\b(?:spinner|animate-(?:spin|pulse|bounce))\b[^{}]*\}");
-static SINGLE_INTERPOLATION: Pattern = Pattern::new(r"^\{\{?\s*([A-Za-z_$][\w$]*)\s*\}?\}$");
+pub(super) static SINGLE_INTERPOLATION: Pattern = Pattern::new(r"^\{\{?\s*([A-Za-z_$][\w$]*)\s*\}?\}$");
 static GENERIC_LABEL: Pattern = Pattern::new(r"(?i)^(?:submit|ok|confirm)[.!]*$");
 static BOOL_STATE_NAME: Pattern = Pattern::new(r"^(?:is|has|can|should)[A-Z_]|^(?:loading|saving|busy|pending|submitting|disabled|fetching|running)$");
 
@@ -61,6 +59,8 @@ pub struct Tag<'text> {
 struct Button {
     start: usize,
     label: String,
+    a11y_label: String,
+    has_non_empty_visible_attr: bool,
     attribute_labels: Vec<String>,
     inner_text: String,
     tags: String,
@@ -125,7 +125,7 @@ fn unwrap_progress_text(raw: &str) -> Cow<'_, str> {
     Cow::Borrowed(current.trim_matches(['"', '\'', '`']).trim())
 }
 
-fn has_progress_label(label: &str) -> bool {
+pub(super) fn has_progress_label(label: &str) -> bool {
     for line in label.lines() {
         let cleaned = unwrap_progress_text(line);
         if !cleaned.is_empty() && PROGRESS_LABEL.matches(&cleaned) {
@@ -204,110 +204,41 @@ fn has_state_lookup(label: &str, render_params: &HashSet<&str>) -> bool {
     })
 }
 
-fn has_chosen_text(label: &str, stateful_vars: &HashSet<&str>) -> bool {
+fn has_constant_text_beside_ternary(label: &str) -> bool {
+    let without_ternaries = CHOSEN_TEXT.removed_from(label);
+    let mut brace_depth = 0_usize;
+    for byte in without_ternaries.bytes() {
+        if byte == b'{' {
+            brace_depth += 1;
+            continue;
+        }
+        if byte == b'}' {
+            brace_depth = brace_depth.saturating_sub(1);
+            continue;
+        }
+        if brace_depth == 0 && !byte.is_ascii_whitespace() {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_chosen_text(label: &str, stateful_vars: &HashSet<&str>, allows_icon_pair: bool) -> bool {
     CHOSEN_TEXT.captures_in(label).into_iter().any(|found| {
         let (condition, then_branch, else_branch) = (found.group(1).trim(), found.group(2).trim(), found.group(3).trim());
-        !(condition == then_branch && is_safe_fallback(condition, "||", else_branch, stateful_vars))
+        let is_safe_default = condition == then_branch && is_safe_fallback(condition, "||", else_branch, stateful_vars);
+        let is_icon_pair = allows_icon_pair && then_branch.is_empty() && else_branch.is_empty() && has_constant_text_beside_ternary(label);
+        !is_safe_default && !is_icon_pair
     })
 }
 
-fn is_single_balanced(text: &str, open: u8, close: u8) -> bool {
-    let (bytes, mut depth, mut quote) = (text.as_bytes(), 0_usize, None);
-    if bytes.first() != Some(&open) || bytes.last() != Some(&close) {
-        return false;
+fn formatted_attribute_label(attribute: &super::attributes::Attribute<'_>) -> String {
+    if is_vue_binding(attribute.name)
+        && let Some(inner) = strip_quotes(attribute.value)
+    {
+        return format!("{{{inner}}}\n");
     }
-    for (index, &byte) in bytes.iter().enumerate() {
-        if let Some(active) = quote {
-            quote = (byte != active || bytes.get(index.wrapping_sub(1)) == Some(&b'\\')).then_some(active);
-            continue;
-        }
-        if matches!(byte, b'"' | b'\'' | b'`') {
-            quote = Some(byte);
-            continue;
-        }
-        depth = depth + usize::from(byte == open) - usize::from(byte == close);
-        if depth == 0 {
-            return index + 1 == bytes.len();
-        }
-    }
-    false
-}
-
-fn is_safe_svelte_else(else_branch: &str, stateful_vars: &HashSet<&str>) -> bool {
-    let trimmed = else_branch.trim();
-    if trimmed.is_empty() || (!trimmed.contains('{') && !has_progress_label(trimmed)) {
-        return true;
-    }
-    !has_progress_label(trimmed) && SINGLE_INTERPOLATION.captures_in(trimmed).into_iter().next().is_some_and(|found| !stateful_vars.contains(found.group(1)) && !is_bool_state_name(found.group(1)))
-}
-
-fn is_safe_svelte_children_if(condition: &str, then_branch: &str, else_branch: Option<&str>, child_tags: &str, stateful_vars: &HashSet<&str>) -> bool {
-    let cond = condition.trim();
-    let is_slot_check = SVELTE_SLOT_CONDITION.matches(cond);
-    let is_plain_prop = PLAIN_PROP_LHS.matches(cond) && !stateful_vars.contains(cond.split(['.', '?']).next().unwrap_or(cond)) && !is_bool_state_name(cond);
-    let then_trimmed = then_branch.trim();
-    let renders_condition = is_single_balanced(then_trimmed, b'{', b'}')
-        && then_trimmed
-            .strip_prefix("{@render")
-            .and_then(|rest| rest.strip_suffix('}'))
-            .and_then(|expr| expr.trim().strip_prefix(cond))
-            .map(|after| after.trim().strip_prefix("?.").unwrap_or(after.trim()))
-            .is_some_and(|args| is_single_balanced(args, b'(', b')'));
-    let renders_slot = then_trimmed.is_empty() && child_tags.contains("<slot") && (is_slot_check || cond.contains("slot") || cond.contains("children"));
-    (is_slot_check || is_plain_prop) && (renders_condition || renders_slot) && else_branch.is_none_or(|branch| is_safe_svelte_else(branch, stateful_vars))
-}
-
-fn has_stateful_svelte_if(label: &str, child_tags: &str, stateful_vars: &HashSet<&str>) -> bool {
-    let mut rest = label;
-    while let Some(start) = rest.find("{#if") {
-        let after_open = &rest[start + 4..];
-        let Some(cond_end) = after_open.find('}') else {
-            return true;
-        };
-        let condition = &after_open[..cond_end];
-        let after_cond = &after_open[cond_end + 1..];
-        let Some(close_pos) = after_cond.find("{/if}") else {
-            return true;
-        };
-        let body = &after_cond[..close_pos];
-        if body.contains("{#if") || body.contains("{:else if") {
-            return true;
-        }
-        let (then_branch, else_branch) = match body.split_once("{:else}") {
-            Some((then_part, else_part)) => (then_part, Some(else_part)),
-            None => (body, None),
-        };
-        if !is_safe_svelte_children_if(condition, then_branch, else_branch, child_tags, stateful_vars) {
-            return true;
-        }
-        rest = &after_cond[close_pos + 5..];
-    }
-    false
-}
-
-fn has_stateful_child_branch(child_tags: &str) -> bool {
-    if !CHILD_BRANCH_DIRECTIVE.matches(child_tags) {
-        return false;
-    }
-    if VUE_ELSE_IF.matches(child_tags) {
-        return true;
-    }
-    let mut has_slot_if = false;
-    for tag in super::markup_tags::tags_in(child_tags) {
-        let written = &child_tags[tag.range.clone()];
-        if !CHILD_BRANCH_DIRECTIVE.matches(written) {
-            continue;
-        }
-        if VUE_SLOT_IF.matches(written) {
-            has_slot_if = true;
-            continue;
-        }
-        if VUE_PLAIN_ELSE.matches(written) && has_slot_if {
-            continue;
-        }
-        return true;
-    }
-    !has_slot_if
+    format!("{}\n", attribute.value)
 }
 
 impl Button {
@@ -324,23 +255,24 @@ impl Button {
         if !is_button_name(tag.name) && !is_input && !has_role("button") {
             return None;
         }
-        let is_label_attr = |name: &str| LABEL_ATTRIBUTES.iter().any(|attr| name.eq_ignore_ascii_case(attr)) && (is_input || !is_named_attr(name, "value"));
-        let labels = attributes.iter().filter(|attribute| is_label_attr(attribute.name)).map(|attribute| {
-            if is_vue_binding(attribute.name)
-                && let Some(inner) = strip_quotes(attribute.value)
-            {
-                return format!("{{{inner}}}\n");
-            }
-            format!("{}\n", attribute.value)
+        let is_visible_attr = |name: &str| VISIBLE_LABEL_ATTRIBUTES.iter().any(|attr| name.eq_ignore_ascii_case(attr)) && (is_input || !is_named_attr(name, "value"));
+        let is_a11y_attr = |name: &str| A11Y_LABEL_ATTRIBUTES.iter().any(|attr| name.eq_ignore_ascii_case(attr));
+        let label = attributes.iter().filter(|attribute| is_visible_attr(attribute.name)).map(formatted_attribute_label).collect();
+        let a11y_label = attributes.iter().filter(|attribute| is_a11y_attr(attribute.name)).map(formatted_attribute_label).collect();
+        let has_non_empty_visible_attr = attributes.iter().filter(|attribute| is_visible_attr(attribute.name)).any(|attribute| {
+            let trimmed = attribute.value.trim();
+            strip_quotes(trimmed).map_or(!trimmed.is_empty(), |inner| !inner.is_empty())
         });
         let attribute_labels = attributes
             .iter()
-            .filter(|attribute| is_label_attr(attribute.name) && !attribute.name.eq_ignore_ascii_case("title"))
+            .filter(|attribute| is_visible_attr(attribute.name) || is_named_attr(attribute.name, "aria-label"))
             .filter_map(|attribute| extract_attribute_label(attribute.name, attribute.value))
             .collect();
         Some(Self {
             start: tag.range.start,
-            label: labels.collect(),
+            label,
+            a11y_label,
+            has_non_empty_visible_attr,
             attribute_labels,
             inner_text: String::new(),
             tags: written.to_owned(),
@@ -350,19 +282,43 @@ impl Button {
         })
     }
 
+    fn carries_a11y_state(&self, stateful_vars: &HashSet<&str>, render_params: &HashSet<&str>) -> bool {
+        if self.a11y_label.is_empty() {
+            return false;
+        }
+        if has_progress_label(&self.a11y_label) || has_embedded_progress_literal(&self.a11y_label) || COUNT.matches(&self.a11y_label) || SPINNER_VALUE.matches(&self.a11y_label) {
+            return true;
+        }
+        if self.has_non_empty_visible_attr || !self.inner_text.trim().is_empty() {
+            return false;
+        }
+        uses_stateful_binding(&self.a11y_label, stateful_vars)
+            || has_state_lookup(&self.a11y_label, render_params)
+            || has_reactive_fallback(&self.a11y_label, stateful_vars)
+            || has_chosen_text(&self.a11y_label, stateful_vars, false)
+            || STATEFUL_A11Y_EXPR.matches(&self.a11y_label)
+    }
+
     fn carries_state(&self, stateful_vars: &HashSet<&str>, render_params: &HashSet<&str>) -> bool {
         if self.is_combobox {
-            return has_progress_label(&self.label) || has_embedded_progress_literal(&self.label) || SPINNER.matches(&self.tags) || SPINNER_VALUE.matches(&self.label);
+            return has_progress_label(&self.label)
+                || has_embedded_progress_literal(&self.label)
+                || has_progress_label(&self.a11y_label)
+                || has_embedded_progress_literal(&self.a11y_label)
+                || SPINNER.matches(&self.tags)
+                || SPINNER_VALUE.matches(&self.label)
+                || SPINNER_VALUE.matches(&self.a11y_label);
         }
         has_progress_label(&self.label)
             || uses_stateful_binding(&self.label, stateful_vars)
             || has_state_lookup(&self.label, render_params)
             || has_reactive_fallback(&self.label, stateful_vars)
-            || has_chosen_text(&self.label, stateful_vars)
+            || has_chosen_text(&self.label, stateful_vars, !self.child_tags.is_empty())
             || has_stateful_svelte_if(&self.label, &self.child_tags, stateful_vars)
             || [&REACTIVE_EXPR, &COUNT, &SPINNER_VALUE].iter().any(|state| state.matches(&self.label))
             || SPINNER.matches(&self.tags)
             || has_stateful_child_branch(&self.child_tags)
+            || self.carries_a11y_state(stateful_vars, render_params)
     }
 
     fn has_generic_label(&self) -> bool {

@@ -139,14 +139,97 @@ fn contains_font_face(text: &str) -> bool {
     text.as_bytes().windows(10).any(|window| window.eq_ignore_ascii_case(b"@font-face"))
 }
 
+fn selector_is_font_face(selector: &str, is_css_file: bool) -> bool {
+    let bytes = selector.trim().as_bytes();
+    if is_css_file {
+        return bytes.eq_ignore_ascii_case(b"@font-face");
+    }
+    bytes.len() >= 10
+        && bytes[bytes.len() - 10..].eq_ignore_ascii_case(b"@font-face")
+        && bytes[..bytes.len() - 10].last().is_none_or(|byte| byte.is_ascii_whitespace() || matches!(byte, b'"' | b'\'' | b'`' | b';' | b'}' | b'{'))
+}
+
+fn quoted_string_spans(text: &str) -> Vec<Range<usize>> {
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut index = 0_usize;
+    while index < bytes.len() {
+        let quote = bytes[index];
+        if !matches!(quote, b'"' | b'\'' | b'`') {
+            index += 1;
+            continue;
+        }
+        let body_start = index + 1;
+        index = body_start;
+        while index < bytes.len() {
+            if bytes[index] == b'\\' && index + 1 < bytes.len() {
+                index += 2;
+                continue;
+            }
+            if bytes[index] == quote {
+                spans.push(body_start..index);
+                index += 1;
+                break;
+            }
+            index += 1;
+        }
+    }
+    spans
+}
+
+fn style_tag_spans(text: &str) -> Vec<Range<usize>> {
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut index = 0_usize;
+    while index + 6 < bytes.len() {
+        if !bytes[index..index + 6].eq_ignore_ascii_case(b"<style") || bytes.get(index + 6).is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'-') {
+            index += 1;
+            continue;
+        }
+        let Some(open_end) = bytes[index + 6..].iter().position(|byte| *byte == b'>').map(|offset| index + 6 + offset + 1) else {
+            break;
+        };
+        let Some(close_start) = bytes[open_end..].windows(8).position(|window| window.eq_ignore_ascii_case(b"</style>")).map(|offset| open_end + offset) else {
+            break;
+        };
+        spans.push(open_end..close_start);
+        index = close_start + 8;
+    }
+    spans
+}
+
+fn collect_font_faces_in_slice(slice: &str, base_offset: usize, is_css_file: bool, allowed: &mut Vec<Range<usize>>) {
+    if !contains_font_face(slice) {
+        return;
+    }
+    let slice_bytes = slice.as_bytes();
+    for block in css_blocks_in(slice) {
+        if slice_bytes.get(block.body.end) != Some(&b'}') {
+            continue;
+        }
+        if selector_is_font_face(&slice[block.selector.clone()], is_css_file) {
+            allowed.extend(own_body_ranges(&block).into_iter().map(|range| base_offset + range.start..base_offset + range.end));
+        }
+    }
+}
+
 pub(super) fn font_face_ranges(masked: &MaskedText) -> Vec<Range<usize>> {
-    if !matches!(masked.language, Language::Css | Language::NestedCss) || !contains_font_face(&masked.code) {
+    let is_css_file = matches!(masked.language, Language::Css | Language::NestedCss);
+    let source = if is_css_file { masked.code.as_str() } else { masked.text };
+    if !contains_font_face(source) {
         return Vec::new();
     }
     let mut allowed = Vec::new();
-    for block in css_blocks_in(&masked.code) {
-        if masked.code[block.selector.clone()].trim().eq_ignore_ascii_case("@font-face") {
-            allowed.extend(own_body_ranges(&block));
+    if is_css_file {
+        collect_font_faces_in_slice(source, 0, true, &mut allowed);
+        return merge_sorted_ranges(allowed);
+    }
+    for span in quoted_string_spans(source) {
+        collect_font_faces_in_slice(&source[span.clone()], span.start, false, &mut allowed);
+    }
+    if matches!(masked.language, Language::Markup | Language::Astro) {
+        for span in style_tag_spans(source) {
+            collect_font_faces_in_slice(&source[span.clone()], span.start, true, &mut allowed);
         }
     }
     merge_sorted_ranges(allowed)
@@ -168,7 +251,8 @@ pub(super) fn supports_header_ranges(masked: &MaskedText) -> Vec<Range<usize>> {
     if !has_supports {
         return Vec::new();
     }
-    if masked.language == Language::NestedCss && !masked.code.contains('{') {
+    let blocks = css_blocks_in(&masked.code);
+    if masked.language == Language::NestedCss && blocks.is_empty() {
         let mut ranges = Vec::new();
         let mut offset = 0_usize;
         for line in masked.code.split('\n') {
@@ -179,6 +263,6 @@ pub(super) fn supports_header_ranges(masked: &MaskedText) -> Vec<Range<usize>> {
         }
         return ranges;
     }
-    let ranges: Vec<Range<usize>> = css_blocks_in(&masked.code).into_iter().filter(|block| is_supports_header(&masked.code[block.selector.clone()])).map(|block| block.selector).collect();
+    let ranges: Vec<Range<usize>> = blocks.into_iter().filter(|block| is_supports_header(&masked.code[block.selector.clone()])).map(|block| block.selector).collect();
     merge_sorted_ranges(ranges)
 }

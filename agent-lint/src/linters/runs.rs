@@ -1,6 +1,7 @@
 use super::commands::command_at_a_write;
 use super::workspace::{Side, Workspace, linted_path};
 use super::{LintedFile, Linter};
+use crate::deadline;
 use crate::memory::{lent, with_a_processor_limit_for_children};
 use crate::repository_lint::engine::kill_with_descendants;
 use nix::unistd::Pid;
@@ -17,7 +18,7 @@ pub struct Runs {
     linters: Vec<Linter>,
     still_running: Arc<Mutex<Vec<(Linter, Pid)>>>,
     are_all_done: Receiver<()>,
-    started_at: Instant,
+    must_end_at: Instant,
 }
 
 fn started_linter(linter: Linter, workspace: &Workspace, files: &[LintedFile]) -> Option<Child> {
@@ -47,7 +48,10 @@ fn kill_remaining(still_running: &Mutex<Vec<(Linter, Pid)>>) -> Vec<Linter> {
 
 impl Runs {
     pub fn start(workspace: &Workspace, files: &[LintedFile]) -> Option<Self> {
-        let started_at = Instant::now();
+        if deadline::is_expired() {
+            return None;
+        }
+        let must_end_at = deadline::clamped(ANSWER_DEADLINE);
         let (linters, children): (Vec<Linter>, Vec<Child>) = Linter::ALL.into_iter().filter_map(|linter| Some((linter, started_linter(linter, workspace, files)?))).unzip();
         let running_pairs: Vec<(Linter, Pid)> = linters.iter().zip(&children).filter_map(|(linter, child)| Some((*linter, process_id_of(child)?))).collect();
         let still_running = Arc::new(Mutex::new(running_pairs));
@@ -61,11 +65,12 @@ impl Runs {
             }
             all_done.send(()).ok()
         });
-        watched.ok().map(|_| Self { linters, still_running, are_all_done, started_at })
+        watched.ok().map(|_| Self { linters, still_running, are_all_done, must_end_at })
     }
 
     pub fn finished(self, workspace: &Workspace) -> Vec<(Linter, String)> {
-        let timed_out = if self.are_all_done.recv_timeout(ANSWER_DEADLINE.saturating_sub(self.started_at.elapsed())).is_err() { kill_remaining(&self.still_running) } else { Vec::new() };
+        let remaining = self.must_end_at.saturating_duration_since(Instant::now());
+        let timed_out = if self.are_all_done.recv_timeout(remaining).is_err() { kill_remaining(&self.still_running) } else { Vec::new() };
         self.linters.iter().filter(|linter| !timed_out.contains(linter)).filter_map(|linter| Some((*linter, workspace.output_of(*linter)?))).collect()
     }
 }

@@ -1,4 +1,5 @@
 use super::Finding;
+use crate::deadline;
 use crate::file_kind::FileKinds;
 use crate::judge::NewLine;
 use crate::language::Language;
@@ -42,9 +43,15 @@ fn owned_in_file(stage: Stage, root: &Path, file_path: &str, findings: Vec<Findi
     let lines = Lines::of(&text);
     let has_shadow = findings.iter().any(|finding| finding.linter == Linter::Oxlint && finding.code == NO_SHADOW_CODE);
     let has_ast_filter = findings.iter().any(|finding| finding.linter == Linter::Oxlint && needs_ast_context(&finding.code));
-    let kea_shadows = if has_shadow { KeaShadows::in_source(file_language, &text) } else { KeaShadows::default() };
-    let oxlint_context = if has_ast_filter { OxlintContext::of(file_path, file_language, &text) } else { OxlintContext::default() };
+    let needs_ast = has_shadow || has_ast_filter;
+    let is_expired_before_ast = stage == Stage::AfterEdit && needs_ast && deadline::is_expired();
+    let kea_shadows = if has_shadow && !is_expired_before_ast { KeaShadows::in_source(file_language, &text) } else { KeaShadows::default() };
+    let oxlint_context = if has_ast_filter && !is_expired_before_ast { OxlintContext::of(file_path, file_language, &text) } else { OxlintContext::default() };
+    let is_ast_skipped = is_expired_before_ast || (stage == Stage::AfterEdit && needs_ast && deadline::is_expired());
     let owned = findings.into_iter().filter_map(|mut finding| {
+        if is_ast_skipped && finding.linter == Linter::Oxlint && (finding.code == NO_SHADOW_CODE || needs_ast_context(&finding.code)) {
+            return None;
+        }
         let line = line_text(&lines, finding.line);
         let reported = Reported { linter: finding.linter, code: &finding.code, line: finding.line, offset: finding.offset, outer_offset: finding.outer_offset, message: &finding.message };
         let adjusted = adjusted_message(reported, &lines, &kea_shadows, &oxlint_context)?;

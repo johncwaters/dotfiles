@@ -3,6 +3,7 @@ pub(crate) mod buttons;
 mod dart;
 pub(crate) mod markup_tags;
 mod syntax_tags;
+mod template_branches;
 
 use crate::file_kind::FileKinds;
 use crate::language::Language::{Astro, Dart, Markup, QuotedMarkup, Tsx, TypeScript};

@@ -12,6 +12,7 @@ pub mod samples;
 mod script_case;
 pub mod shown;
 
+use crate::deadline;
 use crate::judge::MAX_JUDGED_BYTES;
 use crate::language::{Language, extension_of, file_name_of, is_test_file};
 use crate::linters::commands;
@@ -30,7 +31,7 @@ use script_case::LowercaseView;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub use leaks::is_leaked_any;
 
@@ -386,6 +387,6 @@ pub fn judge(request: &Request, bench: &Bench) -> Answer {
 
 pub fn circles(request: &Request, deadline: Duration, is_told: impl Fn(&str, usize) -> bool) -> Answer {
     let mut answer = Answer::default();
-    circles::judge(request, Instant::now() + deadline, is_told, &mut answer);
+    circles::judge(request, deadline::clamped(deadline), is_told, &mut answer);
     answer
 }

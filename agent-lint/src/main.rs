@@ -3,6 +3,7 @@ mod build;
 mod call_target;
 mod commit;
 mod crash_log;
+mod deadline;
 mod file_kind;
 mod generated;
 mod git;
@@ -29,6 +30,7 @@ use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 const USAGE: &str = "usage: agent-lint hook <pre-edit|post-edit> --agent=<claude|codex|agy>
        agent-lint commit --base <tree> --head <tree> [--whole <folder>]... [--rules <folder>] --json
@@ -67,14 +69,16 @@ fn read_hook_payload() -> Option<String> {
     (size <= MAX_PAYLOAD_BYTES).then(|| String::from_utf8(bytes).ok())?
 }
 
-fn answer_hook(agent_flag: &str, answer_to: fn(Agent, &Value) -> Option<Value>) -> ExitCode {
-    let (Some(agent), Some(payload_text)) = (Agent::from_flag(agent_flag), read_hook_payload()) else {
-        return ExitCode::SUCCESS;
-    };
-    let Ok(Some(answer)) = std::panic::catch_unwind(|| answer_to(agent, &serde_json::from_str(&payload_text).ok()?)) else {
-        return ExitCode::SUCCESS;
-    };
-    printed(&answer.to_string())
+fn answer_hook(agent_flag: &str, budget: Duration, answer_to: fn(Agent, &Value) -> Option<Value>) -> ExitCode {
+    deadline::within(budget, || {
+        let (Some(agent), Some(payload_text)) = (Agent::from_flag(agent_flag), read_hook_payload()) else {
+            return ExitCode::SUCCESS;
+        };
+        let Ok(Some(answer)) = std::panic::catch_unwind(|| answer_to(agent, &serde_json::from_str(&payload_text).ok()?)) else {
+            return ExitCode::SUCCESS;
+        };
+        printed(&answer.to_string())
+    })
 }
 
 fn refuse_usage() -> ExitCode {
@@ -143,8 +147,8 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["hook", "pre-edit", agent_flag] => answer_hook(agent_flag, refusal_for),
-        ["hook", "post-edit", agent_flag] => answer_hook(agent_flag, words_after),
+        ["hook", "pre-edit", agent_flag] => answer_hook(agent_flag, deadline::PRE_EDIT_BUDGET, refusal_for),
+        ["hook", "post-edit", agent_flag] => answer_hook(agent_flag, deadline::POST_EDIT_BUDGET, words_after),
         ["commit", "--base", base_tree, "--head", head_tree, options @ .., "--json"] => judge_commit(base_tree, head_tree, options),
         ["check-rules", rule_folder] => check_rules(rule_folder),
         ["rules", "--json"] => list_rules(),

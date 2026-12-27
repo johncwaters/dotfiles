@@ -13,7 +13,7 @@ static TAILWIND_TRANSITION_ALL: Pattern = Pattern::new(r"(?<![\w-])transition-al
 static CSS_TRANSITION_ALL: Pattern = Pattern::new(r#"transition\s*:\s*["'`]?\s*all\b"#);
 static TIMED_TRANSITION_ALL: Pattern =
     Pattern::new(r#"(?i)transition\s*:\s*["'`]?\s*all\s+(?:(?:ease(?:-(?:in|out|in-out))?|linear|step-(?:start|end)|steps\([^)]*\)|cubic-bezier\([^)]*\))\s+)?(?:\d|\.\d|var\(|calc\()"#);
-static HOVER_SCALE_CLASS: Pattern = Pattern::new(r"(?<![\w-])(?:group-)?hover:scale-(?:\d|\[[^\]]+\])");
+static HOVER_SCALE_CLASS: Pattern = Pattern::new(r"(?<![\w-])(?:group-)?hover:scale-(?:\d+(?:\.\d+)?|\[[^\]]+\])");
 static LOOPING_PULSE_CLASS: Pattern = Pattern::new(r"(?<![\w-])animate-(?:(?:pulse|ping|bounce)(?![\w-])|\[(?:pulse|ping|bounce)[_\]])");
 static INTERACTIVE_PSEUDO: Pattern = Pattern::new(r":(?:hover|focus|focus-visible|focus-within|active)\b");
 static GRADIENT_TEXT: Pattern = Pattern::new(r#"(?i)(?<![\w-])bg-clip-text\b|(?:-webkit-)?background-clip\s*:\s*text\b|(?:webkit)?backgroundClip\s*:\s*["'`]text["'`]"#);
@@ -30,7 +30,7 @@ static OFF_GRID_ARBITRARY_PX: Pattern = Pattern::new(concat!(
     r"|gap|gap-x|gap-y|space-x|space-y|w|h|min-w|min-h|max-w|max-h|size)-\[(\d+(?:\.\d+)?)px\]"
 ));
 static HOVER_SELECTOR: Pattern = Pattern::new(r":hover\b");
-static HOVER_SCALE_DECL: Pattern = Pattern::new(r"transform\s*:\s*scale\(\s*1\.\d|(?<![\w-])scale\s*:\s*1\.\d");
+static HOVER_SCALE_DECL: Pattern = Pattern::new(r"transform\s*:\s*scale\(\s*1\.0*[1-9]|(?<![\w-])scale\s*:\s*1\.0*[1-9]");
 static PULSE_ANIMATION_DECL: Pattern = Pattern::new(r#"(?i)animation(?:-name)?\s*:\s*["'`]?[^;}"']*\b(?:pulse|ping|bounce)\b[^;}"']*"#);
 static INFINITE_WORD: Pattern = Pattern::new(r"\binfinite\b");
 static ICON_NAME: Pattern = Pattern::new(r"^(?:[Ii]con|svg)$|[-_]icon$|[a-z0-9]Icon$");
@@ -96,6 +96,36 @@ fn is_neutral_lab(arguments: &str) -> bool {
     numbers.len() >= 3 && numbers[1].abs() < f64::EPSILON && numbers[2].abs() < f64::EPSILON
 }
 
+fn is_scale_axis_up(part: &str) -> bool {
+    let trimmed = part.trim();
+    if let Some(percent) = trimmed.strip_suffix('%') {
+        return percent.trim().parse::<f64>().is_ok_and(|value| value > 100.0);
+    }
+    trimmed.parse::<f64>().is_ok_and(|value| value > 1.0)
+}
+
+fn is_hover_scale_up(matched: &str) -> bool {
+    let Some((_, suffix)) = matched.rsplit_once("scale-") else {
+        return false;
+    };
+    if let Some(arbitrary) = suffix.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        return arbitrary.split(['_', ',', ' ', '\t']).filter(|part| !part.is_empty()).any(is_scale_axis_up);
+    }
+    suffix.parse::<f64>().is_ok_and(|value| value > 100.0)
+}
+
+fn channels_use_var(color_part: &str, channel_count: usize) -> bool {
+    let mut parts = color_part.split([' ', '\t', ',']).filter(|part| !part.is_empty());
+    let mut seen = 0_usize;
+    for part in parts.by_ref().take(channel_count) {
+        seen += 1;
+        if part.contains("var(") {
+            return true;
+        }
+    }
+    seen < channel_count && color_part.contains("var(")
+}
+
 fn is_chromatic_color(color: &str) -> bool {
     let lowered = color.to_ascii_lowercase();
     if let Some(hex) = lowered.strip_prefix('#') {
@@ -104,16 +134,17 @@ fn is_chromatic_color(color: &str) -> bool {
     let Some(inner) = lowered.find('(').and_then(|open| lowered.rfind(')').map(|close| &lowered[open + 1..close])) else {
         return true;
     };
+    let color_part = inner.split('/').next().unwrap_or(inner);
     if lowered.starts_with("hsl") {
-        return !is_neutral_hsl(inner);
+        return !channels_use_var(color_part, 2) && !is_neutral_hsl(color_part);
     }
     if lowered.starts_with("oklch") || lowered.starts_with("lch") {
-        return !is_neutral_lch(inner);
+        return !channels_use_var(color_part, 2) && !is_neutral_lch(color_part);
     }
     if lowered.starts_with("oklab") || lowered.starts_with("lab") {
-        return !is_neutral_lab(inner);
+        return !channels_use_var(color_part, 3) && !is_neutral_lab(color_part);
     }
-    !is_neutral_rgb(inner)
+    !channels_use_var(color_part, 3) && !is_neutral_rgb(color_part)
 }
 
 fn is_colored_shadow(shadow_text: &str) -> bool {
@@ -279,7 +310,7 @@ fn selector_extends_parent_subject(selector: &str) -> bool {
             return false;
         }
         let subject = complex.trim().split(|ch: char| ch.is_whitespace() || ">+~".contains(ch)).next_back().unwrap_or("");
-        subject.starts_with('&')
+        subject.strip_prefix('&').is_some_and(|after| after.is_empty() || after.starts_with(['.', ':', '[', '#']) || after.starts_with("--"))
     })
 }
 
@@ -309,7 +340,33 @@ struct BlockState {
     is_skeleton: bool,
     has_infinite: bool,
     is_transparent_at_rule: bool,
+    extends_parent: bool,
     has_rule_ancestor: bool,
+}
+
+fn propagate_block_states(blocks: &[super::css_blocks::CssBlock], states: &mut [BlockState]) {
+    for index in (0..blocks.len()).rev() {
+        let Some(parent_index) = blocks[index].parent else {
+            continue;
+        };
+        if !states[index].is_transparent_at_rule || !states[parent_index].has_rule_ancestor {
+            continue;
+        }
+        if states[index].has_infinite {
+            states[parent_index].has_infinite = true;
+        }
+        if states[index].is_out_of_flow {
+            states[parent_index].is_out_of_flow = true;
+        }
+    }
+    for index in 0..blocks.len() {
+        let Some(parent_index) = blocks[index].parent else {
+            continue;
+        };
+        if (states[index].is_transparent_at_rule || states[index].extends_parent) && states[parent_index].is_out_of_flow {
+            states[index].is_out_of_flow = true;
+        }
+    }
 }
 
 fn build_block_states(masked: &MaskedText, blocks: &[super::css_blocks::CssBlock], own_bodies: &[Vec<Range<usize>>]) -> Vec<BlockState> {
@@ -318,6 +375,7 @@ fn build_block_states(masked: &MaskedText, blocks: &[super::css_blocks::CssBlock
         let selector = &masked.text[block.selector.clone()];
         let is_keyframes = is_keyframes_rule(selector);
         let is_transparent = is_transparent_at_rule(selector);
+        let extends_parent = !is_keyframes && !is_transparent && selector_extends_parent_subject(selector);
         let parent = block.parent.map(|parent_index| &states[parent_index]);
         let own_ranges = &own_bodies[index];
         let decl_ranges = own_declaration_ranges(block);
@@ -332,23 +390,15 @@ fn build_block_states(masked: &MaskedText, blocks: &[super::css_blocks::CssBlock
             && (if is_transparent {
                 parent.is_some_and(|outer| outer.is_static_icon)
             } else {
-                selector_subject_names_static_icon(selector) || (parent.is_some_and(|outer| outer.is_static_icon) && selector_extends_parent_subject(selector))
+                selector_subject_names_static_icon(selector) || (parent.is_some_and(|outer| outer.is_static_icon) && extends_parent)
             });
-        let is_out_of_flow = has_own_out_of_flow || (is_transparent && parent.is_some_and(|outer| outer.is_out_of_flow));
+        let is_out_of_flow = has_own_out_of_flow || ((is_transparent || extends_parent) && parent.is_some_and(|outer| outer.is_out_of_flow));
         let is_skeleton = !is_keyframes && (has_own_skeleton || parent.is_some_and(|outer| outer.is_skeleton));
         let has_infinite = has_own_infinite || (is_transparent && parent.is_some_and(|outer| outer.has_infinite));
         let has_rule_ancestor = (!is_transparent && !is_keyframes) || parent.is_some_and(|outer| outer.has_rule_ancestor);
-        states.push(BlockState { is_hover, is_static_icon, is_out_of_flow, is_skeleton, has_infinite, is_transparent_at_rule: is_transparent, has_rule_ancestor });
+        states.push(BlockState { is_hover, is_static_icon, is_out_of_flow, is_skeleton, has_infinite, is_transparent_at_rule: is_transparent, extends_parent, has_rule_ancestor });
     }
-    for index in (0..blocks.len()).rev() {
-        if states[index].is_transparent_at_rule
-            && states[index].has_infinite
-            && let Some(parent_index) = blocks[index].parent
-            && states[parent_index].has_rule_ancestor
-        {
-            states[parent_index].has_infinite = true;
-        }
-    }
+    propagate_block_states(blocks, &mut states);
     states
 }
 
@@ -402,40 +452,37 @@ fn looping_pulse_class_offsets(masked: &MaskedText, skeletons: &SkeletonTags<'_>
     offsets
 }
 
+fn inline_pulse_decl_offsets(masked: &MaskedText, skeletons: &SkeletonTags) -> Vec<usize> {
+    if matches!(masked.language, Language::Css | Language::NestedCss) {
+        return Vec::new();
+    }
+    PULSE_ANIMATION_DECL
+        .ranges_in(masked.text)
+        .into_iter()
+        .filter(|range| {
+            let matched = &masked.text[range.clone()];
+            let is_empty_pulse = matched.to_ascii_lowercase().contains("pulse") && skeletons.is_skeleton_pulse(range);
+            !is_in_comment(masked, range) && INFINITE_WORD.matches(matched) && !contains_skeleton(matched) && !is_empty_pulse
+        })
+        .map(|range| range.start)
+        .collect()
+}
+
 pub fn style_slop_in(masked: &MaskedText) -> Vec<usize> {
     let mut offsets = Vec::new();
     let transition_pattern = if masked.language == Language::TypeScript { &TIMED_TRANSITION_ALL } else { &CSS_TRANSITION_ALL };
-    for pattern in [&TAILWIND_TRANSITION_ALL, transition_pattern, &HOVER_SCALE_CLASS, &TAILWIND_COLORED_SHADOW] {
-        for range in pattern.ranges_in(masked.text) {
-            if !is_in_comment(masked, &range) {
-                offsets.push(range.start);
-            }
-        }
+    for pattern in [&TAILWIND_TRANSITION_ALL, transition_pattern, &TAILWIND_COLORED_SHADOW] {
+        offsets.extend(pattern.ranges_in(masked.text).into_iter().filter(|range| !is_in_comment(masked, range)).map(|range| range.start));
     }
+    offsets.extend(HOVER_SCALE_CLASS.ranges_in(masked.text).into_iter().filter(|range| !is_in_comment(masked, range) && is_hover_scale_up(&masked.text[range.clone()])).map(|range| range.start));
     let supports_headers = supports_header_ranges(masked);
-    for range in GRADIENT_TEXT.ranges_in(masked.text) {
-        if !is_in_comment(masked, &range) && !ranges_contain_offset(&supports_headers, range.start) {
-            offsets.push(range.start);
-        }
-    }
+    offsets.extend(GRADIENT_TEXT.ranges_in(masked.text).into_iter().filter(|range| !is_in_comment(masked, range) && !ranges_contain_offset(&supports_headers, range.start)).map(|range| range.start));
     let font_faces = font_face_ranges(masked);
-    for range in HEAVY_WEIGHT.ranges_in(masked.text) {
-        if !is_in_comment(masked, &range) && !ranges_contain_offset(&font_faces, range.start) {
-            offsets.push(range.start);
-        }
-    }
+    offsets.extend(HEAVY_WEIGHT.ranges_in(masked.text).into_iter().filter(|range| !is_in_comment(masked, range) && !ranges_contain_offset(&font_faces, range.start)).map(|range| range.start));
     let has_pulse_text = masked.text.contains("pulse") || masked.text.contains("PULSE") || masked.text.contains("ping") || masked.text.contains("bounce");
     let skeletons = if has_pulse_text && !matches!(masked.language, Language::Css | Language::NestedCss | Language::TypeScript) { SkeletonTags::of(masked.text) } else { SkeletonTags::empty() };
     offsets.extend(looping_pulse_class_offsets(masked, &skeletons));
-    if !matches!(masked.language, Language::Css | Language::NestedCss) {
-        for range in PULSE_ANIMATION_DECL.ranges_in(masked.text) {
-            let matched = &masked.text[range.clone()];
-            let is_empty_pulse = matched.to_ascii_lowercase().contains("pulse") && skeletons.is_skeleton_pulse(&range);
-            if !is_in_comment(masked, &range) && INFINITE_WORD.matches(matched) && !contains_skeleton(matched) && !is_empty_pulse {
-                offsets.push(range.start);
-            }
-        }
-    }
+    offsets.extend(inline_pulse_decl_offsets(masked, &skeletons));
     offsets.extend(colored_glow_offsets(masked));
     offsets.extend(off_grid_pixel_offsets(masked));
     offsets.extend(css_block_slop_in(masked));

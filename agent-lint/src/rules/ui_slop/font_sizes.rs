@@ -2,12 +2,12 @@ use crate::language::{extension_of, file_name_of};
 use crate::pattern::Pattern;
 use crate::rule::{Report, WholeFile};
 use crate::text::{merge_sorted_ranges, ranges_contain_offset};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 const MAX_DISTINCT_FONT_SIZES: usize = 4;
 const TOKEN_PATH_WORDS: [&str; 4] = ["token", "theme", "brand", "design"];
-const STYLESHEET_EXTENSIONS: [&str; 3] = ["css", "scss", "less"];
+const STYLESHEET_EXTENSIONS: [&str; 4] = ["css", "scss", "sass", "less"];
 
 static CSS_FONT_SIZE: Pattern = Pattern::new(r#"(?i)(?<![\w-])font-size\s*:\s*([^;}"'\n]+)"#);
 static JS_FONT_SIZE: Pattern = Pattern::new(r#"(?<![\w-])fontSize\s*:\s*(?:\d+(?:\.\d+)?|["'`][^"'`\n]+["'`])"#);
@@ -16,24 +16,135 @@ static TAILWIND_FONT_SIZE: Pattern = Pattern::new(r"(?<![\w-])text-(?:xs|sm|base
 static CSS_CUSTOM_FONT_TOKEN: Pattern = Pattern::new(r"(?i)--(?:type|font-size)-[a-z0-9-]+\s*:\s*\d+(?:\.\d+)?(?:px|rem|em)\b");
 static CSS_COMMENT: Pattern = Pattern::new(r"/\*[\s\S]*?\*/");
 static HTML_COMMENT: Pattern = Pattern::new(r"<!--[\s\S]*?-->");
-static LINE_COMMENT: Pattern = Pattern::new(r"(?m)//[^\n]*");
 static FENCED_CODE: Pattern = Pattern::new(r"(?ms)^```[^\n]*\n[\s\S]*?^```");
 
-fn is_token_stylesheet(file: &WholeFile) -> bool {
-    let is_stylesheet = extension_of(file.path).is_some_and(|ext| STYLESHEET_EXTENSIONS.contains(&ext.as_str()));
+pub(crate) fn is_token_stylesheet_path(path: &str, text: &str) -> bool {
+    let is_stylesheet = extension_of(path).is_some_and(|ext| STYLESHEET_EXTENSIONS.contains(&ext.as_str()));
     if !is_stylesheet {
         return false;
     }
-    let lowered_name = file_name_of(file.path).to_ascii_lowercase();
-    TOKEN_PATH_WORDS.iter().any(|word| lowered_name.contains(word)) || CSS_CUSTOM_FONT_TOKEN.matches(file.text)
+    let lowered_name = file_name_of(path).to_ascii_lowercase();
+    TOKEN_PATH_WORDS.iter().any(|word| lowered_name.contains(word)) || CSS_CUSTOM_FONT_TOKEN.matches(text)
 }
 
-fn ignored_ranges(text: &str) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    for (needle, pattern) in [("```", &FENCED_CODE), ("/*", &CSS_COMMENT), ("<!--", &HTML_COMMENT), ("//", &LINE_COMMENT)] {
-        if text.contains(needle) {
-            ranges.extend(pattern.ranges_in(text));
+fn is_token_stylesheet(file: &WholeFile) -> bool {
+    is_token_stylesheet_path(file.path, file.text)
+}
+
+fn line_comment_start(line: &[u8]) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    let mut index = 0_usize;
+    while index < line.len() {
+        let byte = line[index];
+        if let Some(open) = quote {
+            let step = if byte == b'\\' && index + 1 < line.len() { 2 } else { 1 };
+            if step == 1 && byte == open {
+                quote = None;
+            }
+            index += step;
+            continue;
         }
+        if matches!(byte, b'"' | b'\'' | b'`') {
+            quote = Some(byte);
+            index += 1;
+            continue;
+        }
+        if byte == b'/' && index + 1 < line.len() && line[index + 1] == b'/' && (index == 0 || line[index - 1] != b':') {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+fn line_comment_ranges(text: &str) -> Vec<Range<usize>> {
+    if !text.contains("//") {
+        return Vec::new();
+    }
+    let bytes = text.as_bytes();
+    let mut ranges = Vec::new();
+    let mut line_start = 0_usize;
+    while line_start < bytes.len() {
+        let line_end = bytes[line_start..].iter().position(|byte| *byte == b'\n').map_or(bytes.len(), |offset| line_start + offset);
+        if let Some(relative_start) = line_comment_start(&bytes[line_start..line_end]) {
+            ranges.push(line_start + relative_start..line_end);
+        }
+        line_start = (line_end + 1).min(bytes.len());
+    }
+    ranges
+}
+
+fn mdx_line_inline_code_ranges(line: &str, line_start: usize, ranges: &mut Vec<Range<usize>>) {
+    let bytes = line.as_bytes();
+    let mut runs: Vec<(usize, usize, bool)> = Vec::new();
+    let mut positions_by_ticks: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut brace_depth = 0_usize;
+    let mut index = 0_usize;
+    while index < bytes.len() {
+        if bytes[index] == b'{' {
+            brace_depth += 1;
+            index += 1;
+            continue;
+        }
+        if bytes[index] == b'}' {
+            brace_depth = brace_depth.saturating_sub(1);
+            index += 1;
+            continue;
+        }
+        if bytes[index] != b'`' {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        let ticks = bytes[index..].iter().take_while(|byte| **byte == b'`').count();
+        let run_index = runs.len();
+        runs.push((start, ticks, brace_depth > 0));
+        positions_by_ticks.entry(ticks).or_default().push(run_index);
+        index += ticks;
+    }
+    let mut cursor = 0_usize;
+    while cursor < runs.len() {
+        let (open_start, ticks, is_in_jsx) = runs[cursor];
+        let Some(matching) = positions_by_ticks.get(&ticks) else {
+            cursor += 1;
+            continue;
+        };
+        let next_pos = matching.partition_point(|&run_index| run_index <= cursor);
+        let Some(&close_run) = matching.get(next_pos) else {
+            cursor += 1;
+            continue;
+        };
+        let (close_start, _, _) = runs[close_run];
+        if !is_in_jsx && !line[open_start + ticks..close_start].contains("${") {
+            ranges.push(line_start + open_start..line_start + close_start + ticks);
+        }
+        cursor = close_run + 1;
+    }
+}
+
+fn mdx_inline_code_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut line_start = 0_usize;
+    for raw_line in text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        if line.contains('`') {
+            mdx_line_inline_code_ranges(line, line_start, &mut ranges);
+        }
+        line_start += raw_line.len();
+    }
+    ranges
+}
+
+fn ignored_ranges(file: &WholeFile) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    for (needle, pattern) in [("```", &FENCED_CODE), ("/*", &CSS_COMMENT), ("<!--", &HTML_COMMENT)] {
+        if file.text.contains(needle) {
+            ranges.extend(pattern.ranges_in(file.text));
+        }
+    }
+    ranges.extend(line_comment_ranges(file.text));
+    if extension_of(file.path).as_deref() == Some("mdx") && file.text.contains('`') {
+        ranges.extend(mdx_inline_code_ranges(file.text));
     }
     merge_sorted_ranges(ranges)
 }
@@ -68,16 +179,17 @@ pub fn excess_font_sizes(file: &WholeFile) -> Vec<Report> {
     if !has_candidate {
         return Vec::new();
     }
-    let ignored = ignored_ranges(file.text);
+    let ignored = ignored_ranges(file);
     let mut distinct = HashSet::new();
     for range in CSS_FONT_SIZE.ranges_in(file.text) {
         if ranges_contain_offset(&ignored, range.start) {
             continue;
         }
         if let Some((_, raw)) = file.text[range].split_once(':') {
-            let value = raw.trim().to_ascii_lowercase();
-            if !value.is_empty() && !matches!(value.as_str(), "inherit" | "initial" | "unset") {
-                distinct.insert(value);
+            let lowered = raw.trim().to_ascii_lowercase();
+            let value = lowered.strip_suffix("!important").unwrap_or(&lowered).trim();
+            if !value.is_empty() && !matches!(value, "inherit" | "initial" | "unset") {
+                distinct.insert(value.to_owned());
             }
         }
     }

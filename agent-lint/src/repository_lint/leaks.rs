@@ -253,14 +253,14 @@ fn mark_lines(lines: &Lines, range: Range<usize>, target: &mut HashSet<usize>) {
     target.extend(first_line..=last_line);
 }
 
-fn tainted_lines_in_file(root: &Path, file_path: &str, bad_import_lines: &HashSet<usize>) -> TaintedLines {
+fn tainted_lines_in_file(root: &Path, file_path: &str, bad_import_lines: &HashSet<usize>) -> Option<TaintedLines> {
     let full = root.join(file_path);
     let Some(text) = read_regular_file(&full, MAX_JUDGED_BYTES) else {
-        return TaintedLines::default();
+        return Some(TaintedLines::default());
     };
     let kinds = FileKinds::of_path(file_path);
     let Some(grammar) = Language::of_file(file_path, &text).and_then(Language::grammar) else {
-        return TaintedLines::default();
+        return Some(TaintedLines::default());
     };
     SyntaxTree::read(&text, &grammar, &kinds, |tree| {
         let mut ts_names = imported_names_on_lines(tree, bad_import_lines);
@@ -283,7 +283,6 @@ fn tainted_lines_in_file(root: &Path, file_path: &str, bad_import_lines: &HashSe
         }
         tainted
     })
-    .unwrap_or_default()
 }
 
 pub fn analyze_unresolved(root: &Path, findings: &[Finding]) -> UnresolvedContext {
@@ -312,8 +311,16 @@ pub fn analyze_unresolved(root: &Path, findings: &[Finding]) -> UnresolvedContex
     }
     let mut import_tainted = HashMap::new();
     for (file_path, bad_lines) in bad_import_lines_by_file {
-        if !whole_file_unresolved.contains(&file_path) {
-            import_tainted.insert(file_path.clone(), tainted_lines_in_file(root, &file_path, &bad_lines));
+        if whole_file_unresolved.contains(&file_path) {
+            continue;
+        }
+        match tainted_lines_in_file(root, &file_path, &bad_lines) {
+            Some(tainted) => {
+                import_tainted.insert(file_path, tainted);
+            }
+            None => {
+                whole_file_unresolved.insert(file_path);
+            }
         }
     }
     UnresolvedContext { whole_file_unresolved, missing_package_paths, import_tainted }

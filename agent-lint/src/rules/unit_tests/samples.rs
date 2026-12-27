@@ -14,8 +14,8 @@ pub const REWRITES: &[Rewrite] = &[
     },
     Rewrite {
         languages: &[Python],
-        refused: "def test_adds_the_prices():\n    assert total_of([2, 3]) == 5",
-        write: "def test_prints_the_total_of_a_cart():\n    printed = subprocess.run([\"cart\", \"2\", \"3\"], capture_output=True, check=True, text=True).stdout\n    assert printed == \"5\\n\"",
+        refused: "def test_adds_the_prices() -> None:\n    assert total_of([2, 3]) == 5",
+        write: "def test_prints_the_total_of_a_cart() -> None:\n    printed = subprocess.run([\"cart\", \"2\", \"3\"], capture_output=True, check=True, text=True).stdout\n    assert printed == \"5\\n\"",
     },
     Rewrite {
         languages: &[Rust],

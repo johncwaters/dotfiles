@@ -152,11 +152,26 @@ fn is_inside_annotated_metadata(place: Place) -> bool {
     false
 }
 
-fn is_module_level_statement(place: Place<'_>) -> bool {
-    let Some(parent) = place.parent() else {
+fn is_type_checking_if(place: Place<'_>) -> bool {
+    if place.kind() != "if_statement" {
+        return false;
+    }
+    let Some(condition) = place.field("condition") else {
         return false;
     };
-    parent.kind() == "module" || (matches!(parent.kind(), "decorated_definition" | "expression_statement") && parent.parent().is_some_and(|outer| outer.kind() == "module"))
+    let unwrapped = condition.unwrap_kinds(&["parenthesized_expression"]);
+    (unwrapped.kind() == "identifier" && unwrapped.text() == "TYPE_CHECKING") || (unwrapped.kind() == "attribute" && unwrapped.field("attribute").is_some_and(|attr| attr.text() == "TYPE_CHECKING"))
+}
+
+fn is_module_level_statement(place: Place<'_>) -> bool {
+    let statement = place.parent().filter(|parent| matches!(parent.kind(), "decorated_definition" | "expression_statement")).unwrap_or(place);
+    let Some(container) = statement.parent() else {
+        return false;
+    };
+    if container.kind() == "module" {
+        return true;
+    }
+    container.kind() == "block" && container.parent().is_some_and(|outer| is_type_checking_if(outer) && outer.parent().is_some_and(|top| top.kind() == "module"))
 }
 
 fn is_bare_any_shadowed(tree: &SyntaxTree, typing_names: &[&str]) -> bool {
@@ -195,6 +210,37 @@ fn is_bare_any_shadowed(tree: &SyntaxTree, typing_names: &[&str]) -> bool {
     has_other_any && !has_typing_any
 }
 
+fn is_cast_type_argument(node: Place<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let list = if parent.kind() == "keyword_argument" && parent.field("name").is_some_and(|name| name.text() == "typ") && parent.field("value") == Some(node) {
+        parent.parent().filter(|outer| outer.kind() == "argument_list")
+    } else {
+        (parent.kind() == "argument_list" && parent.children().find(|child| child.is_named()) == Some(node)).then_some(parent)
+    };
+    list.and_then(Place::parent).filter(|call| call.kind() == "call").and_then(|call| call.field("function")).is_some_and(|callee| callee.text() == "cast" || callee.text().ends_with(".cast"))
+}
+
+fn is_in_python_type_ast(expr: Place<'_>) -> bool {
+    let mut is_in_type = false;
+    for ancestor in std::iter::successors(Some(expr), |node| node.parent()).take(16) {
+        if matches!(ancestor.kind(), "block" | "function_definition" | "class_definition" | "module") {
+            break;
+        }
+        if ancestor.kind() == "type_alias_statement" {
+            return ancestor.field("right").is_some_and(|right| right.range().start <= expr.start() && expr.range().end <= right.range().end);
+        }
+        if ancestor.kind() == "type" {
+            is_in_type = true;
+        }
+        if is_cast_type_argument(ancestor) {
+            return true;
+        }
+    }
+    is_in_type
+}
+
 fn is_loose_python_type(name: Place, typing_names: &[&str], is_shadowed: bool) -> bool {
     if let Some(import_stmt) = enclosing_import_from(name) {
         let is_typing = import_stmt.field("module_name").is_some_and(|module| TYPING_MODULES.contains(&module.text()));
@@ -209,7 +255,11 @@ fn is_loose_python_type(name: Place, typing_names: &[&str], is_shadowed: bool) -
         return false;
     }
     let code_before = qualified_before.unwrap_or(before).trim_end_matches([' ', '\t']);
-    code_before.ends_with([':', '[', '|', ',', '(']) || code_before.ends_with("->")
+    if code_before.ends_with([':', '[', '|', ',', '(']) || code_before.ends_with("->") {
+        return true;
+    }
+    let expr = if qualified_before.is_some() { name.parent().filter(|parent| parent.kind() == "attribute").unwrap_or(name) } else { name };
+    is_in_python_type_ast(expr)
 }
 
 fn is_in_python_type_context(place: Place) -> bool {

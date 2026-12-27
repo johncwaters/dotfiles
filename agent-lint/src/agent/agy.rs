@@ -1,4 +1,4 @@
-use super::{EditReader, Replacement, change_read_by, edited, edited_in_place, path_under, text_field, written};
+use super::{EditReader, Replacement, appended, change_read_by, edited, edited_in_place, path_under, text_field, written};
 use crate::judge::FileChange;
 use crate::repository_lint::after_edit::EditedFile;
 use serde_json::Value;
@@ -45,7 +45,13 @@ impl PairFields {
 }
 
 fn whole_file(payload: &Value) -> Option<FileChange> {
-    written(file_path_of(payload, "Path")?, text_field(arguments_of(payload)?, "Content")?)
+    let arguments = arguments_of(payload)?;
+    let file_path = file_path_of(payload, "Path")?;
+    let content = text_field(arguments, "Content")?;
+    if arguments.get("Append").and_then(Value::as_bool) == Some(true) {
+        return appended(file_path, content);
+    }
+    written(file_path, content)
 }
 
 pub fn changes_of(payload: &Value) -> Vec<FileChange> {

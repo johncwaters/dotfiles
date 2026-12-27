@@ -451,3 +451,78 @@ fn deeply_nested_expressions_finish_fast_and_still_refuse_violations() {
         assert!(reason.contains("ERROR: no-else refused"), "{file_name}: {reason}");
     }
 }
+
+#[test]
+fn one_hook_call_shares_one_deadline_across_files_and_keeps_earlier_refusals() {
+    let limit_seconds = pre_edit_limit_seconds();
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("shared-deadline-multi-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let go_calls = format!("{}1{}", "f(".repeat(100_000), ")".repeat(100_000));
+    for name in ["deep1.go", "deep2.go", "deep3.go"] {
+        std::fs::write(directory.join(name), format!("package deep\nfunc run() {{\n\tstart()\n\t_ = {go_calls}\n}}\n")).unwrap();
+    }
+    let go_patch = [
+        "*** Begin Patch",
+        "*** Update File: deep1.go",
+        "@@",
+        "-\tstart()",
+        "+\tif ready { start() } else { stop() }",
+        "*** Update File: deep2.go",
+        "@@",
+        "-\tstart()",
+        "+\tif ready { start() } else { stop() }",
+        "*** Update File: deep3.go",
+        "@@",
+        "-\tstart()",
+        "+\tif ready { start() } else { stop() }",
+        "*** End Patch",
+    ]
+    .join("\n");
+    let go_started = std::time::Instant::now();
+    let go_output = hook_output("codex", &json!({ "tool_name": "apply_patch", "cwd": directory, "tool_input": { "command": go_patch } }).to_string());
+    let go_elapsed = go_started.elapsed().as_secs_f64();
+    assert!(go_output.status.success() && go_output.stderr.is_empty());
+    assert!(go_elapsed < limit_seconds, "3x deep Go patch took {go_elapsed:.2}s (hook limit is {limit_seconds:.2}s)");
+    if !go_output.stdout.is_empty() {
+        let reply: Value = serde_json::from_slice(&go_output.stdout).unwrap();
+        assert!(reply["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("ERROR: no-else refused"));
+    }
+    let tangled = "a<".repeat(250_000);
+    let mixed_patch = format!(
+        "*** Begin Patch\n*** Add File: first.go\n+package first\n+func run() {{ if ready {{ start() }} else {{ stop() }} }}\n*** Add File: t1.ts\n+{tangled}\n*** Add File: t2.ts\n+{tangled}\n*** Add File: t3.ts\n+{tangled}\n*** End Patch"
+    );
+    let mixed_started = std::time::Instant::now();
+    let mixed_reason = refusal_text("codex", &json!({ "tool_name": "apply_patch", "cwd": directory, "tool_input": { "command": mixed_patch } }).to_string());
+    let mixed_elapsed = mixed_started.elapsed().as_secs_f64();
+    assert!(mixed_elapsed < limit_seconds, "mixed patch with tangled files took {mixed_elapsed:.2}s (hook limit is {limit_seconds:.2}s)");
+    assert!(mixed_reason.contains("ERROR: no-else refused this write to first.go."), "{mixed_reason}");
+}
+
+#[test]
+fn one_hook_call_shares_one_deadline_for_a_deep_existing_file_without_false_refusals() {
+    let limit_seconds = pre_edit_limit_seconds();
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("shared-deadline-rust-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let rust_calls = format!("{}1{}", "f(".repeat(280_000), ")".repeat(280_000));
+
+    let clean_target = directory.join("deep280k_existing_else.rs");
+    std::fs::write(&clean_target, format!("fn main() {{\n    if ready {{ start(); }} else {{ stop(); }}\n    run();\n    let value = {rust_calls};\n}}\n")).unwrap();
+    let clean_edit = claude_payload("Edit", json!({ "file_path": clean_target, "old_string": "    run();", "new_string": "    finish();" }));
+    let clean_started = std::time::Instant::now();
+    assert_silent_pass("claude", &clean_edit);
+    let clean_elapsed = clean_started.elapsed().as_secs_f64();
+    assert!(clean_elapsed < limit_seconds, "clean edit on 280k Rust file took {clean_elapsed:.2}s (hook limit is {limit_seconds:.2}s)");
+
+    let bad_target = directory.join("deep280k_bad_edit.rs");
+    std::fs::write(&bad_target, format!("fn main() {{\n    start();\n    let value = {rust_calls};\n}}\n")).unwrap();
+    let bad_edit = claude_payload("Edit", json!({ "file_path": bad_target, "old_string": "    start();", "new_string": "    if ready { start(); } else { stop(); }" }));
+    let bad_started = std::time::Instant::now();
+    let bad_output = hook_output("claude", &bad_edit);
+    let bad_elapsed = bad_started.elapsed().as_secs_f64();
+    assert!(bad_output.status.success() && bad_output.stderr.is_empty());
+    assert!(bad_elapsed < limit_seconds, "bad edit on 280k Rust file took {bad_elapsed:.2}s (hook limit is {limit_seconds:.2}s)");
+    if !bad_output.stdout.is_empty() {
+        let reply: Value = serde_json::from_slice(&bad_output.stdout).unwrap();
+        assert!(reply["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("ERROR: no-else refused"));
+    }
+}

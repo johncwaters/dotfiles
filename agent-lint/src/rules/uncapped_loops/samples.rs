@@ -15,7 +15,7 @@ pub const REWRITES: &[Rewrite] = &[
     Rewrite {
         languages: &[Python],
         refused: "while cursor:\n    page = client.list_orders(cursor=cursor)\n    orders.extend(page.orders)\n    cursor = page.next_cursor",
-        write: "for _ in range(MAX_PAGES):\n    page = client.list_orders(cursor=cursor)\n    orders.extend(page.orders)\n    cursor = page.next_cursor\n    if not cursor:\n        return orders\nraise TooManyPages(MAX_PAGES)",
+        write: "def load_orders(start_cursor: str | None) -> list[Order]:\n    cursor = start_cursor\n    orders: list[Order] = []\n    for _ in range(MAX_PAGES):\n        page = client.list_orders(cursor=cursor)\n        orders.extend(page.orders)\n        cursor = page.next_cursor\n        if not cursor:\n            return orders\n    raise TooManyPages(MAX_PAGES)",
     },
     Rewrite {
         languages: &[TypeScript, Tsx],
@@ -34,13 +34,13 @@ pub const REWRITES: &[Rewrite] = &[
     },
     Rewrite {
         languages: &[Python],
-        refused: "def is_busy(reply):\n    return reply.status_code == 429\n\nwhile is_busy(reply):\n    reply = client.get(url)",
-        write: "def is_busy(reply):\n    return reply.status_code == 429\n\nfor _ in range(MAX_ATTEMPTS):\n    reply = client.get(url)\n    if not is_busy(reply):\n        break",
+        refused: "def is_busy(response: Response) -> bool:\n    return response.status_code == 429\n\nwhile is_busy(reply):\n    reply = client.get(url)",
+        write: "def is_busy(response: Response) -> bool:\n    return response.status_code == 429\n\nfor _ in range(MAX_ATTEMPTS):\n    reply = client.get(url)\n    if not is_busy(reply):\n        break",
     },
     Rewrite {
         languages: &[Python],
         refused: "while reply.status_code == 429:\n    sleep(reply.retry_after)\n    reply = printer.send(label)",
-        write: "for _ in range(MAX_ATTEMPTS):\n    reply = printer.send(label)\n    if reply.status_code != 429:\n        return reply\n    sleep(reply.retry_after)\nraise PrinterBusy(MAX_ATTEMPTS)",
+        write: "def send_label(label: Label) -> Reply:\n    for _ in range(MAX_ATTEMPTS):\n        reply = printer.send(label)\n        if reply.status_code != 429:\n            return reply\n        sleep(reply.retry_after)\n    raise PrinterBusy(MAX_ATTEMPTS)",
     },
     Rewrite {
         languages: &[Rust],
@@ -55,7 +55,7 @@ pub const REWRITES: &[Rewrite] = &[
     Rewrite {
         languages: &[Python],
         refused: "while not is_sent:\n    for host in hosts:\n        try:\n            send(host)\n            is_sent = True\n        except OSError as error:\n            report(error)",
-        write: "for _ in range(MAX_ATTEMPTS):\n    for host in hosts:\n        try:\n            return send(host)\n        except OSError as error:\n            report(error)\nraise NotSent(hosts)",
+        write: "def send_to_hosts(hosts: list[str]) -> Reply:\n    for _ in range(MAX_ATTEMPTS):\n        for host in hosts:\n            try:\n                return send(host)\n            except OSError as error:\n                report(error)\n    raise NotSent(hosts)",
     },
 ];
 

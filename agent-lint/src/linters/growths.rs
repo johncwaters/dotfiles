@@ -5,6 +5,7 @@ use super::oxlint_filter::{OxlintContext, needs_ast_context};
 use super::reports::Reading;
 use super::workspace::Side;
 use super::{LintedFile, Weight};
+use crate::deadline;
 use crate::growth::{Findings, Growth};
 use crate::judge::{NewLine, RuleGrowth};
 use crate::language::Language;
@@ -124,18 +125,28 @@ fn growth_of(rule: &'static Rule, file: &LintedFile, reports: &Reports) -> Optio
     })
 }
 
+fn is_ast_filtered_finding(linter: Linter, code: &str) -> bool {
+    linter == Linter::Oxlint && (code == NO_SHADOW_CODE || needs_ast_context(code))
+}
+
 fn growths_in(reading: &Reading, index: usize, file: &LintedFile, rules: &[&'static Rule]) -> Vec<RuleGrowth> {
     let owners = Owners::at_a_write_of(file.path, rules, reading.linter);
     let (lines_before, lines_after) = (Lines::of(file.before), Lines::of(file.after));
     let has_shadow = reading.linter == Linter::Oxlint && reading.findings.iter().any(|finding| finding.file_index == index && finding.code == NO_SHADOW_CODE);
     let has_ast_before = reading.linter == Linter::Oxlint && reading.findings.iter().any(|finding| finding.file_index == index && finding.side == Side::Before && needs_ast_context(&finding.code));
     let has_ast_after = reading.linter == Linter::Oxlint && reading.findings.iter().any(|finding| finding.file_index == index && finding.side == Side::After && needs_ast_context(&finding.code));
-    let kea_before = if has_shadow { KeaShadows::in_source(file.language, file.before) } else { KeaShadows::default() };
-    let kea_after = if has_shadow { KeaShadows::in_source(file.language, file.after) } else { KeaShadows::default() };
-    let context_before = if has_ast_before { OxlintContext::of(file.path, file.language, file.before) } else { OxlintContext::default() };
-    let context_after = if has_ast_after { OxlintContext::of(file.path, file.language, file.after) } else { OxlintContext::default() };
+    let needs_ast = has_shadow || has_ast_before || has_ast_after;
+    let is_expired_before_ast = needs_ast && deadline::is_expired();
+    let kea_before = if has_shadow && !is_expired_before_ast { KeaShadows::in_source(file.language, file.before) } else { KeaShadows::default() };
+    let kea_after = if has_shadow && !is_expired_before_ast { KeaShadows::in_source(file.language, file.after) } else { KeaShadows::default() };
+    let context_before = if has_ast_before && !is_expired_before_ast { OxlintContext::of(file.path, file.language, file.before) } else { OxlintContext::default() };
+    let context_after = if has_ast_after && !is_expired_before_ast { OxlintContext::of(file.path, file.language, file.after) } else { OxlintContext::default() };
+    let is_ast_skipped = is_expired_before_ast || (needs_ast && deadline::is_expired());
     let mut reports_by_code: BTreeMap<(&str, &str), (&'static Rule, Reports)> = BTreeMap::new();
     for finding in reading.findings.iter().filter(|finding| finding.file_index == index) {
+        if is_ast_skipped && is_ast_filtered_finding(reading.linter, &finding.code) {
+            continue;
+        }
         let is_after = finding.side == Side::After;
         let source_lines = if is_after { &lines_after } else { &lines_before };
         let kea_shadows = if is_after { &kea_after } else { &kea_before };

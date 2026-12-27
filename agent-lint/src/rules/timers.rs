@@ -18,13 +18,12 @@ use crate::file_kind::FileKind;
 use crate::language::Language::{C, CSharp, Dart, GdScript, Go, Java, Kotlin, Python, Ruby, Rust, Shell, Swift, Tsx, TypeScript, WorkflowStep};
 use crate::rule::{Check, Counted, Counting, Rule, Stage};
 use crate::source::masked::MaskedText;
-use calls::is_refused_timer;
+use calls::is_refused_timer_with;
 use clock_loops::clock_loops_in;
-use lengths::constant_names_for;
+use lengths::{constant_names_in, gdscript_bindings_in};
 use renamed_names::renamed_names_in;
 use script_imports::renamed_sleeps_in;
 use shell_sleeps::shell_sleeps_in;
-use std::collections::HashSet;
 use syntax::{TimerSyntax, syntax_of};
 
 pub const TIMERS: Rule = Rule {
@@ -54,20 +53,25 @@ pub const TIMERS: Rule = Rule {
 
 const LINE_JOIN: &str = "\\\n";
 
-pub(super) fn starts_of_timers_scoped<'a>(code: &'a str, syntax: &TimerSyntax, constants_at: impl Fn(usize) -> HashSet<&'a str>) -> Vec<usize> {
+pub(super) fn starts_of_timers_scoped(code: &str, syntax: &TimerSyntax, is_constant: impl Fn(&str, usize) -> bool) -> Vec<usize> {
     let imported = syntax.imported_timers.iter().filter(|(import, _)| import.matches(code)).map(|(_, calls)| calls);
     let timers = syntax.timers.iter().chain(imported).flat_map(|pattern| pattern.ranges_in(code));
-    let refused_timers = timers.filter(|call| !syntax.is_script || is_refused_timer(code, call, &constants_at(call.start))).map(|call| call.start);
+    let refused_timers = timers.filter(|call| !syntax.is_script || is_refused_timer_with(code, call, &|name| is_constant(name, call.start))).map(|call| call.start);
     let renamed_sleeps = if syntax.is_script { renamed_sleeps_in(code) } else { Vec::new() };
     let sleeps = syntax.sleeps.iter().flat_map(|pattern| pattern.captures_in(code)).chain(renamed_sleeps);
-    let constant_sleeps =
-        sleeps.filter(|call| !(syntax.is_script && lengths::is_unawaited_delay(code, call)) && lengths::is_constant_sleep(code, call, &constants_at(call.range.start))).map(|call| call.range.start);
+    let constant_sleeps = sleeps
+        .filter(|call| !(syntax.is_script && lengths::is_unawaited_delay(code, call)) && lengths::is_constant_sleep_with(code, call, &|name| is_constant(name, call.range.start)))
+        .map(|call| call.range.start);
     refused_timers.chain(constant_sleeps).collect()
 }
 
 fn starts_of_timers(code: &str, language: crate::language::Language, syntax: &TimerSyntax) -> Vec<usize> {
-    let constant_names = constant_names_for(code, language);
-    starts_of_timers_scoped(code, syntax, |_| constant_names.clone())
+    if language == GdScript {
+        let bindings = gdscript_bindings_in(code);
+        return starts_of_timers_scoped(code, syntax, |name, offset| bindings.is_active_at(name, offset, scopes::SameScope::Conservative));
+    }
+    let constant_names = constant_names_in(code);
+    starts_of_timers_scoped(code, syntax, |name, _| constant_names.contains(name))
 }
 
 fn timers_in(masked: &MaskedText) -> Vec<usize> {

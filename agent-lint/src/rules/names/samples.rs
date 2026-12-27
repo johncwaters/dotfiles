@@ -27,7 +27,7 @@ pub const VAGUE_REWRITES: &[Rewrite] = &[
 
 pub const BOOLEAN_REWRITES: &[Rewrite] = &[
     Rewrite { languages: &[TypeScript, Tsx], refused: "let settled = false;", write: "let isSettled = false;" },
-    Rewrite { languages: &[Python], refused: "def load(strict: bool = False):\n    pass", write: "def load(is_strict: bool = False):\n    pass" },
+    Rewrite { languages: &[Python], refused: "def load(strict: bool = False) -> None:\n    pass", write: "def load(is_strict: bool = False) -> None:\n    pass" },
     Rewrite { languages: &[Rust], refused: "fn load(ready: bool) {}", write: "fn load(is_ready: bool) {}" },
     Rewrite { languages: &[Dart], refused: "void load({required bool ready}) {}", write: "void load({required bool isReady}) {}" },
 ];
@@ -36,11 +36,11 @@ pub const DURATION_REWRITES: &[Rewrite] = &[
     Rewrite { languages: &[TypeScript, Tsx], refused: "export const requestTimeout = 5000;", write: "export const requestTimeoutMs = 5000;" },
     Rewrite { languages: &[TypeScript, Tsx], refused: "class Client {\n  private retryDelay = 5000;\n}", write: "class Client {\n  private retryDelayMs = 5000;\n}" },
     Rewrite { languages: &[Python], refused: "RETRY_DELAY = 5", write: "RETRY_DELAY_SECONDS = 5" },
-    Rewrite { languages: &[Python], refused: "def load(retry_delay: int = 5):\n    pass", write: "def load(retry_delay_seconds: int = 5):\n    pass" },
+    Rewrite { languages: &[Python], refused: "def load(retry_delay: int = 5) -> None:\n    pass", write: "def load(retry_delay_seconds: int = 5) -> None:\n    pass" },
     Rewrite {
         languages: &[Python],
-        refused: "class Client(Base):\n    def __init__(self, timeout=5):\n        pass",
-        write: "class Client(Base):\n    def __init__(self, timeout_seconds=5):\n        pass",
+        refused: "class Client(Base):\n    def __init__(self, timeout: int = 5) -> None:\n        pass",
+        write: "class Client(Base):\n    def __init__(self, timeout_seconds: int = 5) -> None:\n        pass",
     },
     Rewrite { languages: &[Python], refused: "ERROR_TOAST_DURATION = 5000", write: "ERROR_TOAST_DURATION_MS = 5000" },
     Rewrite { languages: &[Python], refused: "SECOND_RETRY_DELAY = 5", write: "SECOND_RETRY_DELAY_SECONDS = 5" },

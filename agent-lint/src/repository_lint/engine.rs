@@ -1,3 +1,4 @@
+use crate::deadline;
 use crate::linters::Linter;
 use crate::memory::{lent, uncapped, with_a_processor_limit_for_children};
 use nix::sys::signal::{Signal, kill};
@@ -89,6 +90,9 @@ impl<'folder> Bench<'folder> {
     }
 
     pub fn start(&self, linter: Linter, mut command: Command) -> Result<Running, Silence> {
+        if deadline::is_expired() {
+            return Err(Silence::CannotJudge("it took too long".to_owned()));
+        }
         let run_number = self.run_count.replace(self.run_count.get() + 1);
         let [answer_path, complaint_path] = ["out", "err"].map(|kind| self.work_folder.join(format!("run-{run_number}.{kind}")));
         let answers = File::create(&answer_path).map_err(|failure| crashed(&failure))?;
@@ -99,7 +103,7 @@ impl<'folder> Bench<'folder> {
         let process_id = i32::try_from(child.id()).map_err(|failure| Silence::Crashed(failure.to_string()))?;
         let (ending, has_ended) = sync_channel(1);
         std::thread::Builder::new().spawn(move || ending.send(child.wait().ok()).is_ok()).map_err(|failure| crashed(&failure))?;
-        Ok(Running { linter, process_id, has_ended, reaped: false, must_end_at: Instant::now() + self.deadline, answer_path, complaint_path })
+        Ok(Running { linter, process_id, has_ended, reaped: false, must_end_at: deadline::clamped(self.deadline), answer_path, complaint_path })
     }
 }
 

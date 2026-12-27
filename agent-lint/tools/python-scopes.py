@@ -450,7 +450,8 @@ def shadows_outer_scope(binding: Binding, outer_key: tuple[int, str], facts: tup
     loop_ids, non_loop_keys, external_reads, import_targets = facts
     if binding.import_target is not None and import_targets.get(outer_key) == {binding.import_target}:
         return False
-    if binding.is_comp_target and outer_key not in non_loop_keys and outer_key not in external_reads:
+    is_short_scope_binding = binding.is_comp_target or (binding.is_parameter and isinstance(binding.scopes[0], ast.Lambda))
+    if is_short_scope_binding and outer_key not in non_loop_keys and outer_key not in external_reads:
         outer_loops = loop_ids.get(outer_key)
         if outer_loops and not any(loop_id in outer_loops for loop_id in binding.enclosing_loops):
             return False

@@ -3,6 +3,7 @@ use super::engine::Bench;
 use super::growths::{compared, growths_by_code, joined};
 use super::shown::owned_at;
 use super::{Answer, NoteScope, Pace, Request, circles, judge};
+use crate::deadline;
 use crate::git::{git_answer, listed_paths};
 use crate::judge::{FileChange, Losses, MAX_JUDGED_BYTES, RuleGrowth};
 use crate::language::extension_of;
@@ -179,6 +180,9 @@ fn native_after_edit_growths(root: &Path, baselines: &BTreeMap<String, Option<St
     }
     let mut growths = Vec::new();
     for (written, baseline) in baselines {
+        if deadline::is_expired() {
+            break;
+        }
         let Some(after_text) = read_regular_file(&root.join(written), MAX_JUDGED_BYTES) else {
             continue;
         };
@@ -202,9 +206,12 @@ fn growths_in_repository(root: &Path, baselines: &BTreeMap<String, Option<String
     if after_lint.findings.is_empty() && after_circles.findings.is_empty() && read_here.is_empty() {
         return Some(Vec::new());
     }
+    if deadline::is_expired() {
+        return None;
+    }
     if baselines.values().all(Option::is_none) {
         let after_owned = owned_at(Stage::AfterEdit, root, [after_lint.findings, after_circles.findings].concat());
-        return Some(joined(read_here, growths_by_code(Vec::new(), after_owned)));
+        return (!deadline::is_expired()).then(|| joined(read_here, growths_by_code(Vec::new(), after_owned)));
     }
     let (before_root, before_files, earlier_to_written) = build_before_tree(root, &work, baselines)?;
     let before_build = work.path.join("before-build");
@@ -241,13 +248,16 @@ fn growths_in_repository(root: &Path, baselines: &BTreeMap<String, Option<String
         }
     }
     let after_owned = owned_at(Stage::AfterEdit, root, [lint_compared.after, circle_compared.after].concat());
-    Some(joined(read_here, growths_by_code(before_owned, after_owned)))
+    (!deadline::is_expired()).then(|| joined(read_here, growths_by_code(before_owned, after_owned)))
 }
 
 pub fn growths_after(edited: &[EditedFile]) -> Vec<RuleGrowth> {
     let rule_data = RuleData::built_in();
     let mut growths = Vec::new();
     for (root, baselines) in edits_by_repository(edited) {
+        if deadline::is_expired() {
+            break;
+        }
         growths.extend(growths_in_repository(&root, &baselines, &rule_data).unwrap_or_default());
     }
     growths

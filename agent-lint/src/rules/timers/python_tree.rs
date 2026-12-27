@@ -1,7 +1,7 @@
 use super::clock_loops::clock_loops_in;
-use super::lengths::is_fixed_length;
+use super::lengths::{is_fixed_length, is_zero_length};
 use super::renamed_names::renamed_names_in;
-use super::scopes::{MAX_DURATION_TEXT_BYTES, PY_TIMEDELTA, SameScope, ScopedBindings, WORD_IDENT, ZERO_VALUE, compact_duration_text, is_nonzero_literal, is_noop_aug_assign, is_noop_self_assign};
+use super::scopes::{MAX_DURATION_TEXT_BYTES, PY_TIMEDELTA, SameScope, ScopedBindings, WORD_IDENT, compact_duration_text, is_nonzero_literal, is_noop_aug_assign, is_noop_self_assign};
 use super::syntax::syntax_of;
 use crate::call_target::python::PythonTargets;
 use crate::call_target::{ResolvedCall, Target};
@@ -39,30 +39,28 @@ fn python_is_mutation(place: Place<'_>) -> Option<(String, usize)> {
     None
 }
 
-fn record_python_assignment(place: Place<'_>, scope: Range<usize>, bindings: &mut ScopedBindings, members: &mut HashSet<String>, invalidations: &mut Vec<(String, usize)>) {
+fn record_python_assignment(place: Place<'_>, scope: Range<usize>, bindings: &mut ScopedBindings, members: &mut HashSet<String>) -> Option<String> {
     let (Some(left), Some(right)) = (place.field("left"), place.field("right")) else {
-        return;
+        return None;
     };
     if left.kind() != "identifier" {
-        return;
+        return None;
     }
     if right.kind() == "dictionary" {
         record_python_dict_constants(left.text(), right, members);
-        return;
+        return None;
     }
     let Some(right_text) = compact_duration_text(right) else {
-        invalidations.push((left.text().to_owned(), place.start()));
-        return;
+        bindings.push(scope, left.text().to_owned(), false);
+        return Some(left.text().to_owned());
     };
     if is_noop_self_assign(left.text(), &right_text) {
-        return;
+        return None;
     }
     let known = bindings.active_names_in_text(&right_text, &WORD_IDENT, place.start(), SameScope::Conservative);
-    if is_nonzero_literal(&right_text) || is_fixed_length(&right_text, &known) {
-        bindings.push(scope, left.text().to_owned(), true);
-        return;
-    }
-    invalidations.push((left.text().to_owned(), place.start()));
+    let is_const = !is_zero_length(&right_text) && (is_nonzero_literal(&right_text) || is_fixed_length(&right_text, &known));
+    bindings.push(scope, left.text().to_owned(), is_const);
+    (!is_const).then(|| left.text().to_owned())
 }
 
 struct PythonConstants {
@@ -93,25 +91,65 @@ fn record_python_params(function: Place<'_>, bindings: &mut ScopedBindings) {
     }
 }
 
+fn record_python_loop_or_global(place: Place<'_>, scopes: &[Range<usize>], func_globals: &mut [(usize, HashSet<String>)], bindings: &mut ScopedBindings) {
+    if place.kind() == "for_statement"
+        && let Some(left) = place.field("left")
+    {
+        let scope = scopes.last().cloned().unwrap_or_else(|| place.range());
+        for name in left.within().filter(|node| node.kind() == "identifier") {
+            bindings.push(scope.clone(), name.text().to_owned(), false);
+        }
+        return;
+    }
+    if place.kind() == "for_in_clause"
+        && let Some(left) = place.field("left")
+    {
+        let comp_scope = place.parent().map_or_else(|| place.range(), Place::range);
+        for name in left.within().filter(|node| node.kind() == "identifier") {
+            bindings.push(comp_scope.clone(), name.text().to_owned(), false);
+        }
+        return;
+    }
+    if place.kind() == "global_statement"
+        && let Some((_, globals)) = func_globals.last_mut()
+    {
+        for name in place.children().filter(|child| child.kind() == "identifier") {
+            globals.insert(name.text().to_owned());
+        }
+    }
+}
+
 fn python_constants(tree: &SyntaxTree) -> PythonConstants {
     let mut bindings = ScopedBindings::default();
     let mut members = HashSet::new();
     let mut invalidations: Vec<(String, usize)> = Vec::new();
     let mut scopes: Vec<Range<usize>> = Vec::new();
+    let mut func_globals: Vec<(usize, HashSet<String>)> = Vec::new();
     for place in tree.places() {
         while scopes.pop_if(|scope| scope.end <= place.start()).is_some() {}
+        while func_globals.pop_if(|(end, _)| *end <= place.start()).is_some() {}
+        let module_start = scopes.first().map_or(0, |scope| scope.start);
         if let Some(mutation) = python_is_mutation(place) {
+            if func_globals.last().is_some_and(|(_, globals)| globals.contains(&mutation.0)) {
+                invalidations.push((mutation.0.clone(), module_start));
+            }
             invalidations.push(mutation);
             continue;
         }
         if place.kind() == "assignment" {
             let scope = scopes.last().cloned().unwrap_or_else(|| place.range());
-            record_python_assignment(place, scope, &mut bindings, &mut members, &mut invalidations);
+            if let Some(assigned) = record_python_assignment(place, scope, &mut bindings, &mut members)
+                && func_globals.last().is_some_and(|(_, globals)| globals.contains(&assigned))
+            {
+                invalidations.push((assigned, module_start));
+            }
         }
+        record_python_loop_or_global(place, &scopes, &mut func_globals, &mut bindings);
         if place.kind() == "function_definition" {
             record_python_params(place, &mut bindings);
+            func_globals.push((place.range().end, HashSet::new()));
         }
-        if matches!(place.kind(), "module" | "function_definition") {
+        if matches!(place.kind(), "module" | "function_definition" | "class_definition") {
             scopes.push(place.range());
         }
     }
@@ -149,7 +187,7 @@ fn is_python_timer_call(target: &Target) -> Option<bool> {
 
 fn is_fixed_python_sleep_argument(argument_text: &str, names: &HashSet<&str>, members: &HashSet<String>) -> bool {
     let trimmed = argument_text.trim();
-    if trimmed.is_empty() || trimmed.len() > MAX_DURATION_TEXT_BYTES || ZERO_VALUE.matches(trimmed) {
+    if trimmed.is_empty() || trimmed.len() > MAX_DURATION_TEXT_BYTES || is_zero_length(trimmed) {
         return false;
     }
     if members.contains(trimmed) || PY_TIMEDELTA.matches(trimmed) {
@@ -181,7 +219,7 @@ fn is_fresh_python_wait(callee: Place<'_>) -> bool {
     }
 }
 
-fn inspect_python_wait_call(place: Place<'_>, name_refs: &HashSet<&str>, set_events: &mut HashSet<String>, offsets: &mut Vec<usize>) {
+fn inspect_python_wait_call(place: Place<'_>, scope_id: usize, name_refs: &HashSet<&str>, set_events: &mut HashSet<(usize, String)>, offsets: &mut Vec<usize>) {
     let Some(callee) = place.field("function").filter(|node| node.kind() == "attribute") else {
         return;
     };
@@ -192,19 +230,19 @@ fn inspect_python_wait_call(place: Place<'_>, name_refs: &HashSet<&str>, set_eve
     let receiver = callee.field("object").map(Place::text).unwrap_or_default();
     let attribute = callee.field("attribute").map(Place::text).unwrap_or_default();
     if matches!(attribute, "set" | "put" | "put_nowait" | "notify" | "notify_all") {
-        set_events.insert(receiver.to_owned());
+        set_events.insert((scope_id, receiver.to_owned()));
     }
     if attribute == "select" && is_empty_select_sleep(place, name_refs) {
         offsets.push(place.start());
     }
 }
 
-fn record_local_event(place: Place<'_>, local_events: &mut HashSet<String>) {
+fn record_local_event(place: Place<'_>, scope_id: usize, local_events: &mut HashSet<(usize, String)>) {
     let Some((left, right)) = place.field("left").filter(|node| node.kind() == "identifier").zip(place.field("right").filter(|node| node.kind() == "call")) else {
         return;
     };
     if right.field("function").is_some_and(|func| func.text().ends_with("Event") || func.text().ends_with("Queue")) {
-        local_events.insert(left.text().to_owned());
+        local_events.insert((scope_id, left.text().to_owned()));
     }
 }
 
@@ -242,42 +280,86 @@ fn has_nonzero_wait_timeout(place: Place<'_>, attribute: &str, name_refs: &HashS
         if child.kind() == "keyword_argument" {
             if child.field("name").is_some_and(|name| name.text() == "timeout") {
                 let value = child.field("value").map(Place::text).unwrap_or_default().trim();
-                return !matches!(value, "" | "None" | "False") && !ZERO_VALUE.matches(value) && (is_fixed_length(value, name_refs) || value.bytes().any(|byte| byte.is_ascii_alphanumeric()));
+                return !matches!(value, "" | "None" | "False") && !is_zero_length(value) && (is_fixed_length(value, name_refs) || value.bytes().any(|byte| byte.is_ascii_alphanumeric()));
             }
             continue;
         }
         positional.push(child.text().trim());
     }
     let timeout_arg = if attribute == "wait" { positional.first().copied() } else { positional.get(1).copied() };
-    timeout_arg.is_some_and(|value| !matches!(value, "" | "None" | "False") && !ZERO_VALUE.matches(value))
+    timeout_arg.is_some_and(|value| !matches!(value, "" | "None" | "False") && !is_zero_length(value))
+}
+
+fn mark_escaped_events(place: Place<'_>, scope_stack: &[(usize, usize)], local_events: &HashSet<(usize, String)>, escaped_events: &mut HashSet<(usize, String)>) {
+    let name = place.text();
+    for &(_, scope_id) in std::iter::once(&(usize::MAX, 0)).chain(scope_stack.iter()) {
+        let key = (scope_id, name.to_owned());
+        if local_events.contains(&key) {
+            escaped_events.insert(key);
+        }
+    }
+}
+
+type ScopedEventKeys = HashSet<(usize, String)>;
+
+struct PythonWaitCandidate<'tree> {
+    scope_id: usize,
+    place: Place<'tree>,
+    receiver: &'tree str,
+    attribute: &'tree str,
+}
+
+fn collect_escaped_and_wait_candidates<'tree>(tree: &'tree SyntaxTree<'tree>, local_events: &ScopedEventKeys) -> (ScopedEventKeys, Vec<PythonWaitCandidate<'tree>>) {
+    let mut escaped_events = ScopedEventKeys::new();
+    let mut candidates = Vec::new();
+    let mut scope_stack: Vec<(usize, usize)> = Vec::new();
+    for place in tree.places() {
+        while scope_stack.pop_if(|(end, _)| *end <= place.start()).is_some() {}
+        let scope_id = scope_stack.last().map_or(0, |(_, id)| *id);
+        if place.kind() == "identifier" && is_escaped_local_event_use(place) {
+            mark_escaped_events(place, &scope_stack, local_events, &mut escaped_events);
+        }
+        if place.kind() == "call"
+            && let Some(callee) = place.field("function").filter(|node| node.kind() == "attribute")
+            && let Some(attribute) = callee.field("attribute").map(Place::text).filter(|attr| matches!(*attr, "wait" | "get"))
+        {
+            let receiver = callee.field("object").map(Place::text).unwrap_or_default();
+            candidates.push(PythonWaitCandidate { scope_id, place, receiver, attribute });
+        }
+        if place.kind() == "function_definition" {
+            scope_stack.push((place.range().end, place.id()));
+        }
+    }
+    (escaped_events, candidates)
 }
 
 fn unsignallable_python_waits(tree: &SyntaxTree, names: &HashSet<String>) -> Vec<usize> {
     let mut offsets = Vec::new();
     let name_refs: HashSet<&str> = names.iter().map(String::as_str).collect();
-    let mut local_events: HashSet<String> = HashSet::new();
-    let mut set_events: HashSet<String> = HashSet::new();
-    let mut escaped_events: HashSet<String> = HashSet::new();
+    let mut local_events = ScopedEventKeys::new();
+    let mut set_events = ScopedEventKeys::new();
+    let mut scope_stack: Vec<(usize, usize)> = Vec::new();
     for place in tree.places() {
+        while scope_stack.pop_if(|(end, _)| *end <= place.start()).is_some() {}
+        let scope_id = scope_stack.last().map_or(0, |(_, id)| *id);
         if place.kind() == "assignment" {
-            record_local_event(place, &mut local_events);
+            record_local_event(place, scope_id, &mut local_events);
         }
         if place.kind() == "call" {
-            inspect_python_wait_call(place, &name_refs, &mut set_events, &mut offsets);
+            inspect_python_wait_call(place, scope_id, &name_refs, &mut set_events, &mut offsets);
         }
-        if place.kind() == "identifier" && local_events.contains(place.text()) && is_escaped_local_event_use(place) {
-            escaped_events.insert(place.text().to_owned());
+        if place.kind() == "function_definition" {
+            scope_stack.push((place.range().end, place.id()));
         }
     }
-    for place in tree.places().filter(|place| place.kind() == "call") {
-        let Some(callee) = place.field("function").filter(|node| node.kind() == "attribute") else {
-            continue;
-        };
-        let receiver = callee.field("object").map(Place::text).unwrap_or_default();
-        let attribute = callee.field("attribute").map(Place::text).unwrap_or_default();
-        let is_trapped = local_events.contains(receiver) && !set_events.contains(receiver) && !escaped_events.contains(receiver);
-        if is_trapped && matches!(attribute, "wait" | "get") && has_nonzero_wait_timeout(place, attribute, &name_refs) {
-            offsets.push(place.start());
+    if local_events.is_empty() {
+        return offsets;
+    }
+    let (escaped_events, candidates) = collect_escaped_and_wait_candidates(tree, &local_events);
+    for candidate in candidates {
+        let key = (candidate.scope_id, candidate.receiver.to_owned());
+        if local_events.contains(&key) && !set_events.contains(&key) && !escaped_events.contains(&key) && has_nonzero_wait_timeout(candidate.place, candidate.attribute, &name_refs) {
+            offsets.push(candidate.place.start());
         }
     }
     offsets

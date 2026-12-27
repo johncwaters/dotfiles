@@ -15,6 +15,7 @@ mod tokens;
 mod tree_text;
 mod workflow_steps;
 
+use crate::deadline;
 use crate::file_kind::{FileKind, FileKinds};
 use crate::growth::Findings;
 use crate::language::Language;
@@ -46,29 +47,53 @@ fn found_in_text(masked: &MaskedText, check: Option<&Check>) -> Found {
 }
 
 fn found_in_tree<'tree>(tree: &'tree SyntaxTree<'tree>, region: &Region, checks: &[Option<&Check>], kinds: &FileKinds) -> Vec<Found> {
+    if tree.has_timed_out() {
+        return Vec::new();
+    }
     let has_text_checks = checks.iter().flatten().any(|check| check.reads_masked_text());
     let masked = has_text_checks.then(|| MaskedText::of(tree.text, tree_text::spans_in(tree, region.language), region.language, kinds));
-    let found = checks.iter().zip(tree.offsets_by_check(checks)).map(|(check, offsets)| match (check, &masked) {
-        (Some(Check::TreeReports { reports, .. }), _) => Found { offsets, reports: reports(tree) },
-        (Some(known), Some(text)) if known.reads_masked_text() => found_in_text(text, Some(known)),
-        _ => Found { offsets, reports: Vec::new() },
+    if tree.has_timed_out() {
+        return Vec::new();
+    }
+    let found = checks.iter().zip(tree.offsets_by_check(checks)).map(|(check, offsets)| {
+        if tree.has_timed_out() {
+            return Found::default();
+        }
+        match (check, &masked) {
+            (Some(Check::TreeReports { reports, .. }), _) => Found { offsets, reports: reports(tree) },
+            (Some(known), Some(text)) if known.reads_masked_text() => found_in_text(text, Some(known)),
+            _ => Found { offsets, reports: Vec::new() },
+        }
     });
     found.collect()
 }
 
 fn read_code(region: &Region, checks: &[Option<&Check>], kinds: &FileKinds) -> Option<CodeRead> {
+    if deadline::is_expired() {
+        return None;
+    }
     let wants_comments = checks.iter().flatten().any(|check| matches!(check, Check::Comments { .. }));
     if region.text.trim().is_empty() || checks.iter().all(Option::is_none) {
         return Some(CodeRead { found_by_check: vec![Found::default(); checks.len()], comments: Vec::new() });
     }
     let Some(grammar) = region.language.grammar() else {
         let masked = MaskedText::read(&region.text, region.language, kinds).with_scripts(&region.scripts);
-        let found_by_check = checks.iter().map(|check| found_in_text(&masked, *check)).collect();
+        let mut found_by_check = Vec::with_capacity(checks.len());
+        for check in checks {
+            if deadline::is_expired() {
+                return None;
+            }
+            found_by_check.push(found_in_text(&masked, *check));
+        }
+        if deadline::is_expired() {
+            return None;
+        }
         return Some(CodeRead { found_by_check, comments: masked.into_comments() });
     };
-    SyntaxTree::read(&region.text, &grammar, kinds, |tree| CodeRead {
-        found_by_check: found_in_tree(tree, region, checks, kinds),
-        comments: if wants_comments { comments_in(tree, region.language) } else { Vec::new() },
+    SyntaxTree::read(&region.text, &grammar, kinds, |tree| {
+        let found_by_check = found_in_tree(tree, region, checks, kinds);
+        let comments = if wants_comments && !tree.has_timed_out() { comments_in(tree, region.language) } else { Vec::new() };
+        CodeRead { found_by_check, comments }
     })
 }
 
@@ -116,20 +141,41 @@ impl Reader {
     }
 
     pub fn file_findings_by_rule(&self, text: &str, rules: &[&'static Rule]) -> Option<Vec<Findings>> {
+        if deadline::is_expired() {
+            return None;
+        }
         let readable = plain_text(text);
         let kinds = self.kinds.with_header_of(&readable);
-        Some(rules.iter().map(|rule| self.findings_of_the_file(&readable, rule, &kinds)).collect())
+        let mut found = Vec::with_capacity(rules.len());
+        for rule in rules {
+            if deadline::is_expired() {
+                return None;
+            }
+            found.push(self.findings_of_the_file(&readable, rule, &kinds));
+        }
+        Some(found)
     }
 
     pub fn findings_by_rule(&self, text: &str, rules: &[&'static Rule]) -> Option<Vec<Findings>> {
+        if deadline::is_expired() {
+            return None;
+        }
         let readable = plain_text(text);
         let kinds = self.kinds.with_header_of(&readable);
         let mut found: Vec<Findings> = rules.iter().map(|_| Findings::default()).collect();
         for region in self.host.regions_in(&readable)? {
+            if deadline::is_expired() {
+                return None;
+            }
             let found_here = Self::findings_in(&region, rules, &kinds)?;
             found.iter_mut().zip(found_here).for_each(|(findings, more)| findings.absorb(more));
         }
-        found.iter_mut().zip(rules).for_each(|(findings, rule)| findings.absorb(self.findings_of_the_file(&readable, rule, &kinds)));
+        for (findings, rule) in found.iter_mut().zip(rules) {
+            if deadline::is_expired() {
+                return None;
+            }
+            findings.absorb(self.findings_of_the_file(&readable, rule, &kinds));
+        }
         Some(found)
     }
 }

@@ -1,4 +1,4 @@
-use super::lengths::constant_names_in;
+use super::lengths::{constant_names_in, is_zero_length};
 use crate::pattern::Pattern;
 use crate::source::syntax::Place;
 use std::collections::{HashMap, HashSet};
@@ -8,7 +8,6 @@ pub(super) const MAX_DURATION_TEXT_BYTES: usize = 512;
 const MAX_DURATION_AST_NODES: usize = 64;
 
 static NUMERIC_EXPRESSION: Pattern = Pattern::new(r"^(?:\d[\d_]*(?:\.\d+)?|\.\d+)(?:\s*[-+*/]\s*(?:\d[\d_]*(?:\.\d+)?|\.\d+))*$");
-pub(super) static ZERO_VALUE: Pattern = Pattern::new(r"^(?:0+(?:\.0*)?|[\w:.]*\bZERO)$");
 pub(super) static PY_TIMEDELTA: Pattern = Pattern::new(r"\btimedelta\s*\([^()]{1,120}\)");
 static RUST_DURATION: Pattern = Pattern::new(r"\bDuration::(?:from_\w+|new)\s*\([^()]{1,120}\)");
 pub(super) static WORD_IDENT: Pattern = Pattern::new(r"\b[A-Za-z_]\w*\b");
@@ -21,6 +20,7 @@ pub(super) enum SameScope {
 
 struct ScopedEntry {
     scope: Range<usize>,
+    declared_at: usize,
     is_constant: bool,
 }
 
@@ -40,11 +40,16 @@ impl ScopedBindings {
     }
 
     pub(super) fn push(&mut self, scope: Range<usize>, name: String, is_constant: bool) {
+        let declared_at = scope.start;
+        self.push_at(scope, declared_at, name, is_constant);
+    }
+
+    pub(super) fn push_at(&mut self, scope: Range<usize>, declared_at: usize, name: String, is_constant: bool) {
         let entries = self.entries_by_name.entry(name).or_default();
-        if entries.last().is_some_and(|last| last.scope == scope && last.is_constant == is_constant) {
+        if entries.last().is_some_and(|last| last.scope == scope && last.declared_at == declared_at && last.is_constant == is_constant) {
             return;
         }
-        entries.push(ScopedEntry { scope, is_constant });
+        entries.push(ScopedEntry { scope, declared_at, is_constant });
     }
 
     pub(super) fn contains(&self, name: &str) -> bool {
@@ -58,7 +63,7 @@ impl ScopedBindings {
         let target = entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| entry.scope.start <= offset && offset < entry.scope.end)
+            .filter(|(_, entry)| entry.scope.start <= offset && offset < entry.scope.end && entry.declared_at <= offset)
             .min_by_key(|(index, entry)| (entry.scope.end - entry.scope.start, std::cmp::Reverse(*index)))
             .map(|(index, _)| index);
         if let Some(index) = target {
@@ -74,7 +79,7 @@ impl ScopedBindings {
             return entries
                 .iter()
                 .enumerate()
-                .filter(|(_, entry)| entry.scope.start <= offset && offset < entry.scope.end)
+                .filter(|(_, entry)| entry.scope.start <= offset && offset < entry.scope.end && entry.declared_at <= offset)
                 .min_by_key(|(index, entry)| (entry.scope.end - entry.scope.start, std::cmp::Reverse(*index)))
                 .is_some_and(|(_, entry)| entry.is_constant);
         }
@@ -148,7 +153,7 @@ pub(super) fn text_mentions_ident(text: &str, name: &str) -> bool {
 
 pub(super) fn is_nonzero_literal(text: &str) -> bool {
     let trimmed = text.trim();
-    !trimmed.is_empty() && !ZERO_VALUE.matches(trimmed) && (NUMERIC_EXPRESSION.matches(trimmed) || PY_TIMEDELTA.matches(trimmed) || RUST_DURATION.matches(trimmed))
+    !trimmed.is_empty() && !is_zero_length(trimmed) && (NUMERIC_EXPRESSION.matches(trimmed) || PY_TIMEDELTA.matches(trimmed) || RUST_DURATION.matches(trimmed))
 }
 
 fn strip_outer_parens(text: &str) -> &str {

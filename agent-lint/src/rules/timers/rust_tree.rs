@@ -1,7 +1,7 @@
 use super::clock_loops::clock_loops_in;
-use super::lengths::is_fixed_length;
+use super::lengths::{is_fixed_length, is_zero_length};
 use super::renamed_names::renamed_names_in;
-use super::scopes::{SameScope, ScopedBindings, ZERO_VALUE, compact_duration_text, is_nonzero_literal, is_noop_aug_assign, is_noop_self_assign, text_mentions_ident};
+use super::scopes::{SameScope, ScopedBindings, compact_duration_text, is_nonzero_literal, is_noop_aug_assign, is_noop_self_assign, text_mentions_ident};
 use super::syntax::syntax_of;
 use crate::call_target::rust::RustTargets;
 use crate::call_target::{ResolvedCall, Target};
@@ -21,6 +21,35 @@ fn rust_binding_identifier(pattern: Place<'_>) -> Option<&str> {
     (pattern.kind() == "mut_pattern").then(|| pattern.children().find(|child| child.kind() == "identifier").map(Place::text)).flatten()
 }
 
+fn push_non_constant_pattern(pattern: Place<'_>, scope: Range<usize>, bindings: &mut ScopedBindings) {
+    for node in pattern.within().filter(|node| node.kind() == "identifier") {
+        bindings.push(scope.clone(), node.text().to_owned(), false);
+    }
+}
+
+fn is_function_item_parameter(place: Place<'_>) -> bool {
+    place.parent().filter(|parent| parent.kind() == "parameters").and_then(Place::parent).is_some_and(|owner| owner.kind() == "function_item")
+}
+
+fn record_rust_parameters(place: Place<'_>, scope: Range<usize>, bindings: &mut ScopedBindings) {
+    if place.kind() == "parameter"
+        && is_function_item_parameter(place)
+        && let Some(pattern) = place.field("pattern")
+    {
+        push_non_constant_pattern(pattern, scope, bindings);
+        return;
+    }
+    if place.kind() != "closure_parameters" {
+        return;
+    }
+    for child in place.children().filter(|child| child.is_named()) {
+        let pattern = if child.kind() == "parameter" { child.field("pattern") } else { Some(child) };
+        if let Some(bound) = pattern {
+            push_non_constant_pattern(bound, scope.clone(), bindings);
+        }
+    }
+}
+
 fn rust_constants(tree: &SyntaxTree) -> ScopedBindings {
     let mut bindings = ScopedBindings::from_file_constants(tree.text);
     let mut invalidations: Vec<(String, usize)> = Vec::new();
@@ -33,8 +62,10 @@ fn rust_constants(tree: &SyntaxTree) -> ScopedBindings {
             && let Some(name) = rust_binding_identifier(bound)
         {
             let is_const = compact_duration_text(value).is_some_and(|text| is_nonzero_literal(&text));
-            bindings.push(current_scope.clone(), name.to_owned(), is_const);
+            let declared_at = if place.kind() == "let_declaration" { place.start() } else { current_scope.start };
+            bindings.push_at(current_scope.clone(), declared_at, name.to_owned(), is_const);
         }
+        record_rust_parameters(place, current_scope, &mut bindings);
         if place.kind() == "compound_assignment_expr"
             && let (Some(left), Some(right)) = (place.field("left").filter(|node| node.kind() == "identifier"), place.field("right"))
             && !compact_duration_text(right).is_some_and(|text| is_noop_aug_assign(place.operator().unwrap_or_default(), &text))
@@ -48,9 +79,9 @@ fn rust_constants(tree: &SyntaxTree) -> ScopedBindings {
             invalidations.push((left.text().to_owned(), place.start()));
         }
         if place.kind() == "for_expression"
-            && let Some(name) = place.field("pattern").and_then(rust_binding_identifier)
+            && let Some(pattern) = place.field("pattern")
         {
-            bindings.push(place.range(), name.to_owned(), false);
+            push_non_constant_pattern(pattern, place.range(), &mut bindings);
         }
         if matches!(place.kind(), "block" | "function_item" | "closure_expression" | "source_file") {
             scopes.push(place.range());
@@ -167,7 +198,7 @@ pub fn rust_timers_in(tree: &SyntaxTree) -> Vec<usize> {
         let Some(first_argument) = call.arguments.and_then(|list| list.children().find(|child| child.is_named())).and_then(compact_duration_text) else {
             continue;
         };
-        if !first_argument.is_empty() && !ZERO_VALUE.matches(first_argument.trim()) {
+        if !first_argument.is_empty() && !is_zero_length(&first_argument) {
             let active_names = bindings.active_names_at(call.call_start, SameScope::Latest);
             if is_fixed_length(&first_argument, &active_names) {
                 offsets.insert(call.call_start);

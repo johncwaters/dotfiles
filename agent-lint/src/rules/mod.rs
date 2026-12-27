@@ -21,7 +21,7 @@ mod risky_rust;
 mod suppressions;
 mod timers;
 mod typed_code;
-mod ui_slop;
+pub(crate) mod ui_slop;
 mod uncapped_loops;
 mod unit_tests;
 mod unproven_names;

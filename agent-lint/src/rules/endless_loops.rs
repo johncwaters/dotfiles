@@ -314,6 +314,55 @@ fn invalidate_enclosing_literals<'source>(bindings: &mut HashMap<&'source str, V
     }
 }
 
+fn single_identifier_of(node: Place<'_>) -> Option<Place<'_>> {
+    if node.kind() == "identifier" {
+        return Some(node);
+    }
+    let mut named = node.children().filter(|child| child.is_named());
+    let first = named.next()?;
+    (first.kind() == "identifier" && named.next().is_none()).then_some(first)
+}
+
+fn invalidate_target_identifiers<'source>(target: Place<'source>, offset: usize, scope: Range<usize>, bindings: &mut HashMap<&'source str, Vec<ScopedLiteral>>) {
+    let mut pending = vec![target];
+    for _ in 0..64 {
+        let Some(node) = pending.pop() else {
+            return;
+        };
+        if matches!(node.kind(), "identifier" | "shorthand_property_identifier_pattern" | "shorthand_field_identifier") {
+            invalidate_enclosing_literals(bindings, node.text(), offset, scope.clone());
+            continue;
+        }
+        if matches!(node.kind(), "pair_pattern" | "field_pattern" | "field_initializer" | "assignment_pattern" | "object_assignment_pattern") {
+            pending.extend(node.field("value").or_else(|| node.field("pattern")).or_else(|| node.field("left")));
+            continue;
+        }
+        if matches!(
+            node.kind(),
+            "expression_list"
+                | "pattern_list"
+                | "tuple_pattern"
+                | "list_pattern"
+                | "array_pattern"
+                | "object_pattern"
+                | "rest_pattern"
+                | "tuple_expression"
+                | "array_expression"
+                | "struct_expression"
+                | "field_initializer_list"
+                | "shorthand_field_initializer"
+                | "slice_pattern"
+                | "struct_pattern"
+                | "tuple_struct_pattern"
+                | "mut_pattern"
+                | "parenthesized_expression"
+                | "list_splat_pattern"
+        ) {
+            pending.extend(node.children().filter(|child| child.is_named()));
+        }
+    }
+}
+
 fn record_constant_binding<'source>(place: Place<'source>, scope: Range<usize>, bindings: &mut HashMap<&'source str, Vec<ScopedLiteral>>) {
     match place.kind() {
         "variable_declarator" | "let_declaration" | "const_item" | "static_item" | "const_spec" | "var_spec" => {
@@ -322,11 +371,15 @@ fn record_constant_binding<'source>(place: Place<'source>, scope: Range<usize>, 
             }
         }
         "assignment" | "short_var_declaration" => {
-            let left = place.field("left").and_then(|node| if node.kind() == "identifier" { Some(node) } else { node.children().find(|child| child.kind() == "identifier") });
+            let Some(left) = place.field("left") else {
+                return;
+            };
             let right = place.field("right").and_then(|node| if node.kind() == "expression_list" { node.children().find(|child| child.is_named()) } else { Some(node) });
-            if let Some(named) = left {
+            if let Some(named) = single_identifier_of(left) {
                 record_scoped_literal(bindings, named.text(), scope, right.and_then(literal_of));
+                return;
             }
+            invalidate_target_identifiers(left, place.start(), scope, bindings);
         }
         "assignment_expression"
         | "augmented_assignment_expression"
@@ -337,7 +390,7 @@ fn record_constant_binding<'source>(place: Place<'source>, scope: Range<usize>, 
         | "inc_statement"
         | "dec_statement" => {
             if let Some(target) = place.field("left").or_else(|| place.field("argument")).or_else(|| place.children().find(|child| child.kind() == "identifier")) {
-                invalidate_enclosing_literals(bindings, target.text(), place.start(), scope);
+                invalidate_target_identifiers(target, place.start(), scope, bindings);
             }
         }
         _ => {}

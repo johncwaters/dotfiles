@@ -3,6 +3,8 @@ mod css_blocks;
 mod font_sizes;
 mod markup;
 
+pub(crate) use font_sizes::is_token_stylesheet_path;
+
 use crate::file_kind::FileKind;
 use crate::language::Language::{Astro, Css, Markup, Mdx, NestedCss, Php, Tsx, TypeScript};
 use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};

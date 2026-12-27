@@ -10,6 +10,7 @@ mod runs;
 mod samples;
 mod workspace;
 
+use crate::deadline;
 use crate::file_kind::{FileKind, FileKinds};
 use crate::judge::{FileChange, MAX_JUDGED_BYTES, RuleGrowth};
 use crate::language::{Language, extension_of, file_name_of};
@@ -189,6 +190,9 @@ pub struct Linting<'change> {
 
 impl<'change> Linting<'change> {
     pub fn start(changes: &'change [FileChange]) -> Option<Self> {
+        if deadline::is_expired() {
+            return None;
+        }
         let files: Vec<LintedFile> = changes.iter().filter_map(linted_file).collect();
         if files.is_empty() {
             return None;

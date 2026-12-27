@@ -433,15 +433,23 @@ fn arm_handles_remaining_errors(arm: Place<'_>) -> bool {
     pattern.children().find(|child| child.is_named() || child.kind() == "_").is_some_and(is_catchall_pattern)
 }
 
+fn arm_is_catchall_error_handler(arm: Place<'_>) -> bool {
+    arm_handles_remaining_errors(arm) && arm.field("pattern").is_some_and(|pattern| !is_specific_error_pattern(pattern))
+}
+
 fn collect_noop_match_arms(match_block: Place<'_>, offsets: &mut Vec<usize>) {
     let arms: Vec<Place<'_>> = match_block.children().filter(|child| child.kind() == "match_arm").collect();
-    let last_fallback_start = arms.iter().rev().find(|arm| arm_handles_remaining_errors(**arm)).map(|arm| arm.start());
+    let last_catchall_start = arms.iter().rev().find(|arm| arm_is_catchall_error_handler(**arm)).map(|arm| arm.start());
+    let has_error_handler = arms.iter().any(|arm| arm_handles_remaining_errors(*arm));
     for arm in arms {
         if let Some(pattern) = arm.field("pattern").filter(|pat| pat.text().contains("Err("))
             && arm.field("value").is_some_and(is_noop_rust_body)
-            && !(last_fallback_start.is_some_and(|fallback| arm.start() < fallback) && is_specific_error_pattern(pattern))
         {
-            offsets.push(arm.start());
+            let has_guard = pattern.field("condition").is_some();
+            let is_covered = if has_guard { last_catchall_start.is_some_and(|fallback| arm.start() < fallback) } else { has_error_handler };
+            if !(is_covered && is_specific_error_pattern(pattern)) {
+                offsets.push(arm.start());
+            }
         }
     }
 }

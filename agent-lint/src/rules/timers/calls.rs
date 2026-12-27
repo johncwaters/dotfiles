@@ -1,4 +1,4 @@
-use super::lengths::is_fixed_length;
+use super::lengths::is_fixed_length_with;
 use crate::pattern::Pattern;
 use crate::text::{ceil_boundary, floor_boundary};
 use std::collections::HashSet;
@@ -84,15 +84,15 @@ fn enclosing_resolver(code: &str, call_start: usize) -> Option<&str> {
     None
 }
 
-fn is_computed_wait(code: &str, call: &Range<usize>, arguments: &Arguments, constant_names: &HashSet<&str>) -> bool {
+fn is_computed_wait(code: &str, call: &Range<usize>, arguments: &Arguments, is_constant: &dyn Fn(&str) -> bool) -> bool {
     if code[call.clone()].contains("setInterval") {
         return false;
     }
     let callback = arguments.parts.first().copied().unwrap_or_default();
     let Some(length) = arguments.parts.get(1).copied().filter(|written| !["", "undefined"].contains(written)) else {
-        return !callback.is_empty() && !callback.contains("=>") && !is_fixed_length(callback, constant_names);
+        return !callback.is_empty() && !callback.contains("=>") && !is_fixed_length_with(callback, is_constant);
     };
-    if !ZERO_DELAY.matches(length) && is_fixed_length(length, constant_names) {
+    if !ZERO_DELAY.matches(length) && is_fixed_length_with(length, is_constant) {
         return false;
     }
     RESOLVE.matches(callback) || enclosing_resolver(code, call.start).is_some_and(|resolver| callback == resolver || callback.contains(&format!("{resolver}(")))
@@ -110,6 +110,10 @@ fn is_declaration(code: &str, start: usize, arguments: &Arguments) -> bool {
     }
 }
 
+pub fn is_refused_timer_with(code: &str, call: &Range<usize>, is_constant: &dyn Fn(&str) -> bool) -> bool {
+    arguments_at(code, call.end).is_none_or(|arguments| !is_declaration(code, call.start, &arguments) && !is_computed_wait(code, call, &arguments, is_constant))
+}
+
 pub fn is_refused_timer(code: &str, call: &Range<usize>, constant_names: &HashSet<&str>) -> bool {
-    arguments_at(code, call.end).is_none_or(|arguments| !is_declaration(code, call.start, &arguments) && !is_computed_wait(code, call, &arguments, constant_names))
+    is_refused_timer_with(code, call, &|name| constant_names.contains(name))
 }

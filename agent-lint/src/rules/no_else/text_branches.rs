@@ -1,5 +1,6 @@
 use crate::source::masked::MaskedText;
 use crate::text::{first_word_of, floor_boundary, is_word_at, is_word_byte, words_in};
+use std::collections::HashSet;
 
 const BRANCH_WORDS: [&str; 4] = ["else", "elif", "elsif", "elseif"];
 const SHELL_BRANCH_WORDS: [&str; 2] = ["else", "elif"];
@@ -23,7 +24,48 @@ pub fn branch_offsets(code: &str) -> Vec<usize> {
     offsets
 }
 
-fn is_shell_command_boundary(before: &str) -> bool {
+fn unexpanded_shell_brace_closes(code: &str) -> HashSet<usize> {
+    let bytes = code.as_bytes();
+    let mut open_is_expanded = Vec::new();
+    let mut unexpanded_closes = HashSet::new();
+    for (index, &byte) in bytes.iter().enumerate() {
+        if byte == b'{' {
+            open_is_expanded.push(index > 0 && bytes[index - 1] == b'$');
+            continue;
+        }
+        if byte == b'}' && !open_is_expanded.pop().unwrap_or(false) {
+            unexpanded_closes.insert(index);
+        }
+    }
+    unexpanded_closes
+}
+
+fn closes_unexpanded_shell_paren(trimmed: &str) -> bool {
+    let Some(inner) = trimmed.strip_suffix(')') else {
+        return false;
+    };
+    let bytes = inner.as_bytes();
+    let start = bytes.len().saturating_sub(LONGEST_LOOK_BACK);
+    let mut depth = 0_usize;
+    for position in (start..bytes.len()).rev() {
+        if bytes[position] == b'\n' && (position == 0 || bytes[position - 1] != b'\\') {
+            return true;
+        }
+        if bytes[position] == b')' {
+            depth += 1;
+            continue;
+        }
+        if bytes[position] == b'(' {
+            if depth == 0 {
+                return position == 0 || bytes[position - 1] != b'$';
+            }
+            depth -= 1;
+        }
+    }
+    true
+}
+
+fn is_shell_command_boundary(before: &str, unexpanded_braces: &HashSet<usize>) -> bool {
     let trimmed = before.trim_end_matches([' ', '\t']);
     if trimmed.is_empty() {
         return true;
@@ -31,17 +73,20 @@ fn is_shell_command_boundary(before: &str) -> bool {
     if trimmed.ends_with('\n') {
         return !trimmed.ends_with("\\\n");
     }
-    if trimmed.ends_with([';', '&', '}', ')']) {
+    if trimmed.ends_with([';', '&']) || closes_unexpanded_shell_paren(trimmed) {
         return true;
+    }
+    if let Some(inner) = trimmed.strip_suffix('}') {
+        return inner.trim_end_matches([' ', '\t']).ends_with([';', '&', '\n']) && unexpanded_braces.contains(&(trimmed.len() - 1));
     }
     let last_word = trimmed.rsplit(|letter: char| !is_word_byte(letter as u8)).next().unwrap_or_default();
     let word_start = trimmed.len().saturating_sub(last_word.len());
     SHELL_CLOSING_KEYWORDS.contains(&last_word) && is_word_at(trimmed, word_start, last_word) && !trimmed[..word_start].ends_with(['$', '.', '-', '/'])
 }
 
-fn is_shell_branch_keyword(code: &str, offset: usize) -> bool {
+fn is_shell_branch_keyword(code: &str, offset: usize, unexpanded_braces: &HashSet<usize>) -> bool {
     let before = &code[..offset];
-    if before.ends_with(['$', '.', '-', '/']) || is_directive(code, offset) || !is_shell_command_boundary(before) {
+    if before.ends_with(['$', '.', '-', '/']) || is_directive(code, offset) || !is_shell_command_boundary(before, unexpanded_braces) {
         return false;
     }
     let word_len = first_word_of(&code[offset..]).len();
@@ -50,8 +95,12 @@ fn is_shell_branch_keyword(code: &str, offset: usize) -> bool {
 }
 
 pub fn shell_branches(masked: &MaskedText) -> Vec<usize> {
-    let words = SHELL_BRANCH_WORDS.into_iter().flat_map(|word| words_in(&masked.code, word));
-    let mut offsets: Vec<usize> = words.filter(|start| is_shell_branch_keyword(&masked.code, *start)).collect();
+    let candidates: Vec<usize> = SHELL_BRANCH_WORDS.into_iter().flat_map(|word| words_in(&masked.code, word)).collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let unexpanded_braces = if masked.code.contains('}') { unexpanded_shell_brace_closes(&masked.code) } else { HashSet::new() };
+    let mut offsets: Vec<usize> = candidates.into_iter().filter(|start| is_shell_branch_keyword(&masked.code, *start, &unexpanded_braces)).collect();
     offsets.sort_unstable();
     offsets
 }

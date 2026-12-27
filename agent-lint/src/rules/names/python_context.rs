@@ -108,6 +108,24 @@ fn is_exempt_override_method(method: Place<'_>, derived_class_starts: &HashSet<u
     !is_static && (has_override || is_dunder_method(method_name) || KNOWN_OVERRIDE_METHODS.contains(&method_name))
 }
 
+fn class_pattern_container_of(name: Place<'_>) -> Option<usize> {
+    let mut current = name;
+    for _ in 0..5 {
+        let parent = current.parent()?;
+        if parent.kind() == "class_pattern" {
+            return (parent.children().find(|child| child.is_named()) != Some(current)).then_some(parent.id());
+        }
+        if parent.kind() == "keyword_pattern" && parent.children().filter(|child| child.is_named()).nth(1) != Some(current) {
+            return None;
+        }
+        if !matches!(parent.kind(), "dotted_name" | "case_pattern" | "as_pattern" | "keyword_pattern") {
+            return None;
+        }
+        current = parent;
+    }
+    None
+}
+
 pub(super) fn coordinate_container_of(name: Place<'_>) -> Option<usize> {
     let holder = name.parent()?;
     match holder.kind() {
@@ -119,7 +137,7 @@ pub(super) fn coordinate_container_of(name: Place<'_>) -> Option<usize> {
             holder.parent().filter(|node| node.kind() == "assignment" && holder.is_field("left")).and_then(Place::parent).and_then(Place::parent).map(Place::id)
         }
         kind if UNPACK_TARGETS.contains(&kind) => Some(holder.id()),
-        _ => None,
+        _ => class_pattern_container_of(name),
     }
 }
 

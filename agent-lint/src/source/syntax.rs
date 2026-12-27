@@ -1,10 +1,12 @@
 use super::grammar_gaps::text_the_grammar_reads;
 use super::masked::MaskedText;
 use super::tree_text;
+use crate::deadline;
 use crate::file_kind::{FileKind, FileKinds};
 use crate::language::Language;
 use crate::memory::peak_bytes;
 use crate::rule::Check;
+use std::cell::Cell;
 use std::num::NonZeroU16;
 use std::ops::{ControlFlow, Range};
 use std::time::{Duration, Instant};
@@ -13,14 +15,19 @@ use tree_sitter::{Language as Grammar, Node, ParseOptions, ParseState, Parser, T
 const MAX_PARSE_TIME: Duration = Duration::from_secs(3);
 const MAX_PARSE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_UNWRAP_DEPTH: usize = 24;
+const DEADLINE_CHECK_STRIDE: usize = 1024;
 
 pub struct SyntaxTree<'source> {
     pub text: &'source str,
     nodes: Vec<Node<'source>>,
+    kind_ids: Vec<u16>,
+    kind_names: Vec<&'source str>,
     parent_indexes: Vec<usize>,
     field_ids: Vec<Option<NonZeroU16>>,
     grammar: &'source Grammar,
     file_kinds: &'source FileKinds,
+    deadline: Option<Instant>,
+    timed_out: Cell<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -54,6 +61,9 @@ pub fn is_known_kind(grammar: &Grammar, node_kind: &str) -> bool {
 }
 
 fn parsed_before(deadline: Instant, text: &str, grammar: &Grammar) -> Option<Tree> {
+    if Instant::now() >= deadline {
+        return None;
+    }
     let mut parser = Parser::new();
     parser.set_language(grammar).ok()?;
     let allowed_peak_bytes = peak_bytes().max(MAX_PARSE_BYTES);
@@ -65,23 +75,43 @@ fn parsed_before(deadline: Instant, text: &str, grammar: &Grammar) -> Option<Tre
 
 impl<'source> SyntaxTree<'source> {
     pub fn read<Answer>(text: &str, grammar: &Grammar, file_kinds: &FileKinds, answer: impl for<'tree> FnOnce(&'tree SyntaxTree<'tree>) -> Answer) -> Option<Answer> {
-        let deadline = Instant::now() + MAX_PARSE_TIME;
-        let parsed = parsed_before(deadline, text, grammar)?;
-        let tree = SyntaxTree::walked(text, parsed.root_node(), grammar, file_kinds);
-        let Some(parsed_again) = text_the_grammar_reads(&tree).and_then(|readable| parsed_before(deadline, &readable, grammar)) else {
-            return Some(answer(&tree));
-        };
-        Some(answer(&SyntaxTree::walked(text, parsed_again.root_node(), grammar, file_kinds)))
+        let shared_deadline = deadline::active();
+        let parse_deadline = deadline::clamped(MAX_PARSE_TIME);
+        let parsed = parsed_before(parse_deadline, text, grammar)?;
+        let tree = SyntaxTree::walked(text, parsed.root_node(), grammar, file_kinds, shared_deadline)?;
+        let readable = (!tree.has_timed_out()).then(|| text_the_grammar_reads(&tree)).flatten();
+        if tree.has_timed_out() {
+            return None;
+        }
+        if let Some(readable_text) = readable
+            && let Some(parsed_again) = parsed_before(parse_deadline, &readable_text, grammar)
+            && let Some(repaired) = SyntaxTree::walked(text, parsed_again.root_node(), grammar, file_kinds, shared_deadline)
+        {
+            let found = answer(&repaired);
+            return (!repaired.has_timed_out()).then_some(found);
+        }
+        if tree.has_timed_out() {
+            return None;
+        }
+        let found = answer(&tree);
+        (!tree.has_timed_out()).then_some(found)
     }
 
-    fn walked(text: &'source str, root: Node<'source>, grammar: &'source Grammar, file_kinds: &'source FileKinds) -> Self {
-        let mut tree = Self { text, nodes: Vec::new(), parent_indexes: Vec::new(), field_ids: Vec::new(), grammar, file_kinds };
+    fn walked(text: &'source str, root: Node<'source>, grammar: &'source Grammar, file_kinds: &'source FileKinds, deadline: Option<Instant>) -> Option<Self> {
+        let kind_names = (0..grammar.node_kind_count()).map(|id| u16::try_from(id).ok().and_then(|kind_id| grammar.node_kind_for_id(kind_id)).unwrap_or_default()).collect();
+        let mut tree =
+            Self { text, nodes: Vec::new(), kind_ids: Vec::new(), kind_names, parent_indexes: Vec::new(), field_ids: Vec::new(), grammar, file_kinds, deadline, timed_out: Cell::new(false) };
         let mut open_indexes = Vec::new();
         let mut cursor = root.walk();
         let mut has_more = true;
         while has_more {
             let index = tree.nodes.len();
-            tree.nodes.push(cursor.node());
+            if tree.is_stopped_at(index) {
+                return None;
+            }
+            let node = cursor.node();
+            tree.kind_ids.push(node.kind_id());
+            tree.nodes.push(node);
             tree.field_ids.push(cursor.field_id());
             tree.parent_indexes.push(open_indexes.last().copied().unwrap_or(index));
             if cursor.goto_first_child() {
@@ -90,7 +120,22 @@ impl<'source> SyntaxTree<'source> {
             }
             has_more = climb_to_next_sibling(&mut cursor, &mut open_indexes);
         }
-        tree
+        Some(tree)
+    }
+
+    pub fn has_timed_out(&self) -> bool {
+        if self.timed_out.get() {
+            return true;
+        }
+        let is_past_limit = self.deadline.is_some_and(|limit| Instant::now() >= limit);
+        if is_past_limit {
+            self.timed_out.set(true);
+        }
+        is_past_limit
+    }
+
+    fn is_stopped_at(&self, step: usize) -> bool {
+        self.timed_out.get() || (step & (DEADLINE_CHECK_STRIDE - 1) == 0 && self.has_timed_out())
     }
 
     fn checks_by_kind_id(&self, checks: &[Option<&Check>]) -> Vec<Vec<usize>> {
@@ -123,7 +168,16 @@ impl<'source> SyntaxTree<'source> {
     }
 
     pub fn places(&'source self) -> impl Iterator<Item = Place<'source>> {
-        (0..self.nodes.len()).map(|index| Place { tree: self, index })
+        let mut index = 0usize;
+        let node_count = self.nodes.len();
+        std::iter::from_fn(move || {
+            if index >= node_count || self.is_stopped_at(index) {
+                return None;
+            }
+            let current = index;
+            index += 1;
+            Some(Place { tree: self, index: current })
+        })
     }
 
     pub fn outermost_ranges_of(&'source self, node_kinds: &[&str]) -> Vec<Range<usize>> {
@@ -138,10 +192,14 @@ impl<'source> SyntaxTree<'source> {
 
     pub fn offsets_by_check(&'source self, checks: &[Option<&Check>]) -> Vec<Vec<usize>> {
         let checks_by_kind_id = self.checks_by_kind_id(checks);
-        let mut offsets_by_check: Vec<Vec<usize>> = checks.iter().map(|check| check.map_or_else(Vec::new, |known| known.offsets_in_tree(self))).collect();
+        let mut offsets_by_check: Vec<Vec<usize>> =
+            checks.iter().map(|check| if self.has_timed_out() { Vec::new() } else { check.map_or_else(Vec::new, |known| known.offsets_in_tree(self)) }).collect();
         for (index, node) in self.nodes.iter().enumerate() {
+            if self.is_stopped_at(index) {
+                break;
+            }
             let place = Place { tree: self, index };
-            let interested = checks_by_kind_id.get(usize::from(node.kind_id())).map(Vec::as_slice).unwrap_or_default();
+            let interested = checks_by_kind_id.get(usize::from(self.kind_ids[index])).map(Vec::as_slice).unwrap_or_default();
             for check_index in interested.iter().filter(|check_index| checks[**check_index].is_some_and(|check| check.counts_place(place))) {
                 offsets_by_check[*check_index].push(node.start_byte());
             }
@@ -164,7 +222,8 @@ impl<'source> Place<'source> {
     }
 
     pub fn kind(self) -> &'source str {
-        self.node().kind()
+        let kind_id = self.tree.kind_ids[self.index];
+        self.tree.kind_names.get(usize::from(kind_id)).copied().unwrap_or_else(|| self.node().kind())
     }
 
     pub fn start(self) -> usize {
@@ -219,7 +278,18 @@ impl<'source> Place<'source> {
     }
 
     pub fn within(self) -> impl Iterator<Item = Self> {
-        (self.index..self.index + self.node().descendant_count()).map(move |index| Self { tree: self.tree, index })
+        let mut index = self.index;
+        let end = self.index + self.node().descendant_count();
+        let mut step = 0usize;
+        std::iter::from_fn(move || {
+            if index >= end || self.tree.is_stopped_at(step) {
+                return None;
+            }
+            let current = index;
+            index += 1;
+            step += 1;
+            Some(Self { tree: self.tree, index: current })
+        })
     }
 
     pub fn is_field(self, field_name: &str) -> bool {
