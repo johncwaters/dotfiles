@@ -97,15 +97,7 @@ fn unpacked_holds_truth(name: Place, target: Place, holder: Place) -> bool {
         return false;
     };
     for (index, expected_len) in steps.into_iter().rev() {
-        for _ in 0..4 {
-            if value.kind() != "parenthesized_expression" {
-                break;
-            }
-            let Some(inner) = value.children().find(|child| child.is_named() && !EXTRA_NODES.contains(&child.kind())) else {
-                return false;
-            };
-            value = inner;
-        }
+        value = value.unwrap_kinds_ignoring(&["parenthesized_expression"], &EXTRA_NODES);
         if !UNPACK_SOURCES.contains(&value.kind()) {
             return false;
         }
@@ -325,6 +317,11 @@ fn binding_at<'source>(name: Place<'source>, context: &PythonTreeContext, bool_p
     let binding = match holder.kind() {
         "assignment" | "for_statement" | "for_in_clause" => assigned(name, name, holder, context),
         "attribute" => self_field_assignment(name, holder, context),
+        "list_splat_pattern" => parameter_list_of(holder)
+            .filter(|params| !is_derived_override_parameters(*params, context))
+            .map(|_| named)
+            .or_else(|| climb_destructure(name, context))
+            .or_else(|| match_capture(name, holder)),
         kind if DESTRUCTURE_PATTERNS.contains(&kind) => climb_destructure(name, context).or_else(|| match_capture(name, holder)),
         "typed_parameter" if !name.is_field("type") => (!holder.parent().is_some_and(|params| is_derived_override_parameters(params, context))).then(|| {
             let holds = held_by(holder, name.text(), context);
@@ -333,7 +330,7 @@ fn binding_at<'source>(name: Place<'source>, context: &PythonTreeContext, bool_p
         "typed_default_parameter" | "default_parameter" if name.is_field("name") => {
             (!holder.parent().is_some_and(|params| is_derived_override_parameters(params, context))).then(|| named.holding(held_by(holder, name.text(), context)))
         }
-        "list_splat_pattern" | "dictionary_splat_pattern" => parameter_list_of(holder).filter(|params| !is_derived_override_parameters(*params, context)).map(|_| named),
+        "dictionary_splat_pattern" => parameter_list_of(holder).filter(|params| !is_derived_override_parameters(*params, context)).map(|_| named),
         "parameters" => (!is_derived_override_parameters(holder, context)).then_some(named),
         "lambda_parameters" | "as_pattern_target" => Some(named),
         "function_definition" if name.is_field("name") => Some(named),

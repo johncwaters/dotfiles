@@ -6,6 +6,7 @@ use crate::rules::button_labels::buttons::{Shape, Tag};
 use crate::rules::button_labels::markup_tags::tags_in;
 use crate::source::masked::MaskedText;
 use crate::source::syntax::{Place, SyntaxTree};
+use crate::text::{merge_sorted_ranges, ranges_contain_offset, ranges_contain_range};
 use std::ops::Range;
 
 static ICON_NAME: Pattern = Pattern::new(r"^(?:[Ii]con|svg)$|[-_]icon$|[a-z0-9]Icon$");
@@ -210,26 +211,6 @@ fn heading_level_index(name: &str) -> Option<usize> {
     HEADING_TAGS.iter().position(|heading| name.eq_ignore_ascii_case(heading))
 }
 
-pub(super) fn merge_sorted_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
-    ranges.sort_unstable_by_key(|range| (range.start, range.end));
-    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
-    for range in ranges {
-        if let Some(last) = merged.last_mut()
-            && range.start <= last.end
-        {
-            last.end = last.end.max(range.end);
-            continue;
-        }
-        merged.push(range);
-    }
-    merged
-}
-
-fn is_within_merged(ranges: &[Range<usize>], target: &Range<usize>) -> bool {
-    let index = ranges.partition_point(|range| range.end < target.end);
-    ranges.get(index).is_some_and(|range| range.start <= target.start && target.end <= range.end)
-}
-
 fn heading_ranges_in(masked: &MaskedText, tags: &[Tag<'_>]) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut open_starts: [Vec<usize>; 6] = Default::default();
@@ -421,11 +402,7 @@ fn script_markup_ranges(masked: &MaskedText) -> Option<Vec<Range<usize>>> {
 }
 
 fn is_in_markup_surface(offset: usize, script_ranges: Option<&[Range<usize>]>) -> bool {
-    let Some(ranges) = script_ranges else {
-        return true;
-    };
-    let index = ranges.partition_point(|range| range.end <= offset);
-    ranges.get(index).is_some_and(|range| range.start <= offset)
+    script_ranges.is_none_or(|ranges| ranges_contain_offset(ranges, offset))
 }
 
 pub fn markup_slop_in(masked: &MaskedText) -> Vec<usize> {
@@ -442,7 +419,7 @@ pub fn markup_slop_in(masked: &MaskedText) -> Vec<usize> {
         let is_stylesheet = matches!(masked.language, Language::Css | Language::NestedCss);
         let headings = if is_stylesheet { Vec::new() } else { heading_ranges_in(masked, &tags) };
         for range in section_ranges {
-            if !is_in_comment(masked, &range) && (is_stylesheet || is_within_merged(&headings, &range)) && is_in_markup_surface(range.start, script_ranges.as_deref()) {
+            if !is_in_comment(masked, &range) && (is_stylesheet || ranges_contain_range(&headings, &range)) && is_in_markup_surface(range.start, script_ranges.as_deref()) {
                 offsets.push(range.start);
             }
         }

@@ -1,5 +1,5 @@
 use super::calls::{text_after, words_before};
-use super::other_trees::is_noop_self_assign;
+use super::scopes::is_noop_self_assign;
 use super::shell_words::{extract_arithmetic_body, find_balanced_arithmetic_end, is_shell_redirection, scan_shell_word_end, scan_shell_word_from, split_shell_operands, unquote_shell_word};
 use crate::pattern::Pattern;
 use crate::source::masked::MaskedText;

@@ -59,23 +59,17 @@ static STRINGIFIED_ANY: Pattern = Pattern::new(r"(?<![\w.])Any(?![\w])|(?<![\w])
 static QUALIFIED_STRINGIFIED_ANY: Pattern = Pattern::new(r"(?<![\w])(?:typing|typing_extensions|t)\.Any(?![\w])");
 
 fn unwrap_parens(place: Place<'_>) -> Place<'_> {
+    let limit = place.max_depth();
     let mut current = place;
-    loop {
-        if matches!(current.kind(), "parenthesized_expression" | "parenthesized_type") {
-            let Some(inner) = current.children().find(|child| child.is_named() && !COMMENT_KINDS.contains(&child.kind())) else {
-                break;
-            };
-            current = inner;
-            continue;
+    for _ in 0..limit {
+        current = current.unwrap_kinds_bounded(&["parenthesized_expression", "parenthesized_type"], &COMMENT_KINDS, limit);
+        if current.kind() != "satisfies_expression" {
+            break;
         }
-        if current.kind() == "satisfies_expression" {
-            let Some(inner) = current.first_child() else {
-                break;
-            };
-            current = inner;
-            continue;
-        }
-        break;
+        let Some(inner) = current.first_child() else {
+            break;
+        };
+        current = inner;
     }
     current
 }

@@ -81,26 +81,13 @@ fn collect_parameter_offsets(function: Place<'_>, imported_names: &HashSet<&str>
     }
 }
 
-fn unwrap_expression<'tree>(mut node: Place<'tree>) -> Place<'tree> {
-    for _ in 0..8 {
-        if node.kind() != "parenthesized_expression" {
-            break;
-        }
-        let Some(inner) = node.children().find(|child| child.is_named()) else {
-            break;
-        };
-        node = inner;
-    }
-    node
-}
-
 fn returned_expression<'tree>(function: Place<'tree>) -> Option<Place<'tree>> {
-    let body = unwrap_expression(function.field("body")?);
+    let body = function.field("body")?.without_parens();
     if body.kind() != "statement_block" {
         return Some(body);
     }
     let return_node = body.children().find(|child| child.kind() == "return_statement")?;
-    return_node.children().find(|child| child.is_named()).map(unwrap_expression)
+    return_node.children().find(|child| child.is_named()).map(Place::without_parens)
 }
 
 fn collect_selector_tuple(tuple: Place<'_>, imported_names: &HashSet<&str>, exempt_offsets: &mut HashSet<usize>) {
@@ -117,7 +104,7 @@ fn collect_selector_tuple(tuple: Place<'_>, imported_names: &HashSet<&str>, exem
 
 fn collect_selector_object(object: Place<'_>, imported_names: &HashSet<&str>, exempt_offsets: &mut HashSet<usize>) {
     for pair in object.children().filter(|child| child.kind() == "pair") {
-        if let Some(tuple) = pair.field("value").map(unwrap_expression).filter(|node| node.kind() == "array") {
+        if let Some(tuple) = pair.field("value").map(Place::without_parens).filter(|node| node.kind() == "array") {
             collect_selector_tuple(tuple, imported_names, exempt_offsets);
         }
     }
@@ -132,7 +119,7 @@ fn collect_builder_call(builder: Place<'_>, imports: &KeaImports<'_>, exempt_off
     };
     let is_selectors = callee.text() == "selectors";
     for raw_argument in arguments.children().filter(|child| child.is_named()) {
-        let argument = unwrap_expression(raw_argument);
+        let argument = raw_argument.without_parens();
         if matches!(argument.kind(), "arrow_function" | "function_expression") {
             collect_parameter_offsets(argument, &imports.names, exempt_offsets);
             if is_selectors && let Some(object) = returned_expression(argument).filter(|node| node.kind() == "object") {
@@ -151,7 +138,7 @@ fn collect_kea_call(call: Place<'_>, imports: &KeaImports<'_>, exempt_offsets: &
         return;
     };
     for raw_argument in arguments.children().filter(|child| child.is_named()) {
-        let argument = unwrap_expression(raw_argument);
+        let argument = raw_argument.without_parens();
         if argument.kind() == "array" {
             for element in argument.children().filter(|child| child.kind() == "call_expression") {
                 collect_builder_call(element, imports, exempt_offsets);

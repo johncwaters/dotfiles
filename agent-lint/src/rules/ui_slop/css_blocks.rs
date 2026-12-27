@@ -1,11 +1,19 @@
-use super::markup::merge_sorted_ranges;
 use crate::language::Language;
 use crate::source::masked::MaskedText;
+use crate::text::merge_sorted_ranges;
 use std::ops::Range;
+
+pub(super) struct ChildSpan {
+    pub selector_start: usize,
+    pub brace_start: usize,
+    pub close_end: usize,
+}
 
 pub(super) struct CssBlock {
     pub selector: Range<usize>,
     pub body: Range<usize>,
+    pub parent: Option<usize>,
+    pub direct_children: Vec<ChildSpan>,
 }
 
 fn is_url_call_at(bytes: &[u8], index: usize) -> bool {
@@ -30,27 +38,69 @@ fn skip_url_token(bytes: &[u8], start: usize) -> usize {
     index
 }
 
+fn is_interpolation_at(bytes: &[u8], index: usize) -> bool {
+    index + 1 < bytes.len() && matches!(bytes[index], b'#' | b'@') && bytes[index + 1] == b'{'
+}
+
+fn skip_interpolation_token(bytes: &[u8], start: usize) -> usize {
+    let mut index = start + 2;
+    let mut depth = 1_usize;
+    while index < bytes.len() && depth > 0 {
+        if bytes[index] == b'\\' && index + 1 < bytes.len() {
+            index += 2;
+            continue;
+        }
+        if bytes[index] == b'{' {
+            depth += 1;
+        }
+        if bytes[index] == b'}' {
+            depth -= 1;
+        }
+        index += 1;
+    }
+    index
+}
+
+fn close_css_block(blocks: &mut [CssBlock], open_stack: &mut Vec<usize>, close_index: usize) {
+    let Some(block_index) = open_stack.pop() else {
+        return;
+    };
+    blocks[block_index].body.end = close_index;
+    let Some(&parent_index) = open_stack.last() else {
+        return;
+    };
+    let span = ChildSpan { selector_start: blocks[block_index].selector.start, brace_start: blocks[block_index].body.start.saturating_sub(1), close_end: close_index + 1 };
+    blocks[parent_index].direct_children.push(span);
+}
+
 pub(super) fn css_blocks_in(code: &str) -> Vec<CssBlock> {
     let bytes = code.as_bytes();
-    let mut blocks = Vec::new();
-    let mut open_stack: Vec<(Range<usize>, usize)> = Vec::new();
-    let mut header_start = 0;
-    let mut index = 0;
+    let mut blocks: Vec<CssBlock> = Vec::new();
+    let mut open_stack: Vec<usize> = Vec::new();
+    let mut header_start = 0_usize;
+    let mut paren_depth = 0_usize;
+    let mut index = 0_usize;
     while index < bytes.len() {
         if is_url_call_at(bytes, index) {
             index = skip_url_token(bytes, index);
             continue;
         }
+        if is_interpolation_at(bytes, index) {
+            index = skip_interpolation_token(bytes, index);
+            continue;
+        }
         match bytes[index] {
-            b';' => header_start = index + 1,
-            b'{' => {
-                open_stack.push((header_start..index, index + 1));
+            b'(' => paren_depth += 1,
+            b')' => paren_depth = paren_depth.saturating_sub(1),
+            b';' if paren_depth == 0 => header_start = index + 1,
+            b'{' if paren_depth == 0 => {
+                let block_index = blocks.len();
+                blocks.push(CssBlock { selector: header_start..index, body: index + 1..bytes.len(), parent: open_stack.last().copied(), direct_children: Vec::new() });
+                open_stack.push(block_index);
                 header_start = index + 1;
             }
-            b'}' => {
-                if let Some((selector, body_start)) = open_stack.pop() {
-                    blocks.push(CssBlock { selector, body: body_start..index });
-                }
+            b'}' if paren_depth == 0 => {
+                close_css_block(&mut blocks, &mut open_stack, index);
                 header_start = index + 1;
             }
             _ => {}
@@ -60,55 +110,75 @@ pub(super) fn css_blocks_in(code: &str) -> Vec<CssBlock> {
     blocks
 }
 
-fn contains_font_face(text: &str) -> bool {
-    text.as_bytes().windows(10).any(|window| window.eq_ignore_ascii_case(b"@font-face"))
-}
-
-fn subtract_nested(base: Range<usize>, nested_blocks: &[CssBlock], code_len: usize, out: &mut Vec<Range<usize>>) {
-    let first = nested_blocks.partition_point(|block| block.body.start < base.start);
-    let mut cuts = Vec::new();
-    for child in &nested_blocks[first..] {
-        if child.body.start >= base.end {
-            break;
-        }
-        if child.body.end <= base.end {
-            cuts.push(child.selector.start.max(base.start)..(child.body.end + 1).min(code_len).min(base.end));
-        }
-    }
-    let merged_cuts = merge_sorted_ranges(cuts);
+fn subtract_direct_children(base: &Range<usize>, children: &[ChildSpan], should_cut_selector: bool) -> Vec<Range<usize>> {
+    let mut ranges = Vec::with_capacity(children.len() + 1);
     let mut cursor = base.start;
-    for cut in merged_cuts {
-        if cut.start > cursor {
-            out.push(cursor..cut.start);
+    for child in children {
+        let cut_start = if should_cut_selector { child.selector_start } else { child.brace_start }.max(base.start);
+        let cut_end = child.close_end.min(base.end);
+        if cut_start > cursor {
+            ranges.push(cursor..cut_start);
         }
-        cursor = cursor.max(cut.end);
+        cursor = cursor.max(cut_end);
     }
     if cursor < base.end {
-        out.push(cursor..base.end);
+        ranges.push(cursor..base.end);
     }
+    ranges
+}
+
+pub(super) fn own_body_ranges(block: &CssBlock) -> Vec<Range<usize>> {
+    subtract_direct_children(&block.body, &block.direct_children, false)
+}
+
+pub(super) fn own_declaration_ranges(block: &CssBlock) -> Vec<Range<usize>> {
+    subtract_direct_children(&block.body, &block.direct_children, true)
+}
+
+fn contains_font_face(text: &str) -> bool {
+    text.as_bytes().windows(10).any(|window| window.eq_ignore_ascii_case(b"@font-face"))
 }
 
 pub(super) fn font_face_ranges(masked: &MaskedText) -> Vec<Range<usize>> {
     if !matches!(masked.language, Language::Css | Language::NestedCss) || !contains_font_face(&masked.code) {
         return Vec::new();
     }
-    let blocks = css_blocks_in(&masked.code);
-    let mut font_faces = Vec::new();
-    let mut other_blocks = Vec::new();
-    for block in blocks {
+    let mut allowed = Vec::new();
+    for block in css_blocks_in(&masked.code) {
         if masked.code[block.selector.clone()].trim().eq_ignore_ascii_case("@font-face") {
-            font_faces.push(block.body);
-            continue;
+            allowed.extend(own_body_ranges(&block));
         }
-        other_blocks.push(block);
-    }
-    if font_faces.is_empty() {
-        return Vec::new();
-    }
-    other_blocks.sort_unstable_by_key(|block| block.body.start);
-    let mut allowed = Vec::with_capacity(font_faces.len());
-    for body in font_faces {
-        subtract_nested(body, &other_blocks, masked.code.len(), &mut allowed);
     }
     merge_sorted_ranges(allowed)
+}
+
+fn is_supports_header(selector: &str) -> bool {
+    let trimmed = selector.trim_start();
+    let Some(prefix) = trimmed.get(..9) else {
+        return false;
+    };
+    prefix.eq_ignore_ascii_case("@supports") && trimmed[9..].bytes().next().is_some_and(|byte| byte.is_ascii_whitespace() || byte == b'(')
+}
+
+pub(super) fn supports_header_ranges(masked: &MaskedText) -> Vec<Range<usize>> {
+    if !matches!(masked.language, Language::Css | Language::NestedCss) {
+        return Vec::new();
+    }
+    let has_supports = masked.code.as_bytes().windows(9).any(|window| window.eq_ignore_ascii_case(b"@supports"));
+    if !has_supports {
+        return Vec::new();
+    }
+    if masked.language == Language::NestedCss && !masked.code.contains('{') {
+        let mut ranges = Vec::new();
+        let mut offset = 0_usize;
+        for line in masked.code.split('\n') {
+            if is_supports_header(line) {
+                ranges.push(offset..offset + line.len());
+            }
+            offset += line.len() + 1;
+        }
+        return ranges;
+    }
+    let ranges: Vec<Range<usize>> = css_blocks_in(&masked.code).into_iter().filter(|block| is_supports_header(&masked.code[block.selector.clone()])).map(|block| block.selector).collect();
+    merge_sorted_ranges(ranges)
 }

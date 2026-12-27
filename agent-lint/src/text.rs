@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use std::fs::OpenOptions;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
+use std::ops::Range;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -101,4 +102,29 @@ pub fn read_regular_file(path: &Path, max_bytes: usize) -> Option<String> {
     let mut bytes = Vec::new();
     let size = file.take(max_bytes as u64 + 1).read_to_end(&mut bytes).ok()?;
     (size <= max_bytes).then(|| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub fn merge_sorted_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    ranges.sort_unstable_by_key(|range| (range.start, range.end));
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if let Some(last) = merged.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+            continue;
+        }
+        merged.push(range);
+    }
+    merged
+}
+
+pub fn ranges_contain_offset(ranges: &[Range<usize>], offset: usize) -> bool {
+    let index = ranges.partition_point(|range| range.end <= offset);
+    ranges.get(index).is_some_and(|range| range.start <= offset)
+}
+
+pub fn ranges_contain_range(ranges: &[Range<usize>], target: &Range<usize>) -> bool {
+    let index = ranges.partition_point(|range| range.end < target.end);
+    ranges.get(index).is_some_and(|range| range.start <= target.start && target.end <= range.end)
 }

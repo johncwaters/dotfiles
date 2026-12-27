@@ -70,8 +70,8 @@ static SWIFT: TimerSyntax = TimerSyntax {
     ..NO_TIMERS
 };
 static GDSCRIPT: TimerSyntax = TimerSyntax {
-    timers: Some(Pattern::new(r"\bcreate_timer\(|\bTimer\.new\(")),
-    sleeps: Some(Pattern::new(r"\bOS\.delay_[mu]sec\(")),
+    timers: Some(Pattern::new(r"\bTimer\.new\(")),
+    sleeps: Some(Pattern::new(r"\b(?:create_timer|OS\.delay_[mu]sec)\(")),
     loops: Some((Pattern::new(r"\bwhile\b"), Header::Until(':'))),
     ..NO_TIMERS
 };

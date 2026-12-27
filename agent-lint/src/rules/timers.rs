@@ -1,11 +1,13 @@
 mod calls;
 mod clock_loops;
 mod go_select;
+mod go_tree;
 mod lengths;
-mod other_trees;
+mod python_tree;
 mod renamed_names;
-mod rust_go_trees;
+mod rust_tree;
 mod samples;
+mod scopes;
 mod script_imports;
 mod script_tree;
 mod shell_sleeps;
@@ -18,7 +20,7 @@ use crate::rule::{Check, Counted, Counting, Rule, Stage};
 use crate::source::masked::MaskedText;
 use calls::is_refused_timer;
 use clock_loops::clock_loops_in;
-use lengths::constant_names_in;
+use lengths::constant_names_for;
 use renamed_names::renamed_names_in;
 use script_imports::renamed_sleeps_in;
 use shell_sleeps::shell_sleeps_in;
@@ -41,9 +43,9 @@ pub const TIMERS: Rule = Rule {
     ),
     checks: &[
         Check::Tree { languages: &[TypeScript, Tsx], offsets: script_tree::script_timers_in },
-        Check::Tree { languages: &[Python], offsets: other_trees::python_timers_in },
-        Check::Tree { languages: &[Rust], offsets: rust_go_trees::rust_timers_in },
-        Check::Tree { languages: &[Go], offsets: rust_go_trees::go_timers_in },
+        Check::Tree { languages: &[Python], offsets: python_tree::python_timers_in },
+        Check::Tree { languages: &[Rust], offsets: rust_tree::rust_timers_in },
+        Check::Tree { languages: &[Go], offsets: go_tree::go_timers_in },
         Check::Text { languages: &[Java, C, CSharp, Swift, Kotlin, Dart, GdScript, Ruby, Shell, WorkflowStep], offsets: timers_in },
     ],
     rewrites: samples::REWRITES,
@@ -63,8 +65,8 @@ pub(super) fn starts_of_timers_scoped<'a>(code: &'a str, syntax: &TimerSyntax, c
     refused_timers.chain(constant_sleeps).collect()
 }
 
-fn starts_of_timers(code: &str, syntax: &TimerSyntax) -> Vec<usize> {
-    let constant_names = constant_names_in(code);
+fn starts_of_timers(code: &str, language: crate::language::Language, syntax: &TimerSyntax) -> Vec<usize> {
+    let constant_names = constant_names_for(code, language);
     starts_of_timers_scoped(code, syntax, |_| constant_names.clone())
 }
 
@@ -80,7 +82,7 @@ fn offsets_in(masked: &MaskedText) -> Vec<usize> {
     let Some(syntax) = syntax_of(masked.language) else {
         return Vec::new();
     };
-    let mut offsets = if masked.language.is_shell() { shell_sleeps_in(masked) } else { starts_of_timers(&masked.code, syntax) };
+    let mut offsets = if masked.language.is_shell() { shell_sleeps_in(masked) } else { starts_of_timers(&masked.code, masked.language, syntax) };
     offsets.extend(clock_loops_in(masked, syntax));
     offsets.extend(renamed_names_in(masked));
     offsets.sort_unstable();

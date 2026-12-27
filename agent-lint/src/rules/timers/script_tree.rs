@@ -1,7 +1,7 @@
 use super::calls::is_refused_timer;
 use super::clock_loops::clock_loops_in;
 use super::lengths::is_fixed_length;
-use super::other_trees::compact_duration_text;
+use super::scopes::{MAX_DURATION_TEXT_BYTES, SameScope, ScopedBindings, compact_duration_text, is_noop_aug_assign, is_noop_self_assign};
 use super::script_imports::renamed_timers_in;
 use super::syntax::syntax_of;
 use crate::call_target::script::ScriptTargets;
@@ -13,60 +13,23 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 const AWAITED_SLEEP_NAMES: [&str; 4] = ["sleep", "delay", "waitForTimeout", "wait"];
+const VALUE_WRAPPERS: [&str; 4] = ["parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression"];
 static NUMERIC_VALUE: Pattern = Pattern::new(r"^(?:\d[\d_]*(?:\.\d+)?|\.\d+)(?:\s*[-+*/]\s*(?:\d[\d_]*(?:\.\d+)?|\.\d+))*$");
 static ZERO_NUMBER: Pattern = Pattern::new(r"^[+-]?0+(?:\.0*)?$");
 static DURATION_CTOR: Pattern = Pattern::new(r"\b(?:Temporal\.Duration\.from|Duration\.from(?:Millis|Seconds|Minutes|Hours|Object|ISO)?|ms)\s*\(");
 static UPPERCASE: Pattern = Pattern::new(r"^_*[A-Z][A-Z0-9_]*$");
 static WORD_NAME: Pattern = Pattern::new(r"[A-Za-z_$][\w$]*");
 
-struct ScopedConstant {
-    scope: Range<usize>,
-    is_constant: bool,
-}
-
 struct ScriptConstants {
-    bindings: HashMap<String, Vec<ScopedConstant>>,
+    bindings: ScopedBindings,
     member_constants: HashSet<String>,
 }
 
-fn push_scoped_constant(bindings: &mut HashMap<String, Vec<ScopedConstant>>, scope: Range<usize>, name: String, is_constant: bool) {
-    let entries = bindings.entry(name).or_default();
-    if entries.last().is_some_and(|last| last.scope == scope && last.is_constant == is_constant) {
-        return;
-    }
-    entries.push(ScopedConstant { scope, is_constant });
-}
-
-fn is_name_constant_at(bindings: &HashMap<String, Vec<ScopedConstant>>, name: &str, offset: usize) -> bool {
-    let Some(entries) = bindings.get(name) else {
-        return false;
-    };
-    let mut best: Option<(usize, bool)> = None;
-    for entry in entries {
-        if !entry.scope.contains(&offset) {
-            continue;
-        }
-        let span = entry.scope.end - entry.scope.start;
-        if best.is_none_or(|(best_span, best_const)| span < best_span || (span == best_span && best_const && !entry.is_constant)) {
-            best = Some((span, entry.is_constant));
-        }
-    }
-    best.is_some_and(|(_, is_constant)| is_constant)
-}
-
 fn unwrap_value(place: Place<'_>) -> Place<'_> {
-    let mut current = place;
-    for _ in 0..8 {
-        let is_wrap = matches!(current.kind(), "parenthesized_expression" | "as_expression" | "satisfies_expression" | "non_null_expression");
-        let Some(inner) = is_wrap.then(|| current.children().find(|child| child.is_named())).flatten() else {
-            break;
-        };
-        current = inner;
-    }
-    current
+    place.unwrap_kinds(&VALUE_WRAPPERS)
 }
 
-fn is_constant_duration_expression(expression: Place<'_>, bindings: &HashMap<String, Vec<ScopedConstant>>, offset: usize) -> bool {
+fn is_constant_duration_expression(expression: Place<'_>, bindings: &ScopedBindings, offset: usize) -> bool {
     let mut pending = vec![expression];
     for _ in 0..24 {
         let Some(current) = pending.pop() else {
@@ -94,7 +57,7 @@ fn is_constant_duration_expression(expression: Place<'_>, bindings: &HashMap<Str
             pending.push(right);
             continue;
         }
-        if node.kind() == "identifier" && (UPPERCASE.matches(text) || is_name_constant_at(bindings, text, offset)) {
+        if node.kind() == "identifier" && (UPPERCASE.matches(text) || bindings.is_active_at(text, offset, SameScope::Conservative)) {
             continue;
         }
         return false;
@@ -102,7 +65,7 @@ fn is_constant_duration_expression(expression: Place<'_>, bindings: &HashMap<Str
     false
 }
 
-fn collect_object_constants(owner_name: &str, object: Place<'_>, bindings: &HashMap<String, Vec<ScopedConstant>>, offset: usize, members: &mut HashSet<String>) {
+fn collect_object_constants(owner_name: &str, object: Place<'_>, bindings: &ScopedBindings, offset: usize, members: &mut HashSet<String>) {
     for child in object.children().filter(|child| child.kind() == "pair") {
         let (Some(key), Some(value)) = (child.field("key"), child.field("value")) else {
             continue;
@@ -116,8 +79,6 @@ fn collect_object_constants(owner_name: &str, object: Place<'_>, bindings: &Hash
     }
 }
 
-const MAX_DURATION_TEXT_BYTES: usize = 512;
-
 fn is_function_scope_kind(kind: &str) -> bool {
     matches!(kind, "program" | "function_declaration" | "generator_function_declaration" | "function_expression" | "generator_function" | "arrow_function" | "method_definition")
 }
@@ -130,10 +91,10 @@ fn pattern_identifiers(pattern: Place<'_>) -> Vec<String> {
     pattern.within().filter(|node| matches!(node.kind(), "identifier" | "shorthand_property_identifier_pattern")).map(|node| node.text().to_owned()).collect()
 }
 
-fn collect_function_params(function: Place<'_>, bindings: &mut HashMap<String, Vec<ScopedConstant>>) {
+fn collect_function_params(function: Place<'_>, bindings: &mut ScopedBindings) {
     let scope = function.range();
     if let Some(single) = function.field("parameter").filter(|node| node.kind() == "identifier") {
-        push_scoped_constant(bindings, scope, single.text().to_owned(), false);
+        bindings.push(scope, single.text().to_owned(), false);
         return;
     }
     let Some(params) = function.field("parameters") else {
@@ -143,11 +104,11 @@ fn collect_function_params(function: Place<'_>, bindings: &mut HashMap<String, V
         let pattern = param.field("pattern").unwrap_or(param);
         let has_fixed_default = param.field("value").is_some_and(|value| is_constant_duration_expression(value, bindings, function.start()));
         if pattern.kind() == "identifier" {
-            push_scoped_constant(bindings, scope.clone(), pattern.text().to_owned(), has_fixed_default);
+            bindings.push(scope.clone(), pattern.text().to_owned(), has_fixed_default);
             continue;
         }
         for name in pattern_identifiers(pattern) {
-            push_scoped_constant(bindings, scope.clone(), name, false);
+            bindings.push(scope.clone(), name, false);
         }
     }
 }
@@ -156,35 +117,20 @@ fn script_mutation_at(place: Place<'_>) -> Option<(String, usize)> {
     match place.kind() {
         "augmented_assignment_expression" => {
             let (left, right) = (place.field("left").filter(|node| node.kind() == "identifier")?, place.field("right")?);
-            let op = place.operator().unwrap_or_default();
-            (right.text().len() > MAX_DURATION_TEXT_BYTES || !super::other_trees::is_noop_aug_assign(op, right.text())).then(|| (left.text().to_owned(), place.start()))
+            let operator = place.operator().unwrap_or_default();
+            (right.text().len() > MAX_DURATION_TEXT_BYTES || !is_noop_aug_assign(operator, right.text())).then(|| (left.text().to_owned(), place.start()))
         }
         "update_expression" => place.field("argument").filter(|node| node.kind() == "identifier").map(|arg| (arg.text().to_owned(), place.start())),
         "assignment_expression" => {
             let (left, right) = (place.field("left").filter(|node| node.kind() == "identifier")?, place.field("right")?);
             let mentions_self = right.text().len() <= 160 && right.within().any(|node| node.kind() == "identifier" && node.text() == left.text());
-            (mentions_self && !super::other_trees::is_noop_self_assign(left.text(), right.text())).then(|| (left.text().to_owned(), place.start()))
+            (mentions_self && !is_noop_self_assign(left.text(), right.text())).then(|| (left.text().to_owned(), place.start()))
         }
         _ => None,
     }
 }
 
-fn invalidate_script_binding(bindings: &mut HashMap<String, Vec<ScopedConstant>>, name: &str, offset: usize) {
-    let Some(entries) = bindings.get_mut(name) else {
-        return;
-    };
-    let target = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| entry.scope.start <= offset && offset < entry.scope.end)
-        .min_by_key(|(index, entry)| (entry.scope.end - entry.scope.start, std::cmp::Reverse(*index)))
-        .map(|(index, _)| index);
-    if let Some(index) = target {
-        entries[index].is_constant = false;
-    }
-}
-
-fn record_declarator_constant(place: Place<'_>, scope: Range<usize>, bindings: &mut HashMap<String, Vec<ScopedConstant>>, members: &mut HashSet<String>) {
+fn record_declarator_constant(place: Place<'_>, scope: Range<usize>, bindings: &mut ScopedBindings, members: &mut HashSet<String>) {
     let (Some(pattern), Some(value)) = (place.field("name"), place.field("value")) else {
         return;
     };
@@ -196,11 +142,11 @@ fn record_declarator_constant(place: Place<'_>, scope: Range<usize>, bindings: &
         collect_object_constants(pattern.text(), inner, bindings, place.start(), members);
     }
     let is_constant = compact_duration_text(inner).is_some() && is_constant_duration_expression(inner, bindings, place.start());
-    push_scoped_constant(bindings, scope, pattern.text().to_owned(), is_constant);
+    bindings.push(scope, pattern.text().to_owned(), is_constant);
 }
 
 fn collect_constants(tree: &SyntaxTree) -> ScriptConstants {
-    let mut bindings: HashMap<String, Vec<ScopedConstant>> = HashMap::new();
+    let mut bindings = ScopedBindings::default();
     let mut member_constants = HashSet::new();
     let mut invalidations: Vec<(String, usize)> = Vec::new();
     let mut function_scopes: Vec<Range<usize>> = Vec::new();
@@ -219,8 +165,7 @@ fn collect_constants(tree: &SyntaxTree) -> ScriptConstants {
         }
         if place.kind() == "assignment_expression"
             && let (Some(left), Some(right)) = (place.field("left").filter(|node| node.kind() == "identifier"), place.field("right"))
-            && (right.text().len() > MAX_DURATION_TEXT_BYTES
-                || (!super::other_trees::is_noop_self_assign(left.text(), right.text()) && !is_constant_duration_expression(right, &bindings, place.start())))
+            && (right.text().len() > MAX_DURATION_TEXT_BYTES || (!is_noop_self_assign(left.text(), right.text()) && !is_constant_duration_expression(right, &bindings, place.start())))
         {
             invalidations.push((left.text().to_owned(), place.start()));
         }
@@ -235,14 +180,14 @@ fn collect_constants(tree: &SyntaxTree) -> ScriptConstants {
         }
     }
     for (name, offset) in invalidations {
-        invalidate_script_binding(&mut bindings, &name, offset);
+        bindings.invalidate_innermost(&name, offset);
     }
     ScriptConstants { bindings, member_constants }
 }
 
 impl ScriptConstants {
     fn names_in_text_at<'a>(&self, text: &'a str, offset: usize) -> HashSet<&'a str> {
-        WORD_NAME.ranges_in(text).into_iter().map(|found| &text[found]).filter(|word| is_name_constant_at(&self.bindings, word, offset)).collect()
+        self.bindings.active_names_in_text(text, &WORD_NAME, offset, SameScope::Conservative)
     }
 
     fn is_duration_member(&self, expression: Place<'_>, offset: usize) -> bool {
@@ -251,7 +196,7 @@ impl ScriptConstants {
             return false;
         };
         let receiver_text = receiver.text().trim();
-        DURATION_CTOR.matches(receiver_text) || is_name_constant_at(&self.bindings, receiver_text, offset)
+        DURATION_CTOR.matches(receiver_text) || self.bindings.is_active_at(receiver_text, offset, SameScope::Conservative)
     }
 
     fn is_zero_expression(expression: Place<'_>) -> bool {

@@ -1,5 +1,6 @@
 mod css;
 mod css_blocks;
+mod font_sizes;
 mod markup;
 
 use crate::file_kind::FileKind;
@@ -75,7 +76,7 @@ pub const UI_FONT_SIZES: Rule = Rule {
     counted: Counted { one: "font size past the 4-size limit", many: "font sizes past the 4-size limit" },
     why: "assigning a new font size to every line breaks visual hierarchy; weight and color should carry most distinctions",
     instead: "keep each UI component file to at most 4 distinct font sizes and use weight or color for secondary hierarchy",
-    checks: &[Check::FileReports { languages: FONT_SIZE_LANGUAGES, reports: css::excess_font_sizes }],
+    checks: &[Check::FileReports { languages: FONT_SIZE_LANGUAGES, reports: font_sizes::excess_font_sizes }],
     rewrites: &[
         Rewrite {
             languages: &[Tsx, Markup, Astro, Mdx],

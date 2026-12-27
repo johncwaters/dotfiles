@@ -53,19 +53,10 @@ enum ObjectLookup<'tree> {
     Missing,
 }
 
+const TRANSPARENT_WRAPPERS: [&str; 7] = ["parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression", "type_assertion", "instantiation_expression", "await_expression"];
+
 pub fn unwrap_transparent(place: Place<'_>) -> Place<'_> {
-    let mut current = place;
-    for _ in 0..MAX_STEPS {
-        let is_wrapper = matches!(
-            current.kind(),
-            "parenthesized_expression" | "as_expression" | "satisfies_expression" | "non_null_expression" | "type_assertion" | "instantiation_expression" | "await_expression"
-        );
-        let Some(inner) = is_wrapper.then(|| current.children().find(|child| child.is_named())).flatten() else {
-            break;
-        };
-        current = inner;
-    }
-    current
+    place.unwrap_kinds(&TRANSPARENT_WRAPPERS)
 }
 
 pub fn named_arguments(arguments: Place<'_>) -> Vec<Place<'_>> {

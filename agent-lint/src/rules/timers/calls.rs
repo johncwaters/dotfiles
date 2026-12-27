@@ -28,6 +28,21 @@ pub fn text_after(code: &str, start: usize, max_bytes: usize) -> &str {
     &code[start..floor_boundary(code, start + max_bytes)]
 }
 
+pub fn first_argument_at(code: &str, start: usize) -> Option<&str> {
+    let trimmed_offset = code[start..].bytes().position(|byte| !byte.is_ascii_whitespace()).map_or(code.len(), |offset| start + offset);
+    let text = text_after(code, trimmed_offset, MAX_ARGUMENT_BYTES);
+    let mut depth = 0_usize;
+    for (index, byte) in text.bytes().enumerate() {
+        match byte {
+            b',' | b')' if depth == 0 => return Some(text[..index].trim()),
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
+}
+
 pub fn arguments_at(code: &str, start: usize) -> Option<Arguments<'_>> {
     let text = text_after(code, start, MAX_ARGUMENT_BYTES);
     let mut parts = Vec::new();

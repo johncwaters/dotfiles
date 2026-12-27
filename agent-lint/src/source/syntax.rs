@@ -12,6 +12,7 @@ use tree_sitter::{Language as Grammar, Node, ParseOptions, ParseState, Parser, T
 
 const MAX_PARSE_TIME: Duration = Duration::from_secs(3);
 const MAX_PARSE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_UNWRAP_DEPTH: usize = 24;
 
 pub struct SyntaxTree<'source> {
     pub text: &'source str,
@@ -231,6 +232,36 @@ impl<'source> Place<'source> {
 
     pub fn operator(self) -> Option<&'source str> {
         self.field("operator").map(Self::text)
+    }
+
+    pub fn max_depth(self) -> usize {
+        self.tree.nodes.len()
+    }
+
+    pub fn unwrap_kinds_bounded(self, wrapper_kinds: &[&str], ignored_kinds: &[&str], max_steps: usize) -> Self {
+        let mut current = self;
+        for _ in 0..max_steps {
+            if !wrapper_kinds.contains(&current.kind()) {
+                break;
+            }
+            let Some(inner) = current.children().find(|child| child.is_named() && !ignored_kinds.contains(&child.kind())) else {
+                break;
+            };
+            current = inner;
+        }
+        current
+    }
+
+    pub fn unwrap_kinds_ignoring(self, wrapper_kinds: &[&str], ignored_kinds: &[&str]) -> Self {
+        self.unwrap_kinds_bounded(wrapper_kinds, ignored_kinds, MAX_UNWRAP_DEPTH)
+    }
+
+    pub fn unwrap_kinds(self, wrapper_kinds: &[&str]) -> Self {
+        self.unwrap_kinds_ignoring(wrapper_kinds, &[])
+    }
+
+    pub fn without_parens(self) -> Self {
+        self.unwrap_kinds(&["parenthesized_expression"])
     }
 }
 

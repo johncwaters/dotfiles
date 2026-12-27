@@ -51,19 +51,6 @@ pub(super) struct PythonTreeContext {
     pub(super) coordinate_containers: HashSet<usize>,
 }
 
-fn unwrap_python_parens(mut node: Place<'_>) -> Place<'_> {
-    for _ in 0..8 {
-        if node.kind() != "parenthesized_expression" {
-            break;
-        }
-        let Some(inner) = node.children().find(|child| child.is_named() && !EXTRA_NODES.contains(&child.kind())) else {
-            break;
-        };
-        node = inner;
-    }
-    node
-}
-
 fn has_real_superclass(class_node: Place) -> bool {
     let Some(superclasses) = class_node.field("superclasses") else {
         return false;
@@ -71,7 +58,7 @@ fn has_real_superclass(class_node: Place) -> bool {
     superclasses
         .children()
         .filter(|child| child.is_named() && !EXTRA_NODES.contains(&child.kind()) && !matches!(child.kind(), "keyword_argument" | "dictionary_splat"))
-        .any(|base| !matches!(unwrap_python_parens(base).text().trim(), "object" | "builtins.object"))
+        .any(|base| !matches!(base.unwrap_kinds_ignoring(&["parenthesized_expression"], &EXTRA_NODES).text().trim(), "object" | "builtins.object"))
 }
 
 fn base_type_name(base: Place<'_>) -> &str {
@@ -93,7 +80,7 @@ fn matches_decorator_name(decorator: Place<'_>, decorator_name: &str) -> bool {
     let Some(expression) = decorator.children().find(|child| child.is_named() && !EXTRA_NODES.contains(&child.kind())) else {
         return false;
     };
-    let text = unwrap_python_parens(expression).text().trim();
+    let text = expression.unwrap_kinds_ignoring(&["parenthesized_expression"], &EXTRA_NODES).text().trim();
     text == decorator_name || text.strip_suffix(decorator_name).is_some_and(|prefix| prefix.ends_with('.'))
 }
 

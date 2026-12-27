@@ -180,6 +180,20 @@ fn python_types_rust_leak_ruff_style_suppressions_names_and_ui_slop_avoid_false_
         ),
         ("styles.css", ".nav-link:hover svg { transform: translateY(2px); }\n.card { box-shadow: 0 0 12px rgb(10% 10% 10% / 20%); border-color: hsl(none 0% 50%); }\n"),
         (
+            "nested.scss",
+            "@supports not (background-clip: text) { .fallback { color: #111111; } }\n@layer utilities { .animate-pulse-glow { animation: pulse-glow 2s ease-in-out forwards; } .spinner { animation: spin 1s linear infinite; } }\n.icon { .label { margin-top: 2px; } }\n",
+        ),
+        (
+            "kea_import_array_logic.ts",
+            "import { actions, kea, listeners } from 'kea';\nexport const sampleLogic = kea<import('./types').LogicType[]>([listeners(({ actions }) => ({ load: () => actions.load() }))]);\n",
+        ),
+        (
+            "indexed_import_call.ts",
+            "declare function parse<T>(source: string): T;\nexport function readItemId(source: string): string { const itemId = parse<import('./types').Item['id']>(source); return itemId; }\n",
+        ),
+        ("flags.gd", "func retry(attempt):\n\tget_tree().create_timer(0.3 * pow(2, attempt)).timeout.connect(fetch)\n"),
+        ("migrations/0051_backfill.py", "def forwards(apps, schema_editor):\n    return apps\n"),
+        (
             "markup.tsx",
             "export function PlaceholderBar() { return <div className=\"animate-pulse h-4 w-24\" />; }\nexport function LinkRow() { return <a className=\"group\"><svg className=\"group-hover:translate-y-0.5\" /></a>; }\n",
         ),
@@ -187,6 +201,7 @@ fn python_types_rust_leak_ruff_style_suppressions_names_and_ui_slop_avoid_false_
     ];
     let refused = [
         ("bad_any.py", "from typing import Annotated, Any\ndef accept(raw: Annotated[Any, 'meta']) -> int:\n    return int(raw)\n", "no-loose-types"),
+        ("bad_splat.py", "def send(*data: int) -> None:\n    return None\n", "no-vague-names"),
         ("bad_leak.rs", "type Bytes = Vec<u8>;\nfn leak_box(items: Bytes) -> &'static mut [u8] { items.leak() }\nfn other(items: usize) { let _ = items; }\n", "no-risky-rust"),
         ("bad_skip.test.ts", "const options = { skip: true };\ntest.each([1])('works', options, () => {});\n", "no-suppressions"),
         (

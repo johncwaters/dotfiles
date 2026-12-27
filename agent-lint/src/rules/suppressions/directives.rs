@@ -1,5 +1,6 @@
 use crate::language::Language;
 use crate::pattern::Pattern;
+use crate::text::ranges_contain_offset;
 use std::ops::Range;
 
 static DIRECTIVE: Pattern = Pattern::new(concat!(
@@ -43,15 +44,7 @@ fn csharp_suppress_offsets(code: &str) -> Vec<usize> {
     if spans.is_empty() {
         return Vec::new();
     }
-    CSHARP_SUPPRESS_ATTR
-        .ranges_in(code)
-        .into_iter()
-        .filter(|found| {
-            let index = spans.partition_point(|span| span.end <= found.start);
-            spans.get(index).is_some_and(|span| span.start <= found.start)
-        })
-        .map(|found| found.end - 1)
-        .collect()
+    CSHARP_SUPPRESS_ATTR.ranges_in(code).into_iter().filter(|found| ranges_contain_offset(&spans, found.start)).map(|found| found.end - 1).collect()
 }
 
 pub fn directives_in(code_and_comments: &str, language: Language) -> Vec<usize> {

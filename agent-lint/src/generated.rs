@@ -57,7 +57,8 @@ fn says_generated(line: &str) -> bool {
 }
 
 pub fn has_generated_header(text: &str) -> bool {
-    text.lines().take(HEADER_LINES).any(says_generated)
+    let without_bom = text.strip_prefix('\u{feff}').unwrap_or(text);
+    without_bom.lines().take(HEADER_LINES).any(says_generated)
 }
 
 fn is_generated_name(file_name: &str) -> bool {

@@ -61,7 +61,7 @@ pub const MISSING_ANNOTATIONS: Rule = Rule {
     id: "python-annotations",
     stage: Stage::Write,
     counting: Counting::NetGrowth,
-    skipped_files: &[FileKind::Generated, FileKind::Test],
+    skipped_files: &[FileKind::Generated, FileKind::Test, FileKind::Migration],
     counted: Counted { one: "missing Python type", many: "missing Python types" },
     why: "the type checker skips what has no type, so a wrong call is found when it runs",
     instead: "write the type of every parameter and of the return value, -> None included",

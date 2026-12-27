@@ -1,16 +1,12 @@
-use super::css_blocks::{css_blocks_in, font_face_ranges};
-use super::markup::{SkeletonTags, merge_sorted_ranges};
-use crate::language::{Language, extension_of, file_name_of};
+use super::css_blocks::{css_blocks_in, font_face_ranges, own_body_ranges, own_declaration_ranges, supports_header_ranges};
+use super::markup::SkeletonTags;
+use crate::language::Language;
 use crate::pattern::Pattern;
-use crate::rule::{Report, WholeFile};
 use crate::source::masked::MaskedText;
+use crate::text::ranges_contain_offset;
 use std::borrow::Cow;
-use std::collections::HashSet;
 use std::ops::Range;
 
-const MAX_DISTINCT_FONT_SIZES: usize = 4;
-const TOKEN_PATH_WORDS: [&str; 4] = ["token", "theme", "brand", "design"];
-const STYLESHEET_EXTENSIONS: [&str; 3] = ["css", "scss", "less"];
 const CHANNEL_TOLERANCE: f64 = 1e-6;
 
 static TAILWIND_TRANSITION_ALL: Pattern = Pattern::new(r"(?<![\w-])transition-all\b");
@@ -18,7 +14,7 @@ static CSS_TRANSITION_ALL: Pattern = Pattern::new(r#"transition\s*:\s*["'`]?\s*a
 static TIMED_TRANSITION_ALL: Pattern =
     Pattern::new(r#"(?i)transition\s*:\s*["'`]?\s*all\s+(?:(?:ease(?:-(?:in|out|in-out))?|linear|step-(?:start|end)|steps\([^)]*\)|cubic-bezier\([^)]*\))\s+)?(?:\d|\.\d|var\(|calc\()"#);
 static HOVER_SCALE_CLASS: Pattern = Pattern::new(r"(?<![\w-])(?:group-)?hover:scale-(?:\d|\[[^\]]+\])");
-static LOOPING_PULSE_CLASS: Pattern = Pattern::new(r"(?<![\w-])animate-(?:(?:pulse|ping|bounce)\b|\[(?:pulse|ping|bounce)[_\]])");
+static LOOPING_PULSE_CLASS: Pattern = Pattern::new(r"(?<![\w-])animate-(?:(?:pulse|ping|bounce)(?![\w-])|\[(?:pulse|ping|bounce)[_\]])");
 static INTERACTIVE_PSEUDO: Pattern = Pattern::new(r":(?:hover|focus|focus-visible|focus-within|active)\b");
 static GRADIENT_TEXT: Pattern = Pattern::new(r#"(?i)(?<![\w-])bg-clip-text\b|(?:-webkit-)?background-clip\s*:\s*text\b|(?:webkit)?backgroundClip\s*:\s*["'`]text["'`]"#);
 static HEAVY_WEIGHT: Pattern = Pattern::new(r#"(?:font-weight|fontWeight)\s*:\s*["'`]?(?:800|900|extrabold|black)\b|(?<![\w-])font-(?:extrabold|black)\b"#);
@@ -40,15 +36,7 @@ static INFINITE_WORD: Pattern = Pattern::new(r"\binfinite\b");
 static ICON_NAME: Pattern = Pattern::new(r"^(?:[Ii]con|svg)$|[-_]icon$|[a-z0-9]Icon$");
 static OUT_OF_FLOW_POSITION: Pattern = Pattern::new(r#"position\s*:\s*["'`]?(?:absolute|fixed)\b"#);
 static CSS_ICON_NUDGE: Pattern = Pattern::new(r"(?:margin-top|(?<![\w-])top)\s*:\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px|translateY\(\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px");
-static CSS_FONT_SIZE: Pattern = Pattern::new(r#"(?i)(?<![\w-])font-size\s*:\s*([^;}"'\n]+)"#);
-static JS_FONT_SIZE: Pattern = Pattern::new(r#"(?<![\w-])fontSize\s*:\s*(?:\d+(?:\.\d+)?|["'`][^"'`\n]+["'`])"#);
-static CSS_FONT_SHORTHAND: Pattern = Pattern::new(r#"(?i)(?<![\w-])font\s*:\s*([^;}"'\n]+)"#);
-static TAILWIND_FONT_SIZE: Pattern = Pattern::new(r"(?<![\w-])text-(?:xs|sm|base|lg|[2-9]?xl|\[\d+(?:\.\d+)?(?:px|rem|em)\])(?![\w-])");
-static CSS_CUSTOM_FONT_TOKEN: Pattern = Pattern::new(r"(?i)--(?:type|font-size)-[a-z0-9-]+\s*:\s*\d+(?:\.\d+)?(?:px|rem|em)\b");
 static CSS_COMMENT: Pattern = Pattern::new(r"/\*[\s\S]*?\*/");
-static HTML_COMMENT: Pattern = Pattern::new(r"<!--[\s\S]*?-->");
-static LINE_COMMENT: Pattern = Pattern::new(r"(?m)//[^\n]*");
-static FENCED_CODE: Pattern = Pattern::new(r"(?ms)^```[^\n]*\n[\s\S]*?^```");
 
 pub(crate) fn is_in_comment(masked: &MaskedText, range: &Range<usize>) -> bool {
     masked.code[range.clone()].bytes().all(|byte| byte.is_ascii_whitespace())
@@ -267,36 +255,126 @@ fn uncommented_offsets(masked: &MaskedText, pattern: &Pattern, body: &str, body_
     pattern.ranges_in(body).into_iter().filter(|found| !is_in_comment(masked, &(body_offset + found.start..body_offset + found.end))).map(|found| body_offset + found.start).collect()
 }
 
-fn css_icon_nudge_offsets(masked: &MaskedText, selector: &str, body: &str, body_offset: usize) -> Vec<usize> {
-    if !selector_subject_names_static_icon(selector) {
+fn at_rule_kind(selector: &str) -> Option<&str> {
+    let trimmed = selector.trim_start();
+    if !trimmed.starts_with('@') {
+        return None;
+    }
+    let end = trimmed[1..].bytes().position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'-')).map_or(trimmed.len(), |offset| offset + 1);
+    Some(&trimmed[1..end])
+}
+
+fn is_transparent_at_rule(selector: &str) -> bool {
+    at_rule_kind(selector).is_some_and(|name| ["media", "supports", "container", "layer", "scope", "starting-style", "document"].iter().any(|allowed| name.eq_ignore_ascii_case(allowed)))
+}
+
+fn is_keyframes_rule(selector: &str) -> bool {
+    at_rule_kind(selector).is_some_and(|name| name.eq_ignore_ascii_case("keyframes") || name.eq_ignore_ascii_case("-webkit-keyframes"))
+}
+
+fn selector_extends_parent_subject(selector: &str) -> bool {
+    let cleaned = strip_pattern(Cow::Borrowed(selector), &CSS_COMMENT, "/*");
+    cleaned.split(',').any(|complex| {
+        if INTERACTIVE_PSEUDO.matches(complex) {
+            return false;
+        }
+        let subject = complex.trim().split(|ch: char| ch.is_whitespace() || ">+~".contains(ch)).next_back().unwrap_or("");
+        subject.starts_with('&')
+    })
+}
+
+fn css_icon_nudge_offsets(masked: &MaskedText, is_static_icon: bool, is_out_of_flow: bool, own_ranges: &[Range<usize>]) -> Vec<usize> {
+    if !is_static_icon {
         return Vec::new();
     }
-    let is_out_of_flow = OUT_OF_FLOW_POSITION.ranges_in(body).into_iter().any(|pos| !is_in_comment(masked, &(body_offset + pos.start..body_offset + pos.end)));
-    CSS_ICON_NUDGE
-        .ranges_in(body)
-        .into_iter()
-        .filter(|nudge| !is_in_comment(masked, &(body_offset + nudge.start..body_offset + nudge.end)))
-        .filter(|nudge| !(is_out_of_flow && body[nudge.clone()].starts_with("top")))
-        .map(|nudge| body_offset + nudge.start)
-        .collect()
+    let mut offsets = Vec::new();
+    for slice in own_ranges {
+        let body = &masked.text[slice.clone()];
+        offsets.extend(
+            CSS_ICON_NUDGE
+                .ranges_in(body)
+                .into_iter()
+                .filter(|nudge| !is_in_comment(masked, &(slice.start + nudge.start..slice.start + nudge.end)))
+                .filter(|nudge| !(is_out_of_flow && body[nudge.clone()].starts_with("top")))
+                .map(|nudge| slice.start + nudge.start),
+        );
+    }
+    offsets
+}
+
+struct BlockState {
+    is_hover: bool,
+    is_static_icon: bool,
+    is_out_of_flow: bool,
+    is_skeleton: bool,
+    has_infinite: bool,
+    is_transparent_at_rule: bool,
+    has_rule_ancestor: bool,
+}
+
+fn build_block_states(masked: &MaskedText, blocks: &[super::css_blocks::CssBlock], own_bodies: &[Vec<Range<usize>>]) -> Vec<BlockState> {
+    let mut states: Vec<BlockState> = Vec::with_capacity(blocks.len());
+    for (index, block) in blocks.iter().enumerate() {
+        let selector = &masked.text[block.selector.clone()];
+        let is_keyframes = is_keyframes_rule(selector);
+        let is_transparent = is_transparent_at_rule(selector);
+        let parent = block.parent.map(|parent_index| &states[parent_index]);
+        let own_ranges = &own_bodies[index];
+        let decl_ranges = own_declaration_ranges(block);
+        let has_own_out_of_flow = own_ranges.iter().any(|slice| {
+            let body = &masked.text[slice.clone()];
+            OUT_OF_FLOW_POSITION.ranges_in(body).into_iter().any(|pos| !is_in_comment(masked, &(slice.start + pos.start..slice.start + pos.end)))
+        });
+        let has_own_infinite = own_ranges.iter().any(|slice| INFINITE_WORD.matches(&masked.text[slice.clone()]));
+        let has_own_skeleton = contains_skeleton(selector) || decl_ranges.iter().any(|slice| contains_skeleton(&masked.text[slice.clone()]));
+        let is_hover = !is_keyframes && (parent.is_some_and(|outer| outer.is_hover) || HOVER_SELECTOR.matches(selector));
+        let is_static_icon = !is_keyframes
+            && (if is_transparent {
+                parent.is_some_and(|outer| outer.is_static_icon)
+            } else {
+                selector_subject_names_static_icon(selector) || (parent.is_some_and(|outer| outer.is_static_icon) && selector_extends_parent_subject(selector))
+            });
+        let is_out_of_flow = has_own_out_of_flow || (is_transparent && parent.is_some_and(|outer| outer.is_out_of_flow));
+        let is_skeleton = !is_keyframes && (has_own_skeleton || parent.is_some_and(|outer| outer.is_skeleton));
+        let has_infinite = has_own_infinite || (is_transparent && parent.is_some_and(|outer| outer.has_infinite));
+        let has_rule_ancestor = (!is_transparent && !is_keyframes) || parent.is_some_and(|outer| outer.has_rule_ancestor);
+        states.push(BlockState { is_hover, is_static_icon, is_out_of_flow, is_skeleton, has_infinite, is_transparent_at_rule: is_transparent, has_rule_ancestor });
+    }
+    for index in (0..blocks.len()).rev() {
+        if states[index].is_transparent_at_rule
+            && states[index].has_infinite
+            && let Some(parent_index) = blocks[index].parent
+            && states[parent_index].has_rule_ancestor
+        {
+            states[parent_index].has_infinite = true;
+        }
+    }
+    states
 }
 
 fn css_block_slop_in(masked: &MaskedText) -> Vec<usize> {
     if !matches!(masked.language, Language::Css | Language::NestedCss) {
         return Vec::new();
     }
+    let blocks = css_blocks_in(&masked.code);
+    let own_bodies: Vec<Vec<Range<usize>>> = blocks.iter().map(own_body_ranges).collect();
+    let states = build_block_states(masked, &blocks, &own_bodies);
     let mut offsets = Vec::new();
-    for block in css_blocks_in(&masked.code) {
-        let selector = &masked.text[block.selector];
-        let body_offset = block.body.start;
-        let body = &masked.text[block.body];
-        if HOVER_SELECTOR.matches(selector) {
-            offsets.extend(uncommented_offsets(masked, &HOVER_SCALE_DECL, body, body_offset));
+    for (index, state) in states.iter().enumerate() {
+        let own_ranges = &own_bodies[index];
+        if own_ranges.is_empty() {
+            continue;
         }
-        if INFINITE_WORD.matches(body) && !contains_skeleton(selector) && !contains_skeleton(body) {
-            offsets.extend(uncommented_offsets(masked, &PULSE_ANIMATION_DECL, body, body_offset));
+        for slice in own_ranges {
+            let body = &masked.text[slice.clone()];
+            if state.is_hover {
+                offsets.extend(uncommented_offsets(masked, &HOVER_SCALE_DECL, body, slice.start));
+            }
+            if state.has_infinite && !state.is_skeleton {
+                offsets.extend(uncommented_offsets(masked, &PULSE_ANIMATION_DECL, body, slice.start));
+            }
         }
-        offsets.extend(css_icon_nudge_offsets(masked, selector, body, body_offset));
+        offsets.extend(css_icon_nudge_offsets(masked, state.is_static_icon, state.is_out_of_flow, own_ranges));
     }
     offsets
 }
@@ -327,16 +405,22 @@ fn looping_pulse_class_offsets(masked: &MaskedText, skeletons: &SkeletonTags<'_>
 pub fn style_slop_in(masked: &MaskedText) -> Vec<usize> {
     let mut offsets = Vec::new();
     let transition_pattern = if masked.language == Language::TypeScript { &TIMED_TRANSITION_ALL } else { &CSS_TRANSITION_ALL };
-    for pattern in [&TAILWIND_TRANSITION_ALL, transition_pattern, &HOVER_SCALE_CLASS, &GRADIENT_TEXT, &TAILWIND_COLORED_SHADOW] {
+    for pattern in [&TAILWIND_TRANSITION_ALL, transition_pattern, &HOVER_SCALE_CLASS, &TAILWIND_COLORED_SHADOW] {
         for range in pattern.ranges_in(masked.text) {
             if !is_in_comment(masked, &range) {
                 offsets.push(range.start);
             }
         }
     }
+    let supports_headers = supports_header_ranges(masked);
+    for range in GRADIENT_TEXT.ranges_in(masked.text) {
+        if !is_in_comment(masked, &range) && !ranges_contain_offset(&supports_headers, range.start) {
+            offsets.push(range.start);
+        }
+    }
     let font_faces = font_face_ranges(masked);
     for range in HEAVY_WEIGHT.ranges_in(masked.text) {
-        if !is_in_comment(masked, &range) && !is_ignored_offset(&font_faces, range.start) {
+        if !is_in_comment(masked, &range) && !ranges_contain_offset(&font_faces, range.start) {
             offsets.push(range.start);
         }
     }
@@ -358,98 +442,4 @@ pub fn style_slop_in(masked: &MaskedText) -> Vec<usize> {
     offsets.sort_unstable();
     offsets.dedup();
     offsets
-}
-
-fn is_token_stylesheet(file: &WholeFile) -> bool {
-    let is_stylesheet = extension_of(file.path).is_some_and(|ext| STYLESHEET_EXTENSIONS.contains(&ext.as_str()));
-    if !is_stylesheet {
-        return false;
-    }
-    let lowered_name = file_name_of(file.path).to_ascii_lowercase();
-    TOKEN_PATH_WORDS.iter().any(|word| lowered_name.contains(word)) || CSS_CUSTOM_FONT_TOKEN.matches(file.text)
-}
-
-fn ignored_ranges(text: &str) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    for (needle, pattern) in [("```", &FENCED_CODE), ("/*", &CSS_COMMENT), ("<!--", &HTML_COMMENT), ("//", &LINE_COMMENT)] {
-        if text.contains(needle) {
-            ranges.extend(pattern.ranges_in(text));
-        }
-    }
-    merge_sorted_ranges(ranges)
-}
-
-fn is_ignored_offset(ranges: &[Range<usize>], offset: usize) -> bool {
-    let index = ranges.partition_point(|range| range.end <= offset);
-    ranges.get(index).is_some_and(|range| range.start <= offset)
-}
-
-fn extract_js_font_size(matched: &str) -> Option<String> {
-    let raw = matched.split_once(':')?.1.trim();
-    let stripped = raw.trim_matches(['"', '\'', '`']).trim().to_ascii_lowercase();
-    if stripped.is_empty() || matches!(stripped.as_str(), "inherit" | "initial" | "unset") {
-        return None;
-    }
-    if stripped.chars().all(|ch| ch.is_ascii_digit() || ch == '.') {
-        return Some(format!("{stripped}px"));
-    }
-    Some(stripped)
-}
-
-fn extract_shorthand_font_size(matched: &str) -> Option<String> {
-    let value = matched.split_once(':')?.1;
-    value.split_whitespace().find_map(|token| {
-        let size = token.split('/').next().unwrap_or(token).to_ascii_lowercase();
-        let is_size = ["px", "rem", "em", "pt", "%"].iter().any(|unit| size.ends_with(unit)) && size.chars().next().is_some_and(|ch| ch.is_ascii_digit());
-        is_size.then_some(size)
-    })
-}
-
-pub fn excess_font_sizes(file: &WholeFile) -> Vec<Report> {
-    if is_token_stylesheet(file) {
-        return Vec::new();
-    }
-    let has_candidate =
-        file.text.contains("text-") || file.text.contains("fontSize") || file.text.as_bytes().windows(5).any(|window| window.eq_ignore_ascii_case(b"font:") || window.eq_ignore_ascii_case(b"font-"));
-    if !has_candidate {
-        return Vec::new();
-    }
-    let ignored = ignored_ranges(file.text);
-    let mut distinct = HashSet::new();
-    for range in CSS_FONT_SIZE.ranges_in(file.text) {
-        if is_ignored_offset(&ignored, range.start) {
-            continue;
-        }
-        if let Some((_, raw)) = file.text[range].split_once(':') {
-            let value = raw.trim().to_ascii_lowercase();
-            if !value.is_empty() && !matches!(value.as_str(), "inherit" | "initial" | "unset") {
-                distinct.insert(value);
-            }
-        }
-    }
-    for range in JS_FONT_SIZE.ranges_in(file.text) {
-        if !is_ignored_offset(&ignored, range.start)
-            && let Some(value) = extract_js_font_size(&file.text[range])
-        {
-            distinct.insert(value);
-        }
-    }
-    for range in CSS_FONT_SHORTHAND.ranges_in(file.text) {
-        if !is_ignored_offset(&ignored, range.start)
-            && let Some(value) = extract_shorthand_font_size(&file.text[range])
-        {
-            distinct.insert(value);
-        }
-    }
-    for range in TAILWIND_FONT_SIZE.ranges_in(file.text) {
-        if !is_ignored_offset(&ignored, range.start) {
-            distinct.insert(file.text[range].to_ascii_lowercase());
-        }
-    }
-    let count = distinct.len();
-    let excess = count.saturating_sub(MAX_DISTINCT_FONT_SIZES);
-    if excess == 0 {
-        return Vec::new();
-    }
-    vec![Report { count: excess, shown: format!("the file uses {count} distinct font sizes, the limit is {MAX_DISTINCT_FONT_SIZES}") }]
 }
