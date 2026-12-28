@@ -113,9 +113,10 @@ function reviewPayload({ verdict, truncated, findings }, pull, degraded) {
   const bullets = unanchored.map((finding) => `- ${tagOf(finding)}${locationOf(finding)} ${finding.body.replaceAll("\n", "\n  ")}`);
   const closing = [inline.length > 0 && "See inline comments.", findings.length === 0 && "No findings."].filter(Boolean);
   const canApprove = APPROVING_VERDICTS.includes(verdict) && truncated === "none" && degraded === "none" && !pull.isOwn;
+  const findingsMarker = `<!-- team-review findings: ${findings.length} -->`;
   return {
     event: canApprove ? "APPROVE" : "COMMENT",
-    body: [`Verdict: ${verdict}`, ...bullets, ...closing, FOOTER].join("\n\n"),
+    body: [`Verdict: ${verdict}`, ...bullets, ...closing, FOOTER, findingsMarker].join("\n\n"),
     commit_id: pull.headSha,
     comments: inline.map((finding) => ({ path: finding.anchorPath, line: Number(finding.line), side: finding.side, body: `${tagOf(finding)}\n\n${finding.body}\n\n${FOOTER}` })),
   };

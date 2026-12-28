@@ -61,11 +61,13 @@ test("only a complete passing review of somebody else's current head approves", 
   const range = `${baseSha}..${headSha}`;
   const clean = draft(pull, reviewOf("APPROVE", range)).payload;
   assert.equal(clean.event, "APPROVE");
-  const [verdictLine, closingLine, footer] = clean.body.split("\n\n");
-  assert.deepEqual({ verdictLine, closingLine }, { verdictLine: "Verdict: APPROVE", closingLine: "No findings." });
+  const [verdictLine, closingLine, footer, findingsMarker] = clean.body.split("\n\n");
+  assert.deepEqual({ verdictLine, closingLine, findingsMarker }, { verdictLine: "Verdict: APPROVE", closingLine: "No findings.", findingsMarker: "<!-- team-review findings: 0 -->" });
   assert.match(footer, /Not written by a human<\/sub>$/);
   assert.equal(draft(resolve("author"), reviewOf("APPROVE", range)).payload.event, "COMMENT");
-  assert.equal(draft(pull, reviewOf("APPROVE", range), "boundary").payload.event, "COMMENT");
+  const degradedReview = draft(pull, reviewOf("APPROVE", range), "boundary").payload;
+  assert.equal(degradedReview.event, "COMMENT");
+  assert.match(degradedReview.body, /<!-- team-review findings: 0 -->$/);
   assert.equal(draft(pull, reviewOf("APPROVE", range, ["(none)"], "code")).payload.event, "COMMENT");
   assert.equal(draft(pull, reviewOf("REQUEST CHANGES", range)).payload.event, "COMMENT");
   assert.equal(draft(pull, reviewOf("FAILED", range)).status, 1);
@@ -82,6 +84,7 @@ test("a finding keeps its side, and one the diff cannot anchor stays in the revi
   assert.deepEqual(payload.comments.map(({ path: file, line, side }) => [file, line, side]), [["a.txt", 2, "LEFT"]]);
   assert.match(payload.comments[0].body, /^\*\*\[lane\] MEDIUM\*\*\n\nLine 2 \| is wrong\.\n\n<sub>/);
   assert.match(payload.body, /`a\.txt:40` Line 40 \| is wrong\.\n\n- .*Line general \| is wrong\.\n\nSee inline comments\./);
+  assert.match(payload.body, /<!-- team-review findings: 3 -->$/);
   const folder = path.dirname(pull.pullFile);
   fs.rmSync(path.join(folder, "finding-1.md"));
   fs.writeFileSync(path.join(folder, "finding-2.md"), "Is this row meant to go?\n");
