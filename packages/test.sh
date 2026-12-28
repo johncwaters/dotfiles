@@ -400,7 +400,7 @@ runInstall() {
     DOTFILES_APT_CONF_PATH="$sandbox/etc/apt/apt.conf.d" \
     DOTFILES_APT_KEYRINGS_PATH="$sandbox/etc/apt/keyrings" \
     DOTFILES_SYSTEM_NODE_PATH="$sandbox/usr/bin/node" \
-    DOTFILES_SYSTEMD_RUNTIME_PATH="$sandbox/run/systemd/system" DOTFILES_ETC_PATH="$sandbox/etc" \
+    DOTFILES_SYSTEMD_RUNTIME_PATH="$sandbox/run/systemd/system" DOTFILES_ETC_PATH="$sandbox/etc" DOTFILES_CRON_SPOOL_PATH="$sandbox/var/spool/cron" \
     DOTFILES_PROFILE="${1:-personal}" \
     DOTFILES_TEST_BASH_COMPLETION_PATH="$stubBin/bash_completion" \
     NO_COLOR=1 \

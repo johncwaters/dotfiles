@@ -161,6 +161,118 @@ runInstall > /dev/null || true
 withdrawCommand rm
 check "an account with no crontab and no cron job reaching NodeSource node lets it go" retiredAfterListingCrontab
 
+mkdir -p "$sandbox/etc/cron.hourly" "$sandbox/etc/cron.daily" "$sandbox/var/spool/cron/crontabs" "$sandbox/var/spool/cron/atjobs"
+printf 'SHELL=/bin/sh\nPATH=%s\n1 5 report node /opt/report.js\n' "$pinnedServiceDirectory" > "$sandbox/etc/anacrontab"
+printf '#!/bin/sh\nPATH=%s\ncd /srv/app\nexport PATH="$(pwd)/node_modules/.bin:$PATH"\nnode scripts/cleanup.js\n' "$pinnedServiceDirectory" > "$sandbox/etc/cron.hourly/build"
+printf '#!/bin/sh\nPATH=%s:$PATH\nRUNNER=node\ncd /opt\n"$RUNNER" sync.js\n' "$pinnedServiceDirectory" > "$sandbox/etc/cron.hourly/sync"
+printf '#!%s\n' "$sandbox/usr/bin/node" > "$sandbox/etc/cron.daily/report"
+printf '#!/usr/bin/python3\n%s clean.js\n' "$sandbox/usr/bin/node" > "$sandbox/etc/cron.daily/clean"
+chmod +x "$sandbox/etc/cron.hourly/build" "$sandbox/etc/cron.hourly/sync" "$sandbox/etc/cron.daily/report" "$sandbox/etc/cron.daily/clean"
+printf '*/5 * * * * %s /srv/app.js\n' "$sandbox/usr/bin/node" > "$sandbox/var/spool/cron/crontabs/app"
+printf '*/5 * * * * %s /srv/mine.js\n' "$sandbox/usr/bin/node" > "$sandbox/var/spool/cron/crontabs/$(id -un)"
+printf '*/5 * * * * %s /srv/queued.js\n' "$sandbox/usr/bin/node" > "$sandbox/var/spool/cron/atjobs/a00001"
+linkCoreUtilities --into "$stubBin" find
+: > "$commandLog"
+jobSourcesOutput="$(runInstall)" || true
+check "jobs in anacrontab, the periodic cron folders and other accounts' crontabs keep NodeSource node" logLacks 'remove -y nodejs'
+check "the converge names the other account's crontab line, the anacrontab job and the periodic scripts that run node, and no script whose shell is not sh" \
+  outputMatches "$jobSourcesOutput" "system node.*kept.*: crontab of app line 1, $sandbox/etc/anacrontab line 3, $sandbox/etc/cron\\.hourly/build line 5, $sandbox/etc/cron\\.hourly/sync line 5, $sandbox/etc/cron\\.daily/report\$"
+check "the converge reads its own account's table once, through crontab -l" outputLacks "$jobSourcesOutput" "crontab of $(id -un)"
+check "the converge reads no queued at job as a crontab" outputLacks "$jobSourcesOutput" "crontab of a00001"
+check "other accounts' crontabs are read with one privileged find from the spool folder itself" \
+  test "$(grep -c "^sudo -n $stubBin/find $sandbox/var/spool/cron -mindepth " "$commandLog")" -eq 1
+check "the privileged spool read names the awk it runs by absolute path" \
+  grep -q -- "^sudo -n $stubBin/find $sandbox/var/spool/cron .* -exec /" "$commandLog"
+
+rm -f -- "$sandbox/etc/anacrontab" "$sandbox/etc/cron.hourly/build" "$sandbox/etc/cron.hourly/sync" "$sandbox/etc/cron.daily/report" "$sandbox/etc/cron.daily/clean"
+mkdir -p "$sandbox/other-home/bin"
+printf '#!%s\n' "$sandbox/usr/bin/node" > "$sandbox/other-home/bin/sync.js"
+chmod +x "$sandbox/other-home/bin/sync.js"
+chmod 000 "$sandbox/other-home"
+printf '*/5 * * * * %s\n' "$sandbox/other-home/bin/sync.js" > "$sandbox/var/spool/cron/crontabs/app"
+writeStub readlink <<'STUB'
+#!/usr/bin/env bash
+case "${@: -1}" in
+  "$HOME"/other-home/*) printf 'readlink %s\n' "$*" >> "$DOTFILES_TEST_LOG"; printf '%s\n' "${@: -1}"; exit 0 ;;
+esac
+exec "$DOTFILES_TEST_CORE_BIN/readlink" "$@"
+STUB
+writeStub head <<'STUB'
+#!/usr/bin/env bash
+case "${@: -1}" in
+  "$HOME"/other-home/*) [[ "$1" == -c ]] && printf '#!' && exit 0; printf '#!%s\n' "$HOME/usr/bin/node"; exit 0 ;;
+esac
+exec "$DOTFILES_TEST_CORE_BIN/head" "$@"
+STUB
+provideCommand readlink
+provideCommand head
+: > "$commandLog"
+rootReadOutput="$(runInstall)" || true
+check "a job whose program sits behind a folder the converge cannot search is looked up through sudo" \
+  logHas "readlink -f -- $sandbox/other-home/bin/sync.js"
+check "the converge names a job whose program only root can read when that program runs node" \
+  outputMatches "$rootReadOutput" 'system node.*kept.*: crontab of app line 1$'
+linkCoreUtilities --into "$stubBin" readlink head
+: > "$commandLog"
+hiddenProgramOutput="$(runInstall)" || true
+withdrawCommand readlink
+withdrawCommand head
+chmod 755 "$sandbox/other-home"
+rm -rf -- "${sandbox:?}/other-home"
+check "a job whose program sits behind a folder the converge cannot search keeps NodeSource node" logLacks 'remove -y nodejs'
+check "the converge says it could not read what reaches node when a job's program sits behind a folder it cannot search" \
+  outputMatches "$hiddenProgramOutput" 'system node.*kept, could not read which services or cron jobs reach it'
+
+writeStub sudo <<'STUB'
+#!/usr/bin/env bash
+printf 'sudo %s\n' "$*" >> "$DOTFILES_TEST_LOG"
+exit 1
+STUB
+provideCommand sudo
+: > "$commandLog"
+passwordSudoOutput="$(runInstall)" || true
+writeContainedSudoStub
+check "a converge whose sudo needs a password never tries the privileged spool read" logLacks "find $sandbox/var/spool/cron"
+check "a converge whose sudo needs a password says to run sudo -v before other accounts' crontabs can be read" \
+  outputMatches "$passwordSudoOutput" 'sudo needs a password, run sudo -v first'
+check "a converge whose sudo needs a password keeps NodeSource node because apt-get cannot retire it" \
+  outputMatches "$passwordSudoOutput" 'NodeSource node.*apt-get needs root or sudo to retire it'
+
+withdrawCommand find
+: > "$commandLog"
+unreadableSpoolOutput="$(runInstall)" || true
+rm -rf -- "${sandbox:?}/var/spool"
+check "other accounts' crontabs the converge cannot read keep NodeSource node" logLacks 'remove -y nodejs'
+check "the converge says it could not read what reaches node when other accounts' crontabs cannot be read" \
+  outputMatches "$unreadableSpoolOutput" 'system node.*kept, could not read which services or cron jobs reach it'
+
+mkdir -p "$sandbox/etc/xdg/autostart" "$sandbox/.config/autostart"
+printf '[Desktop Entry]\nName=Watch\nExec=%s watch.js %%u\n' "$sandbox/usr/bin/node" > "$sandbox/etc/xdg/autostart/watch.desktop"
+printf '[Desktop Entry]\nExec=/usr/bin/true\n\n[Desktop Action Run]\nExec=%s other.js\n' "$sandbox/usr/bin/node" > "$sandbox/.config/autostart/tray.desktop"
+: > "$commandLog"
+autostartOutput="$(runInstall)" || true
+check "an autostart entry that runs node keeps NodeSource node" logLacks 'remove -y nodejs'
+check "the converge names the autostart entry that runs node, and no action outside its Desktop Entry" \
+  outputMatches "$autostartOutput" 'system node.*kept.*: watch\.desktop$'
+printf '[Desktop Entry]\nHidden=true\n' > "$sandbox/.config/autostart/watch.desktop"
+linkCoreUtilities --into "$stubBin" rm
+: > "$commandLog"
+runInstall > /dev/null || true
+withdrawCommand rm
+rm -rf -- "${sandbox:?}/etc/xdg" "${sandbox:?}/.config/autostart"
+check "an account's hidden autostart entry lets node go although the system entry it hides runs node" logHas 'remove -y nodejs'
+
+mkdir -p "$sandbox/.config/autostart"
+printf '[Desktop Entry]\nExec=%s watch.js\n' "$sandbox/usr/bin/node" > "$sandbox/.config/autostart/watch.desktop"
+chmod 000 "$sandbox/.config/autostart"
+: > "$commandLog"
+unlistableAutostartOutput="$(runInstall)" || true
+chmod 755 "$sandbox/.config/autostart"
+rm -rf -- "${sandbox:?}/.config/autostart"
+check "an autostart folder the converge cannot list keeps NodeSource node" logLacks 'remove -y nodejs'
+check "the converge says it could not read what reaches node when an autostart folder cannot be listed" \
+  outputMatches "$unlistableAutostartOutput" 'system node.*kept, could not read which services or cron jobs reach it'
+
 printf '0 4 * * * root %s /opt/nightly.js\n' "$sandbox/usr/bin/node" > "$sandbox/etc/cron.d/nightly"
 chmod 300 "$sandbox/etc/cron.d"
 : > "$commandLog"
@@ -221,8 +333,7 @@ check "an account user unit while no user manager runs keeps NodeSource node" lo
 check "the converge says it could not read what reaches node while an account user unit exists" \
   outputMatches "$userUnitOutput" 'system node.*kept, could not read which services or cron jobs reach it'
 
-for heldFile in pipewire.service.d/10-path.conf service.d/10-path.conf default.target.wants/app.service \
-  ../../autostart/watcher.desktop; do
+for heldFile in pipewire.service.d/10-path.conf service.d/10-path.conf default.target.wants/app.service; do
   mkdir -p "$userUnitDirectory/${heldFile%/*}"
   : > "$userUnitDirectory/$heldFile"
   : > "$commandLog"
@@ -231,6 +342,15 @@ for heldFile in pipewire.service.d/10-path.conf service.d/10-path.conf default.t
   check "an account's $heldFile under its user unit folder keeps NodeSource node while no user manager runs" \
     logLacks 'remove -y nodejs'
 done
+
+mkdir -p "$sandbox/.config/autostart"
+printf '[Desktop Entry]\nExec=/usr/bin/true\n' > "$sandbox/.config/autostart/watcher.desktop"
+linkCoreUtilities --into "$stubBin" rm
+: > "$commandLog"
+runInstall > /dev/null || true
+withdrawCommand rm
+rm -rf -- "${sandbox:?}/.config/autostart"
+check "an autostart entry that runs no node lets NodeSource node go while no user manager runs" logHas 'remove -y nodejs'
 
 mkdir -p "$sandbox/run/user/$(id -u)"
 : > "$commandLog"
@@ -261,20 +381,25 @@ writeLaunchAgent() {
     printf '\t</array>\n</dict>\n</plist>\n'
   } > "$sandbox/Library/LaunchAgents/$1"
 }
-mkdir -p "$sandbox/Library/LaunchAgents"
+runDarwinInstall() {
+  runInStubbedSandbox "$sandbox" TMPDIR="$sandboxTemp" DOTFILES_PLATFORM=darwin \
+    DOTFILES_ETC_PATH="$sandbox/etc" DOTFILES_LIBRARY_PATH="$sandbox/system-library" \
+    PATH="$sandbox/.local/share/mise/shims:$stubBin:$coreBin" \
+    DOTFILES_PROFILE=work DOTFILES_TEST_HOMEBREW_PREFIX="$darwinHomebrewPrefix" \
+    DOTFILES_TEST_APPLICATIONS_DIRECTORY="$darwinApplicationsDirectory" \
+    DOTFILES_TEST_BASH_COMPLETION_PATH="$stubBin/bash_completion" NO_COLOR=1 \
+    bash "$topicDir/install.sh"
+}
+mkdir -p "$sandbox/Library/LaunchAgents" "$sandbox/system-library/LaunchDaemons"
 cp "$stubState/available/node" "$darwinHomebrewPrefix/bin/node"
 writeLaunchAgent pinned.agent.plist "$darwinHomebrewPrefix/bin" /usr/bin/true
 writeLaunchAgent env.agent.plist "" /usr/bin/env "$darwinHomebrewPrefix/bin/node" watcher.js
 writeLaunchAgent script.agent.plist "" /bin/sh -c "$(printf 'cd /tmp\n%s watcher.js' "$darwinHomebrewPrefix/bin/node")"
+writeLaunchAgent daemon.plist "" "$darwinHomebrewPrefix/bin/node" daemon.js
+mv "$sandbox/Library/LaunchAgents/daemon.plist" "$sandbox/system-library/LaunchDaemons/daemon.plist"
 : > "$stubState/formula-installed/node"
 : > "$commandLog"
-darwinStrandedOutput="$(runInStubbedSandbox "$sandbox" TMPDIR="$sandboxTemp" DOTFILES_PLATFORM=darwin \
-  DOTFILES_ETC_PATH="$sandbox/etc" \
-  PATH="$sandbox/.local/share/mise/shims:$stubBin:$coreBin" \
-  DOTFILES_PROFILE=work DOTFILES_TEST_HOMEBREW_PREFIX="$darwinHomebrewPrefix" \
-  DOTFILES_TEST_APPLICATIONS_DIRECTORY="$darwinApplicationsDirectory" \
-  DOTFILES_TEST_BASH_COMPLETION_PATH="$stubBin/bash_completion" NO_COLOR=1 \
-  bash "$topicDir/install.sh")" || true
+darwinStrandedOutput="$(runDarwinInstall)" || true
 check "darwin keeps Homebrew node while a LaunchAgent's own PATH reaches it first" logLacks 'brew uninstall node'
 check "darwin names the LaunchAgent that still needs Homebrew node" \
   outputMatches "$darwinStrandedOutput" 'system node.*kept.*pinned\.agent\.plist'
@@ -282,5 +407,12 @@ check "darwin names the LaunchAgent that runs Homebrew node as an argument of en
   outputMatches "$darwinStrandedOutput" 'system node.*kept.*env\.agent\.plist'
 check "darwin names the LaunchAgent whose multi-line shell script runs Homebrew node" \
   outputMatches "$darwinStrandedOutput" 'system node.*kept.*script\.agent\.plist'
+check "darwin names the LaunchDaemon in /Library that runs Homebrew node" \
+  outputMatches "$darwinStrandedOutput" 'system node.*kept.*daemon\.plist'
+chmod 000 "$sandbox/system-library/LaunchDaemons/daemon.plist"
+: > "$commandLog"
+unreadablePlistOutput="$(runDarwinInstall)" || true
+check "darwin says it could not read what reaches node when a launchd plist is unreadable" \
+  outputMatches "$unreadablePlistOutput" 'system node.*kept, could not read which services or cron jobs reach it'
 withdrawCommand plutil
-rm -rf "$sandbox/Library/LaunchAgents"
+rm -rf "$sandbox/Library/LaunchAgents" "$sandbox/system-library"

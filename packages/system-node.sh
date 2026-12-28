@@ -1,3 +1,6 @@
+# shellcheck source=./system-node-cron.sh
+source "$dotfilesRepo/packages/system-node-cron.sh"
+
 miseNodeServesThisPath() {
   local miseNodeShim="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims/node"
   [[ "$inheritedNodePath" == "$miseNodeShim" ]] && (cd -- "$HOME" && "$miseNodeShim" -v) >/dev/null 2>&1
@@ -44,11 +47,11 @@ retireNodeSourceNode() {
   [[ "$nodejsPackage" == "install ok installed"*nodesource* ]] || nodejsPackage=""
   mapfile -t leftoverFiles < <(nodeSourceAptFiles)
   [[ -n "$nodejsPackage" || ${#leftoverFiles[@]} -gt 0 ]] || return 0
-  if [[ -n "$nodejsPackage" ]] && ! systemNodeStrandsNoService "$(sandboxRedirectedPath "${DOTFILES_SYSTEM_NODE_PATH:-}" /usr/bin/node)"; then
-    return 0
-  fi
   if ! canInstallSystemPackages; then
     noteWarned "NodeSource node" "apt-get needs root or sudo to retire it"
+    return 0
+  fi
+  if [[ -n "$nodejsPackage" ]] && ! systemNodeStrandsNoService "$(sandboxRedirectedPath "${DOTFILES_SYSTEM_NODE_PATH:-}" /usr/bin/node)"; then
     return 0
   fi
   removalLog="$(mktemp "${TMPDIR:-/tmp}/dotfiles-nodesource-removal.XXXXXX")"
@@ -163,10 +166,20 @@ systemdServicePaths() {
 }
 
 launchAgentPaths() {
+  local launchFolder
   local plistPath
+  local plistPaths=()
   command -v plutil >/dev/null 2>&1 || return 0
-  for plistPath in "$HOME"/Library/LaunchAgents/*.plist; do
-    [[ -f "$plistPath" ]] || continue
+  for launchFolder in "$@"; do
+    [[ ! -e "$launchFolder" ]] || [[ -r "$launchFolder" && -x "$launchFolder" ]] || return 1
+    for plistPath in "$launchFolder"/*.plist; do
+      [[ -f "$plistPath" ]] || continue
+      [[ -r "$plistPath" ]] || return 1
+      plistPaths+=("$plistPath")
+    done
+  done
+  ((${#plistPaths[@]} > 0)) || return 0
+  for plistPath in "${plistPaths[@]}"; do
     printf '\037plist %s\n' "${plistPath##*/}"
     plutil -convert xml1 -o - "$plistPath" 2>/dev/null || true
   done | awk "$commandWordsAwk"'
@@ -188,125 +201,6 @@ launchAgentPaths() {
     END { flush() }'
 }
 
-cronTableRecords() {
-  awk -v table="$1" -v tableKind="$2" -v tableHome="$3" -v passwdPath="$4" "$commandWordsAwk"'
-    function withVariables(text,    expanded, token, name) {
-      expanded = ""
-      while (match(text, /\$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)/)) {
-        token = substr(text, RSTART, RLENGTH)
-        name = token
-        gsub(/[${}]/, "", name)
-        if (name in tableVariables) token = tableVariables[name]
-        if (name == "HOME" && jobHome != "") token = jobHome
-        if (name == "PATH") token = jobPath
-        expanded = expanded substr(text, 1, RSTART - 1) token
-        text = substr(text, RSTART + RLENGTH)
-      }
-      return expanded text
-    }
-    function withHome(text,    expanded, matched, tildeAt) {
-      if (jobHome == "") return text
-      expanded = ""
-      while (match(text, /(^|[ \t=:])~(\/|[ \t]|$)/)) {
-        matched = substr(text, RSTART, RLENGTH)
-        tildeAt = index(matched, "~")
-        expanded = expanded substr(text, 1, RSTART - 1) substr(matched, 1, tildeAt - 1) jobHome substr(matched, tildeAt + 1)
-        text = substr(text, RSTART + RLENGTH)
-      }
-      return expanded text
-    }
-    function printCommands(jobName, commandText,    commands, commandCount, commandIndex, command, commandPath, name, value, isExport, words, wordList, workingFolder, target) {
-      workingFolder = jobHome
-      commandCount = split(commandText, commands, /[;&|()`]+/)
-      for (commandIndex = 1; commandIndex <= commandCount; commandIndex++) {
-        command = withHome(withVariables(commands[commandIndex]))
-        commandPath = ""
-        isExport = sub(/^[ \t]*export[ \t]+/, "", command)
-        while (match(command, /^[ \t]*[A-Za-z_][A-Za-z0-9_]*=/)) {
-          name = substr(command, RSTART, RLENGTH)
-          gsub(/[ \t=]/, "", name)
-          command = substr(command, RSTART + RLENGTH)
-          match(command, /^("[^"]*"?|\047[^\047]*\047?|[^ \t]*)/)
-          value = substr(command, RSTART, RLENGTH)
-          command = substr(command, RSTART + RLENGTH)
-          gsub(/["\047]/, "", value)
-          if (name == "PATH") commandPath = value
-        }
-        if (isExport || command ~ /^[ \t]*$/) {
-          if (commandPath != "") jobPath = commandPath
-          continue
-        }
-        words = withWords("", command, workingFolder)
-        split(words, wordList, "\036")
-        if (wordList[1] == "cd") {
-          target = wordList[2] == "" ? jobHome : wordList[2]
-          if (target !~ /^\// && workingFolder != "") target = workingFolder "/" target
-          workingFolder = target ~ /^\// ? target : ""
-          continue
-        }
-        printf "%s\037\037%s\037%s\n", jobName, (commandPath == "" ? jobPath : commandPath), words
-      }
-    }
-    BEGIN {
-      while (passwdPath != "" && (getline account < passwdPath) > 0) {
-        split(account, accountFields, ":")
-        homeOf[accountFields[1]] = accountFields[6]
-      }
-      cronPath = "/usr/bin:/bin"
-    }
-    /^[ \t]*(#|$)/ { next }
-    match($0, /^[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*=/) {
-      name = substr($0, RSTART, RLENGTH)
-      gsub(/[ \t=]/, "", name)
-      value = substr($0, RSTART + RLENGTH)
-      sub(/^[ \t]+/, "", value)
-      sub(/[ \t]+$/, "", value)
-      if (value ~ /^".*"$/ || value ~ /^\047.*\047$/) value = substr(value, 2, length(value) - 2)
-      tableVariables[name] = value
-      if (name == "PATH") cronPath = value
-      if (name != "PATH") printf "%s line %d\037\037%s\037%s\n", table, NR, cronPath, withWords("", value)
-      next
-    }
-    {
-      commandText = $0
-      fieldCount = ($0 ~ /^[ \t]*@/ ? 1 : 5) + (tableKind == "system")
-      for (fieldIndex = 1; fieldIndex <= fieldCount; fieldIndex++) {
-        match(commandText, /^[ \t]*[^ \t]*/)
-        account = substr(commandText, RSTART, RLENGTH)
-        commandText = substr(commandText, RSTART + RLENGTH)
-      }
-      gsub(/[ \t]/, "", account)
-      jobHome = tableKind == "system" ? homeOf[account] : tableHome
-      if ("HOME" in tableVariables) jobHome = tableVariables["HOME"]
-      jobPath = cronPath
-      printCommands(table " line " NR, commandText)
-    }' "${@:5}"
-}
-
-accountCronRecords() {
-  local accountTable
-  command -v crontab >/dev/null 2>&1 || return 0
-  if ! accountTable="$(crontab -l 2>&1)"; then
-    [[ "$accountTable" == *"no crontab for "* ]]
-    return
-  fi
-  cronTableRecords crontab account "$HOME" "" <<< "$accountTable" || return 1
-}
-
-cronJobPaths() {
-  local cronDirectory
-  local tablePath
-  accountCronRecords || return 1
-  cronDirectory="$(sandboxRedirectedPath "${DOTFILES_ETC_PATH:-}" /etc)"
-  [[ ! -e "$cronDirectory/cron.d" ]] || [[ -r "$cronDirectory/cron.d" && -x "$cronDirectory/cron.d" ]] || return 1
-  for tablePath in "$cronDirectory/crontab" "$cronDirectory"/cron.d/*; do
-    [[ -f "$tablePath" ]] || continue
-    [[ -r "$tablePath" ]] || return 1
-    cronTableRecords "$tablePath" system "" "$cronDirectory/passwd" "$tablePath" || return 1
-  done
-  return 0
-}
-
 folderMayHold() {
   local folder="$1"
   local pattern
@@ -323,7 +217,6 @@ userScopeHoldsNoServices() {
   local runtimeRoot
   local unitDirectories
   local unitDirectory
-  local autostartFolder
   runtimeRoot="$(dirname -- "$(dirname -- "$(sandboxRedirectedPath "${DOTFILES_SYSTEMD_RUNTIME_PATH:-}" /run/systemd/system)")")"
   [[ -e "$runtimeRoot/user/$(id -u)" ]] && return 1
   unitDirectories="$(systemd-analyze --user unit-paths 2>/dev/null)" || return 1
@@ -334,22 +227,60 @@ userScopeHoldsNoServices() {
     folderMayHold "$unitDirectory" '*.service' '*service.d' '*.wants/*.service' '*.requires/*.service' '*.upholds/*.service' &&
       return 1
   done <<< "$unitDirectories"
-  for autostartFolder in "$HOME/.config/autostart" "${XDG_CONFIG_HOME:-$HOME/.config}/autostart"; do
-    folderMayHold "$autostartFolder" '*.desktop' && return 1
-  done
   return 0
 }
 
+autostartRecords() {
+  local entryFolder
+  local entryPath
+  local entryPaths=()
+  for entryFolder in "$HOME/.config/autostart" "${XDG_CONFIG_HOME:-$HOME/.config}/autostart" \
+    "$(sandboxRedirectedPath "${DOTFILES_ETC_PATH:-}" /etc)/xdg/autostart"; do
+    [[ ! -e "$entryFolder" ]] || [[ -r "$entryFolder" && -x "$entryFolder" ]] || return 1
+    for entryPath in "$entryFolder"/*.desktop; do
+      [[ -f "$entryPath" ]] || continue
+      [[ -r "$entryPath" ]] || return 1
+      entryPaths+=("$entryPath")
+    done
+  done
+  ((${#entryPaths[@]} > 0)) || return 0
+  awk "$commandWordsAwk"'
+    function flush() {
+      if (entryName == "" || entryName in seen) return
+      seen[entryName] = 1
+      if (!isHidden && entryWords != "") printf "%s\037\037%s\037%s\n", entryName, "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", entryWords
+    }
+    FNR == 1 { flush(); entryName = FILENAME; sub(/.*\//, "", entryName); entryWords = ""; isHidden = 0; group = "" }
+    { sub(/[ \t\r]+$/, "") }
+    /^[ \t]*\[/ { group = $0; sub(/^[ \t]+/, "", group); next }
+    group != "[Desktop Entry]" { next }
+    /^Exec[ \t]*=/ { sub(/^Exec[ \t]*=[ \t]*/, ""); entryWords = withWords("", $0) }
+    /^Hidden[ \t]*=[ \t]*true$/ { isHidden = 1 }
+    END { flush() }' "${entryPaths[@]}"
+}
+
 pinnedServicePaths() {
+  local libraryFolder
   cronJobPaths || return 1
   if isDarwin; then
-    launchAgentPaths
-    return 0
+    libraryFolder="$(sandboxRedirectedPath "${DOTFILES_LIBRARY_PATH:-}" /Library)"
+    launchAgentPaths "$HOME/Library/LaunchAgents" "$libraryFolder/LaunchAgents" "$libraryFolder/LaunchDaemons"
+    return
   fi
+  autostartRecords || return 1
   command -v systemctl >/dev/null 2>&1 || return 0
   [[ -d "$(sandboxRedirectedPath "${DOTFILES_SYSTEMD_RUNTIME_PATH:-}" /run/systemd/system)" ]] || return 0
   systemdServicePaths || return 1
   systemdServicePaths --user || userScopeHoldsNoServices
+}
+
+isBehindUnsearchableFolder() {
+  local ancestor="$1"
+  until [[ -e "$ancestor" ]]; do
+    ancestor="${ancestor%/*}"
+    ancestor="${ancestor:-/}"
+  done
+  [[ "$ancestor" != "$1" && ! -x "$ancestor" ]]
 }
 
 findOnPath() {
@@ -359,8 +290,9 @@ findOnPath() {
   local directories=()
   printf -v "$1" '%s' ""
   if [[ "$word" == /* ]]; then
-    [[ -f "$word" ]] && [[ -x "$word" || ! -r "$word" ]] || return 1
     printf -v "$1" '%s' "$word"
+    isBehindUnsearchableFolder "$word" && return 0
+    [[ -f "$word" ]] && [[ -x "$word" || ! -r "$word" ]] || return 1
     return 0
   fi
   [[ -n "$word" && "$word" != */* ]] || return 1
@@ -373,21 +305,42 @@ findOnPath() {
   return 1
 }
 
+readInterpreterLine() {
+  local programPath="$2"
+  local scriptMarker=""
+  local firstLine=""
+  printf -v "$1" '%s' ""
+  if [[ -r "$programPath" ]]; then
+    read -r -n 2 scriptMarker < "$programPath" || true
+    [[ "$scriptMarker" == '#!' ]] || return 0
+    read -r firstLine < "$programPath" || true
+    printf -v "$1" '%s' "$firstLine"
+    return 0
+  fi
+  scriptMarker="$(runPackageManagerCommand head -c 2 -- "$programPath" 2>/dev/null)" || return 1
+  [[ "$scriptMarker" == '#!' ]] || return 0
+  firstLine="$(runPackageManagerCommand head -n 1 -- "$programPath" 2>/dev/null)" || return 1
+  printf -v "$1" '%s' "$firstLine"
+}
+
 wordRunsRetiredNode() {
   local retiredNode="$1"
   local searchPath="$2"
   local wordPath
+  local resolvedPath
   local interpreterPath
-  local scriptMarker=""
   local interpreterLine=""
   local interpreterWords=()
   local interpreterWord
   findOnPath wordPath "$searchPath" "$3" || return 1
   [[ "$wordPath" -ef "$retiredNode" ]] && return 0
-  [[ -r "$wordPath" ]] || return 2
-  read -r -n 2 scriptMarker < "$wordPath" || true
-  [[ "$scriptMarker" == '#!' ]] || return 1
-  read -r interpreterLine < "$wordPath" || true
+  if [[ ! -r "$wordPath" ]]; then
+    isDarwin && return 2
+    resolvedPath="$(runPackageManagerCommand readlink -f -- "$wordPath" 2>/dev/null)" || return 2
+    [[ "$resolvedPath" -ef "$retiredNode" ]] && return 0
+  fi
+  readInterpreterLine interpreterLine "$wordPath" || return 2
+  [[ -n "$interpreterLine" ]] || return 1
   read -r -a interpreterWords <<< "${interpreterLine#\#!}"
   ((${#interpreterWords[@]} > 0)) || return 1
   [[ "${interpreterWords[0]}" -ef "$retiredNode" ]] && return 0
