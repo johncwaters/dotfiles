@@ -410,3 +410,69 @@ test("CLI agy edge cases: step_index correlation across missing steps and ERROR_
   equal(codexDigest.promptCount, 1);
   deepEqual(codexDigest.incidents.map((incident) => [incident.kind, incident.line]), [["tool-error", 4]]);
 });
+
+test("CLI discovers Codex rollouts by session id and --since, extracts gitBranch and slowCommands, excludes subagent rollouts, and isolates --codex-dir", (context) => {
+  const codexDir = mkdtempSync(join(tmpdir(), "retro-codex-dir-"));
+  context.after(() => rmSync(codexDir, { recursive: true, force: true }));
+  const dayDir = join(codexDir, "2026", "12", "27");
+  mkdirSync(dayDir, { recursive: true });
+  const writeRollout = (filename: string, lines: object[], modifiedAt: string) => {
+    const filePath = join(dayDir, filename);
+    writeFileSync(filePath, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+    utimesSync(filePath, new Date(modifiedAt), new Date(modifiedAt));
+    return filePath;
+  };
+  const topCliId = "01a2ba1f-4740-7ae1-ab25-7af5e048819a";
+  const topCliPath = writeRollout(`rollout-2026-12-27T17-49-01-${topCliId}.jsonl`, [
+    {
+      timestamp: "2026-12-27T17:49:01.000Z",
+      type: "session_meta",
+      payload: { id: topCliId, cwd: "/repo/work", source: "cli", git: { branch: "feat/codex-retro" } },
+    },
+    { timestamp: "2026-12-27T17:49:02.000Z", type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Run the suite" }] } },
+    { timestamp: "2026-12-27T17:49:05.000Z", type: "response_item", payload: { type: "function_call", name: "exec_command", call_id: "slow-1", arguments: JSON.stringify({ cmd: "npm test" }) } },
+    { timestamp: "2026-12-27T17:49:30.000Z", type: "response_item", payload: { type: "function_call_output", call_id: "slow-1", output: "ok" } },
+    { timestamp: "2026-12-27T17:49:31.000Z", type: "response_item", payload: { type: "custom_tool_call", name: "exec", call_id: "multi-1", input: 'await tools.exec_command({ cmd: "npm run a" }); await tools.exec_command({ cmd: "npm run b" });' } },
+    { timestamp: "2026-12-27T17:50:00.000Z", type: "response_item", payload: { type: "custom_tool_call_output", call_id: "multi-1", output: "ok" } },
+  ], "2026-12-27T17:50:00Z");
+
+  const topExecId = "01a2b846-99a6-7501-b7f2-73395256d067";
+  const topExecPath = writeRollout(`rollout-2026-12-27T09-12-45-${topExecId}.jsonl`, [
+    { timestamp: "2026-12-27T09:12:45.000Z", type: "session_meta", payload: { id: topExecId, cwd: "/repo/work", source: "exec" } },
+    { timestamp: "2026-12-27T09:12:46.000Z", type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Headless run" }] } },
+  ], "2026-12-27T09:15:00Z");
+
+  writeRollout("rollout-2026-12-27T18-06-45-01a2ba2f-8238-7982-abeb-6dffcf3b1464.jsonl", [
+    {
+      timestamp: "2026-12-27T18:06:45.000Z",
+      type: "session_meta",
+      payload: {
+        id: "01a2ba2f-8238-7982-abeb-6dffcf3b1464",
+        parent_thread_id: topCliId,
+        cwd: "/repo/work",
+        source: { subagent: { thread_spawn: { parent_thread_id: topCliId, depth: 1 } } },
+      },
+    },
+    { timestamp: "2026-12-27T18:06:46.000Z", type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Subagent task" }] } },
+  ], "2026-12-27T18:07:00Z");
+
+  writeRollout("rollout-2026-11-01T10-00-00-01a10000-0000-7000-8000-000000000001.jsonl", [
+    { timestamp: "2026-11-01T10:00:00.000Z", type: "session_meta", payload: { id: "01a10000-0000-7000-8000-000000000001", cwd: "/repo/work", source: "cli" } },
+  ], "2026-11-01T10:00:00Z");
+
+  const byId = spawnSync(process.execPath, [scriptPath, topCliId, "--no-git", "--codex-dir", codexDir], { encoding: "utf8", timeout: 5000 });
+  equal(byId.status, 0, byId.stderr);
+  const byIdDigest = JSON.parse(byId.stdout) as SessionDigest;
+  equal(byIdDigest.sessionId, topCliId);
+  equal(byIdDigest.transcriptPath, topCliPath);
+  equal(byIdDigest.gitBranch, "feat/codex-retro");
+  deepEqual(byIdDigest.slowCommands, [{ line: 4, command: "npm test", durationMs: 25000 }]);
+
+  const sinceRun = spawnSync(process.execPath, [scriptPath, "--since", "2026-12-01", "--no-git", "--codex-dir", codexDir], { encoding: "utf8", timeout: 5000 });
+  equal(sinceRun.status, 0, sinceRun.stderr);
+  const sinceDigests = JSON.parse(sinceRun.stdout) as SessionDigest[];
+  deepEqual(sinceDigests.map((digest) => [digest.sessionId, digest.transcriptPath]), [
+    [topExecId, topExecPath],
+    [topCliId, topCliPath],
+  ]);
+});

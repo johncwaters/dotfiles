@@ -1,19 +1,24 @@
-import { defaultAgyBrainDir, defaultProjectsDir, digestTranscript, findTranscript, listTranscriptsSince } from "./lib/digest.ts";
+import { defaultAgyBrainDir, defaultCodexSessionsDir, defaultProjectsDir, digestTranscript, findTranscript, listTranscriptsSince } from "./lib/digest.ts";
 
-type DigestArguments = { target?: string; since?: string; projectsDir: string; agyDir: string; includeGit: boolean };
-type ParsedArguments = { target?: string; since?: string; projectsDir?: string; agyDir?: string; includeGit: boolean };
+type DigestArguments = { target?: string; since?: string; projectsDir: string; agyDir: string; codexDir: string; includeGit: boolean };
+type ParsedArguments = { target?: string; since?: string; projectsDir?: string; agyDir?: string; codexDir?: string; includeGit: boolean };
 
-const VALUE_OPTION_KEYS: Record<string, "since" | "projectsDir" | "agyDir"> = {
+const VALUE_OPTION_KEYS: Record<string, "since" | "projectsDir" | "agyDir" | "codexDir"> = {
   "--since": "since",
   "--projects-dir": "projectsDir",
   "--agy-dir": "agyDir",
+  "--codex-dir": "codexDir",
 };
 
-function resolveDirectories(parsedOptions: ParsedArguments): { projectsDir: string; agyDir: string } {
-  if (parsedOptions.projectsDir !== undefined || parsedOptions.agyDir !== undefined) {
-    return { projectsDir: parsedOptions.projectsDir ?? "", agyDir: parsedOptions.agyDir ?? "" };
+function resolveDirectories(parsedOptions: ParsedArguments): { projectsDir: string; agyDir: string; codexDir: string } {
+  if (parsedOptions.projectsDir !== undefined || parsedOptions.agyDir !== undefined || parsedOptions.codexDir !== undefined) {
+    return {
+      projectsDir: parsedOptions.projectsDir ?? "",
+      agyDir: parsedOptions.agyDir ?? "",
+      codexDir: parsedOptions.codexDir ?? "",
+    };
   }
-  return { projectsDir: defaultProjectsDir(), agyDir: defaultAgyBrainDir() };
+  return { projectsDir: defaultProjectsDir(), agyDir: defaultAgyBrainDir(), codexDir: defaultCodexSessionsDir() };
 }
 
 function parseArguments(argumentsList: string[]): DigestArguments {
@@ -46,13 +51,13 @@ try {
   const options = parseArguments(process.argv.slice(2));
   if (options.since) {
     const digests = [];
-    for (const transcriptPath of listTranscriptsSince(options.projectsDir, options.since, options.agyDir)) {
+    for (const transcriptPath of listTranscriptsSince(options.projectsDir, options.since, options.agyDir, options.codexDir)) {
       digests.push(await digestTranscript(transcriptPath, options));
     }
     process.stdout.write(`${JSON.stringify(digests)}\n`);
   }
   if (options.target) {
-    const transcriptPath = findTranscript(options.target, options.projectsDir, options.agyDir);
+    const transcriptPath = findTranscript(options.target, options.projectsDir, options.agyDir, options.codexDir);
     if (!transcriptPath) throw new Error(`Transcript not found: ${options.target}`);
     process.stdout.write(`${JSON.stringify(await digestTranscript(transcriptPath, options))}\n`);
   }

@@ -4,9 +4,10 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { specArchiveDirectory, specsDirectory } from "../../specifying/lib/spec-store.ts";
 import { agySessionIdFromPath, agyStepEvents, applyAgyDigestMetadata, createAgyStreamState, defaultAgyBrainDir, findAgyTranscript, isAgyCompaction, isAgyEntry, listAgyTranscriptsSince } from "./agy-transcript.mjs";
+import { codexStepEvents, createCodexStreamState, defaultCodexSessionsDir, findCodexTranscript, listCodexTranscriptsSince } from "./codex-rollout.mjs";
 import { asObject, asText, transcriptEntries, type JsonObject } from "./transcript-lines.ts";
 
-export { asObject, asText, defaultAgyBrainDir, transcriptEntries };
+export { asObject, asText, defaultAgyBrainDir, defaultCodexSessionsDir, transcriptEntries };
 
 export type IncidentKind =
   | "correction" | "interrupt" | "permission-denial" | "hook-denial" | "tool-error"
@@ -105,17 +106,19 @@ export function defaultProjectsDir(): string {
   return join(homedir(), ".claude", "projects");
 }
 
-export function findTranscript(sessionIdOrPath: string, projectsDir: string, agyDir = ""): string | null {
+export function findTranscript(sessionIdOrPath: string, projectsDir: string, agyDir = "", codexDir = ""): string | null {
   if (isSessionFile(sessionIdOrPath)) return sessionIdOrPath;
   if (!sessionIdOrPath || /[/\\]/.test(sessionIdOrPath)) return null;
   for (const directory of projectDirectories(projectsDir)) {
     const transcriptPath = join(directory, `${sessionIdOrPath}.jsonl`);
     if (isSessionFile(transcriptPath)) return transcriptPath;
   }
-  return agyDir ? findAgyTranscript(sessionIdOrPath, agyDir) : null;
+  const agyTranscript = agyDir ? findAgyTranscript(sessionIdOrPath, agyDir) : null;
+  if (agyTranscript) return agyTranscript;
+  return codexDir ? findCodexTranscript(sessionIdOrPath, codexDir) : null;
 }
 
-export function listTranscriptsSince(projectsDir: string, sinceDate: Date | string, agyDir = ""): string[] {
+export function listTranscriptsSince(projectsDir: string, sinceDate: Date | string, agyDir = "", codexDir = ""): string[] {
   const sinceMs = new Date(sinceDate).getTime();
   if (!Number.isFinite(sinceMs)) return [];
   const transcripts: { path: string; modifiedAtMs: number }[] = [];
@@ -128,6 +131,7 @@ export function listTranscriptsSince(projectsDir: string, sinceDate: Date | stri
     }
   }
   if (agyDir) transcripts.push(...listAgyTranscriptsSince(agyDir, sinceMs));
+  if (codexDir) transcripts.push(...listCodexTranscriptsSince(codexDir, sinceMs));
   return transcripts.sort((first, second) =>
     first.modifiedAtMs - second.modifiedAtMs || first.path.localeCompare(second.path),
   ).map((transcript) => transcript.path);
@@ -166,13 +170,18 @@ const CODEX_LINE_TYPES = new Set(["session_meta", "response_item", "event_msg", 
 const CODEX_HOOK_BLOCK = /Command blocked by (\w+) hook: ([\s\S]*)/;
 const CODEX_FAILED_OUTPUT = /^Script failed|^Process exited with code [1-9]|"exit_code":\s*[1-9]/m;
 
+function gitBranchOf(entry: JsonObject, sessionMeta: JsonObject | null): string {
+  return asText(asObject(sessionMeta?.git)?.branch) || asText(entry.gitBranch);
+}
+
 function recordLineMetadata(entry: JsonObject, digest: SessionDigest): void {
   const sessionMeta = entry.type === "session_meta" ? asObject(entry.payload) : null;
   const sessionId = sessionMeta ? sessionMeta.id : entry.sessionId;
   const cwd = sessionMeta ? sessionMeta.cwd : entry.cwd;
+  const gitBranch = gitBranchOf(entry, sessionMeta);
   if (typeof sessionId === "string" && sessionId) digest.sessionId = sessionId;
   if (typeof cwd === "string" && digest.cwd === null) digest.cwd = cwd;
-  if (typeof entry.gitBranch === "string" && digest.gitBranch === null) digest.gitBranch = entry.gitBranch;
+  if (gitBranch && digest.gitBranch === null) digest.gitBranch = gitBranch;
   const entryTimestamp = asText(entry.timestamp) || asText(entry.created_at);
   if (entryTimestamp && Number.isFinite(Date.parse(entryTimestamp))) {
     digest.startedAt ??= entryTimestamp;
@@ -208,8 +217,13 @@ function recordClaudeEntry(entry: JsonObject, lineNumber: number, recorder: Dige
 }
 
 type TranscriptFormat = "claude" | "codex" | "agy";
-type StreamEvent = { kind: string; line: number; text?: string; id?: string; name?: string; input?: JsonObject; toolUseId?: string; isError?: boolean };
-type ReadState = { format: TranscriptFormat | null; agyStream: ReturnType<typeof createAgyStreamState>; agyTurn: { count: number } };
+type StreamEvent = { kind: string; line: number; timestamp?: string; text?: string; id?: string; name?: string; input?: JsonObject; toolUseId?: string; isError?: boolean };
+type ReadState = {
+  format: TranscriptFormat | null;
+  agyStream: ReturnType<typeof createAgyStreamState>;
+  codexStream: ReturnType<typeof createCodexStreamState>;
+  streamTurn: { count: number };
+};
 
 function codexResultBlock(toolUseId: string, text: string): JsonObject {
   const hookBlock = CODEX_HOOK_BLOCK.exec(text);
@@ -218,14 +232,16 @@ function codexResultBlock(toolUseId: string, text: string): JsonObject {
 }
 
 function recordStreamEvent(event: StreamEvent, recorder: DigestRecorder, turnState: { count: number }, isCodex: boolean): void {
+  const eventTimestampMs = event.timestamp ? Date.parse(event.timestamp) : Number.NaN;
+  const turnKey = isCodex ? `line-${event.line}` : `turn-${turnState.count}`;
   if (event.kind === "prompt") { turnState.count += 1; recorder.recordPrompt(asText(event.text), {}); }
   if (event.kind === "skillRun") recorder.recordSkillRun(asText(event.name));
-  if (event.kind === "toolUse") recorder.recordToolUse({ id: event.id, name: event.name, input: event.input }, Number.NaN, `turn-${turnState.count}`);
+  if (event.kind === "toolUse") recorder.recordToolUse({ id: event.id, name: event.name, input: event.input }, eventTimestampMs, turnKey);
   if (event.kind !== "toolResult") return;
   const resultBlock = isCodex
     ? codexResultBlock(asText(event.toolUseId), asText(event.text))
     : { tool_use_id: event.toolUseId, content: event.text, is_error: event.isError === true };
-  recorder.recordToolResult(resultBlock, null, Number.NaN);
+  recorder.recordToolResult(resultBlock, null, eventTimestampMs);
 }
 
 function detectEntryFormat(entry: JsonObject): TranscriptFormat | null {
@@ -244,13 +260,16 @@ function processTranscriptEntry(entry: JsonObject, digest: SessionDigest, record
     if (typeof entry.step_index !== "number") return;
     recordLineMetadata(entry, digest);
     if (isAgyCompaction(entry)) { recorder.addIncident("compaction", "compacted"); return; }
-    for (const event of agyStepEvents(entry, digest.lineCount, readState.agyStream)) recordStreamEvent(event, recorder, readState.agyTurn, false);
+    for (const event of agyStepEvents(entry, digest.lineCount, readState.agyStream)) recordStreamEvent(event, recorder, readState.streamTurn, false);
     return;
   }
   if (readState.format === "codex") {
     if (!CODEX_LINE_TYPES.has(entryType)) return;
     recordLineMetadata(entry, digest);
-    if (entryType === "compacted") recorder.addIncident("compaction", "compacted");
+    if (entryType === "compacted") { recorder.addIncident("compaction", "compacted"); return; }
+    for (const event of codexStepEvents(entry, digest.lineCount, readState.codexStream)) {
+      recordStreamEvent(event, recorder, readState.streamTurn, true);
+    }
     return;
   }
   if (!CLAUDE_LINE_TYPES.has(entryType)) return;
@@ -259,7 +278,12 @@ function processTranscriptEntry(entry: JsonObject, digest: SessionDigest, record
 }
 
 async function readTranscriptLines(transcriptPath: string, digest: SessionDigest, recorder: DigestRecorder): Promise<TranscriptFormat> {
-  const readState: ReadState = { format: null, agyStream: createAgyStreamState(), agyTurn: { count: 0 } };
+  const readState: ReadState = {
+    format: null,
+    agyStream: createAgyStreamState(),
+    codexStream: createCodexStreamState(),
+    streamTurn: { count: 0 },
+  };
   try {
     for await (const entry of transcriptEntries(transcriptPath)) {
       digest.lineCount += 1;
@@ -274,17 +298,6 @@ async function readTranscriptLines(transcriptPath: string, digest: SessionDigest
     throw new Error(`Cannot read transcript ${transcriptPath}: no line is a Claude Code, Codex, or Antigravity entry`);
   }
   return "claude";
-}
-
-async function readCodexEvents(transcriptPath: string, digest: SessionDigest, recorder: DigestRecorder): Promise<void> {
-  const totalLineCount = digest.lineCount;
-  const { codexRolloutEvents } = await import("./codex-rollout.mjs");
-  const turnState = { count: 0 };
-  for await (const event of codexRolloutEvents(transcriptPath)) {
-    digest.lineCount = event.line;
-    recordStreamEvent(event, recorder, turnState, true);
-  }
-  digest.lineCount = totalLineCount;
 }
 
 function createEmptyDigest(transcriptPath: string): SessionDigest {
@@ -463,7 +476,6 @@ export async function digestTranscript(
   const recorder = { addIncident, recordPrompt, recordQuestionAnswers, recordSkillRun, recordToolUse, recordToolResult };
   const format = await readTranscriptLines(transcriptPath, digest, recorder);
   if (format === "agy" || agySessionIdFromPath(transcriptPath)) applyAgyDigestMetadata(transcriptPath, digest);
-  if (format === "codex") await readCodexEvents(transcriptPath, digest, recorder);
   digest.incidents = digest.incidents.filter((incident) => !droppedIncidents.has(incident)).sort((first, second) => first.line - second.line);
   digest.slowCommands = digest.slowCommands.sort((first, second) => second.durationMs - first.durationMs).slice(0, MAX_SLOW_COMMANDS);
   if (options.includeGit !== false) appendGitIncidents(digest);

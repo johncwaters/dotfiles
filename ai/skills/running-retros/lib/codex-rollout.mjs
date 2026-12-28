@@ -1,9 +1,13 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { normalizePayload, splitPatch } from "../../../hooks/agent-payload.mjs";
 import { asObject, asText, skillNameAt, transcriptEntries } from "./transcript-lines.ts";
 
 export { skillNameAt };
 
+const FIRST_LINE_CHUNK_BYTES = 8192;
+const FIRST_LINE_MAX_BYTES = 256 * 1024;
 const SCRIPT_TOKEN_SEPARATORS = /[\s"'`]+/;
 const CODEX_SKILL_MESSAGE = /^<skill>\s*<name>([^<]+)<\/name>/;
 const CODEX_SYNTHETIC_PROMPT = /^(?:# AGENTS\.md instructions|<environment_context>|<skill>|<user_instructions>|<turn_aborted>)/;
@@ -123,15 +127,125 @@ function* codexEntryEvents(entry, item, workingDirectory) {
   }
 }
 
+export function defaultCodexSessionsDir() {
+  const codexHome = process.env.CODEX_HOME?.trim() || path.join(os.homedir(), ".codex");
+  return path.join(codexHome, "sessions");
+}
+
+function directoryEntries(directory) {
+  try {
+    return fs.readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+}
+
+function fileModifiedAtMs(filePath) {
+  try {
+    const metadata = fs.statSync(filePath);
+    return metadata.isFile() ? metadata.mtimeMs : null;
+  } catch {
+    return null;
+  }
+}
+
+function walkJsonlFiles(rootDirectory) {
+  const results = [];
+  const pending = [rootDirectory];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    for (const entry of directoryEntries(current)) {
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(fullPath);
+        continue;
+      }
+      if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
+      const modifiedAtMs = fileModifiedAtMs(fullPath);
+      if (modifiedAtMs !== null) results.push({ filePath: fullPath, modifiedAtMs });
+    }
+  }
+  return results;
+}
+
+function readFirstJsonLine(filePath) {
+  let descriptor;
+  try {
+    descriptor = fs.openSync(filePath, "r");
+    const buffer = Buffer.alloc(FIRST_LINE_CHUNK_BYTES);
+    let collected = "";
+    let offset = 0;
+    while (offset < FIRST_LINE_MAX_BYTES) {
+      const bytesRead = fs.readSync(descriptor, buffer, 0, buffer.length, offset);
+      if (bytesRead <= 0) break;
+      collected += buffer.toString("utf8", 0, bytesRead);
+      const newlineIndex = collected.indexOf("\n");
+      if (newlineIndex >= 0) {
+        collected = collected.slice(0, newlineIndex);
+        break;
+      }
+      offset += bytesRead;
+    }
+    const trimmed = collected.trim();
+    return trimmed ? asObject(JSON.parse(trimmed)) : null;
+  } catch {
+    return null;
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+}
+
+function isCodexSubagentRollout(filePath) {
+  const firstEntry = readFirstJsonLine(filePath);
+  if (firstEntry?.type !== "session_meta") return false;
+  const payload = asObject(firstEntry.payload);
+  if (!payload) return false;
+  if (typeof payload.parent_thread_id === "string" && payload.parent_thread_id.trim()) return true;
+  return asObject(payload.source)?.subagent !== undefined;
+}
+
+export function findCodexTranscript(sessionId, codexDir) {
+  if (!sessionId || !codexDir || /[/\\]/.test(sessionId)) return null;
+  const exactName = `${sessionId}.jsonl`;
+  const suffixedName = `-${sessionId}.jsonl`;
+  const matches = walkJsonlFiles(codexDir).filter(({ filePath }) => {
+    const name = path.basename(filePath);
+    return name === exactName || name.endsWith(suffixedName);
+  });
+  if (matches.length === 0) return null;
+  matches.sort((first, second) => second.modifiedAtMs - first.modifiedAtMs || first.filePath.localeCompare(second.filePath));
+  return matches[0].filePath;
+}
+
+export function listCodexTranscriptsSince(codexDir, sinceMs) {
+  if (!codexDir || !Number.isFinite(sinceMs)) return [];
+  return walkJsonlFiles(codexDir)
+    .filter(({ filePath, modifiedAtMs }) => modifiedAtMs >= sinceMs && !isCodexSubagentRollout(filePath))
+    .map(({ filePath, modifiedAtMs }) => ({ path: filePath, modifiedAtMs }));
+}
+
+export function createCodexStreamState() {
+  return { workingDirectory: process.cwd() };
+}
+
+export function* codexStepEvents(entry, line, state) {
+  const item = asObject(entry?.payload);
+  if (!item) return;
+  if ((entry.type === "turn_context" || entry.type === "session_meta") && typeof item.cwd === "string") {
+    state.workingDirectory = item.cwd;
+  }
+  if (entry.type !== "response_item") return;
+  const timestamp = asText(entry.timestamp) || undefined;
+  for (const event of codexEntryEvents(entry, item, state.workingDirectory)) {
+    yield timestamp ? { ...event, line, timestamp } : { ...event, line };
+  }
+}
+
 export async function* codexRolloutEvents(transcriptPath) {
-  let workingDirectory = process.cwd();
+  const state = createCodexStreamState();
   let line = 0;
   for await (const entry of transcriptEntries(transcriptPath)) {
     line += 1;
-    const item = asObject(entry?.payload);
-    if (!item) continue;
-    if (entry.type === "turn_context" && typeof item.cwd === "string") workingDirectory = item.cwd;
-    if (entry.type !== "response_item") continue;
-    for (const event of codexEntryEvents(entry, item, workingDirectory)) yield { ...event, line };
+    yield* codexStepEvents(entry, line, state);
   }
 }
