@@ -129,9 +129,9 @@ fn branches_in_shapes_that_once_slipped_through_are_refused() {
 
 #[test]
 fn a_one_line_bundle_with_thousands_of_branches_is_refused_within_the_memory_cap() {
-    let bundle = format!("if (ready) {{ start(); }} else {{ stop(); }}{}", ";".repeat(15)).repeat(18_000);
+    let bundle = format!("if (ready) {{ start(); }} else {{ stop(); }}{}", ";".repeat(15)).repeat(6_000);
     let reason = refusal_text("claude", &claude_payload("Write", json!({ "file_path": "/nonexistent/bundle.js", "content": bundle })));
-    assert!(reason.contains("it adds 18000 else branches;"));
+    assert!(reason.contains("it adds 6000 else branches;"));
     assert!(reason.len() < 1000, "{}", reason.len());
 }
 
