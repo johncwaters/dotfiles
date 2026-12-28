@@ -52,7 +52,7 @@ export function assertRulesCanBeMeasured(tree: string): void {
 export const linterLocations = (): Record<string, string> => ({
   MISE_DATA_DIR: miseDataDirectory(),
   npm_config_prefix: path.join(npmRootOf("oxlint"), "..", ".."),
-  PYTHONUSERBASE: execFileSync(pythonBin(), ["-m", "site", "--user-base"], { encoding: "utf8" }).trim(),
+  PYTHONUSERBASE: execFileSync(pythonBin(), ["-c", "import site; print(site.getuserbase())"], { encoding: "utf8" }).trim(),
 });
 
 const gradingDirectory = (bundleDirectory: string): string => path.join(bundleDirectory, "..", "grading");
