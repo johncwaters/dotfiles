@@ -77,7 +77,7 @@ impl Workspace {
     }
 
     pub fn output_path(&self, linter: Linter) -> PathBuf {
-        self.folder.join(format!("{linter:?}.json"))
+        self.folder.join(format!("output-{linter:?}.json"))
     }
 
     pub fn output_of(&self, linter: Linter) -> Option<String> {
