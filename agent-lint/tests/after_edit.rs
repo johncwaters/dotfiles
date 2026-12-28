@@ -26,7 +26,13 @@ fn repository_with_a_lost_promise(name: &str) -> PathBuf {
 }
 
 fn answer_after(agent: &str, payload: &Value) -> Value {
-    let mut hook = Command::new(program()).args(["hook", "post-edit", &format!("--agent={agent}")]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut hook = Command::new(program())
+        .args(["hook", "post-edit", &format!("--agent={agent}")])
+        .env("XDG_STATE_HOME", std::env::temp_dir().join(format!("agent-lint-test-{}", std::process::id())))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
     hook.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
     let finished = hook.wait_with_output().unwrap();
     assert!(finished.status.success());

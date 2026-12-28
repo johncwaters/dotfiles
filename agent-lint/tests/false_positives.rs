@@ -7,7 +7,14 @@ fn program() -> String {
 }
 
 fn hook_output(payload_text: &str) -> Output {
-    let mut hook = Command::new(program()).args(["hook", "pre-edit", "--agent=claude"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("the hook starts");
+    let mut hook = Command::new(program())
+        .args(["hook", "pre-edit", "--agent=claude"])
+        .env("XDG_STATE_HOME", std::env::temp_dir().join(format!("agent-lint-test-{}", std::process::id())))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the hook starts");
     hook.stdin.take().expect("the hook reads stdin").write_all(payload_text.as_bytes()).expect("the payload is written");
     hook.wait_with_output().expect("the hook exits")
 }

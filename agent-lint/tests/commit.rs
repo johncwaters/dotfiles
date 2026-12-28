@@ -35,11 +35,17 @@ fn tree_of(repository: &Path, files: &[(&str, &str)]) -> String {
 }
 
 fn judged(repository: &Path, base_tree: &str, head_tree: &str) -> Output {
-    Command::new(program()).current_dir(repository).args(["commit", "--base", base_tree, "--head", head_tree, "--json"]).output().unwrap()
+    Command::new(program())
+        .current_dir(repository)
+        .env("XDG_STATE_HOME", std::env::temp_dir().join(format!("agent-lint-test-{}", std::process::id())))
+        .args(["commit", "--base", base_tree, "--head", head_tree, "--json"])
+        .output()
+        .unwrap()
 }
 
 fn judged_whole(repository: &Path, base_tree: &str, head_tree: &str, environment: &[(&str, &str)]) -> Output {
     let mut command = Command::new(program());
+    command.env("XDG_STATE_HOME", std::env::temp_dir().join(format!("agent-lint-test-{}", std::process::id())));
     command.current_dir(repository).args(["commit", "--base", base_tree, "--head", head_tree, "--whole", ".", "--json"]);
     for (name, value) in environment {
         command.env(name, value);

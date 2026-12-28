@@ -8,14 +8,21 @@ fn program() -> String {
 }
 
 fn hook_output(agent: &str, payload_text: &str) -> Output {
-    let mut hook =
-        Command::new(program()).args(["hook", "pre-edit", &format!("--agent={agent}")]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("the hook starts");
+    let mut hook = Command::new(program())
+        .args(["hook", "pre-edit", &format!("--agent={agent}")])
+        .env("XDG_STATE_HOME", std::env::temp_dir().join(format!("agent-lint-test-{}", std::process::id())))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the hook starts");
     hook.stdin.take().expect("the hook reads stdin").write_all(payload_text.as_bytes()).expect("the payload is written");
     hook.wait_with_output().expect("the hook exits")
 }
 
 fn hook_output_in(agent: &str, working_dir: &std::path::Path, payload_text: &str) -> Output {
     let mut hook = Command::new(program())
+        .env("XDG_STATE_HOME", std::env::temp_dir().join(format!("agent-lint-test-{}", std::process::id())))
         .args(["hook", "pre-edit", &format!("--agent={agent}")])
         .current_dir(working_dir)
         .stdin(Stdio::piped())

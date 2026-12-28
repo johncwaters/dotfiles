@@ -34,10 +34,12 @@ for (const [agent, wiringFile] of Object.entries(wiringFileByAgent)) {
   for (const matcher of matchers) assert.deepEqual(matcher.replace(/[$^()]/g, "").split("|").sort(), toolsByAgent[agent].sort());
 }
 JS
+startSandboxHome "agent-lint"
+sandboxPath="$(cd -- "$sandbox" && pwd -P)"
+XDG_STATE_HOME="$sandboxPath/.local/state"
+export XDG_STATE_HOME
 check "the hook and commit tests pass" cargo test --release --locked --quiet --manifest-path "$topicDir/Cargo.toml"
 
-startSandboxHome "agent-lint"
-export XDG_STATE_HOME="$sandbox/.local/state"
 installedLink="$sandbox/.local/bin/agent-lint"
 sandboxBinary="$sandbox/.local/share/agent-lint/$AGENT_LINT_SOURCE_HASH/agent-lint"
 mkdir -p "$(dirname -- "$sandboxBinary")"

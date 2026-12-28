@@ -8,8 +8,14 @@ fn program() -> String {
 }
 
 fn hook_output(agent: &str, payload_text: &str) -> Output {
-    let mut hook =
-        Command::new(program()).args(["hook", "pre-edit", &format!("--agent={agent}")]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("the hook starts");
+    let mut hook = Command::new(program())
+        .args(["hook", "pre-edit", &format!("--agent={agent}")])
+        .env("XDG_STATE_HOME", std::env::temp_dir().join(format!("agent-lint-test-{}", std::process::id())))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the hook starts");
     hook.stdin.take().expect("the hook reads stdin").write_all(payload_text.as_bytes()).expect("the payload is written");
     hook.wait_with_output().expect("the hook exits")
 }
@@ -132,7 +138,13 @@ fn a_one_line_bundle_with_thousands_of_branches_is_refused_within_the_memory_cap
 #[cfg(target_os = "linux")]
 #[test]
 fn the_program_caps_its_own_memory_before_it_reads_a_payload() {
-    let mut hook = Command::new(program()).args(["hook", "pre-edit", "--agent=claude"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let mut hook = Command::new(program())
+        .args(["hook", "pre-edit", "--agent=claude"])
+        .env("XDG_STATE_HOME", std::env::temp_dir().join(format!("agent-lint-test-{}", std::process::id())))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
     let mut payload = hook.stdin.take().unwrap();
     let more_than_a_pipe_holds = vec![b' '; 4 * 1024 * 1024];
     payload.write_all(&more_than_a_pipe_holds).unwrap();
@@ -293,7 +305,14 @@ fn pipe_targets_oversized_payloads_and_huge_edits_exit_silently_without_hanging(
     assert_silent_pass("claude", &claude_payload("Write", json!({ "file_path": pipe_path, "content": "export const ok = 1;\n" })));
 
     let oversized = format!("[{}]", vec!["{}"; 3_000_000].join(","));
-    let mut oversized_hook = Command::new(program()).args(["hook", "pre-edit", "--agent=claude"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut oversized_hook = Command::new(program())
+        .args(["hook", "pre-edit", "--agent=claude"])
+        .env("XDG_STATE_HOME", std::env::temp_dir().join(format!("agent-lint-test-{}", std::process::id())))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     oversized_hook.stdin.take().unwrap().write_all(oversized.as_bytes()).ok();
     let oversized_output = oversized_hook.wait_with_output().unwrap();
     assert!(oversized_output.status.success());
