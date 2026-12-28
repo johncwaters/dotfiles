@@ -41,6 +41,18 @@ rm -f -- "$stubState/pinned-environment-file"
 check "a service whose EnvironmentFile PATH reaches NodeSource node first keeps it" \
   outputMatches "$environmentFileRunOutput" 'system node.*kept.*from-file\.service'
 
+mkdir -p "$sandbox/etc"
+printf 'PATH="%s:/usr/bin"\n' "$pinnedServiceDirectory" > "$sandbox/etc/environment"
+printf '%s\n' "$sandbox/etc/environment" > "$stubState/pinned-environment-file"
+linkCoreUtilities --into "$stubBin" rm
+: > "$commandLog"
+systemEnvironmentRunOutput="$(runInstall)" || true
+withdrawCommand rm
+rm -f -- "$stubState/pinned-environment-file" "$sandbox/etc/environment"
+check "a service reading the system-wide /etc/environment PATH lets NodeSource node go" logHas 'remove -y nodejs'
+check "the converge does not name a service that only reads /etc/environment" \
+  outputLacks "$systemEnvironmentRunOutput" 'from-file.service'
+
 writeSystemctlReportingServicePath "$sandbox/.local/share/mise/shims:$pinnedServiceDirectory"
 linkCoreUtilities --into "$stubBin" rm
 : > "$commandLog"
@@ -178,7 +190,7 @@ printf '%s/bin\n' "$darwinHomebrewPrefix" > "$sandbox/Library/LaunchAgents/pinne
 : > "$stubState/formula-installed/node"
 : > "$commandLog"
 darwinStrandedOutput="$(runInStubbedSandbox "$sandbox" TMPDIR="$sandboxTemp" DOTFILES_PLATFORM=darwin \
-  DOTFILES_CRON_ETC_PATH="$sandbox/etc" \
+  DOTFILES_ETC_PATH="$sandbox/etc" \
   PATH="$sandbox/.local/share/mise/shims:$stubBin:$coreBin" \
   DOTFILES_PROFILE=work DOTFILES_TEST_HOMEBREW_PREFIX="$darwinHomebrewPrefix" \
   DOTFILES_TEST_APPLICATIONS_DIRECTORY="$darwinApplicationsDirectory" \

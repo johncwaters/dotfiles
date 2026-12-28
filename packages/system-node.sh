@@ -71,7 +71,10 @@ pathFromEnvironmentFiles() {
   local environmentFile
   local filePath=""
   local assignedPath
+  local systemEnvironmentFile
+  systemEnvironmentFile="$(sandboxRedirectedPath "${DOTFILES_ETC_PATH:-}" /etc)/environment"
   for environmentFile in "$@"; do
+    [[ "$environmentFile" == "$systemEnvironmentFile" ]] && continue
     [[ -e "$environmentFile" ]] || continue
     [[ -r "$environmentFile" ]] || return 1
     assignedPath="$(sed -n 's/^[[:space:]]*PATH=//p' "$environmentFile" | tail -n 1)"
@@ -178,7 +181,7 @@ cronJobPaths() {
   local cronDirectory
   local tablePath
   accountCronRecords || return 1
-  cronDirectory="$(sandboxRedirectedPath "${DOTFILES_CRON_ETC_PATH:-}" /etc)"
+  cronDirectory="$(sandboxRedirectedPath "${DOTFILES_ETC_PATH:-}" /etc)"
   [[ ! -e "$cronDirectory/cron.d" ]] || [[ -r "$cronDirectory/cron.d" && -x "$cronDirectory/cron.d" ]] || return 1
   for tablePath in "$cronDirectory/crontab" "$cronDirectory"/cron.d/*; do
     [[ -f "$tablePath" ]] || continue

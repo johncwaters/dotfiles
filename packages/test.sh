@@ -400,7 +400,7 @@ runInstall() {
     DOTFILES_APT_CONF_PATH="$sandbox/etc/apt/apt.conf.d" \
     DOTFILES_APT_KEYRINGS_PATH="$sandbox/etc/apt/keyrings" \
     DOTFILES_SYSTEM_NODE_PATH="$sandbox/usr/bin/node" \
-    DOTFILES_SYSTEMD_RUNTIME_PATH="$sandbox/run/systemd/system" DOTFILES_CRON_ETC_PATH="$sandbox/etc" \
+    DOTFILES_SYSTEMD_RUNTIME_PATH="$sandbox/run/systemd/system" DOTFILES_ETC_PATH="$sandbox/etc" \
     DOTFILES_PROFILE="${1:-personal}" \
     DOTFILES_TEST_BASH_COMPLETION_PATH="$stubBin/bash_completion" \
     NO_COLOR=1 \
@@ -710,7 +710,7 @@ printf '@openai/codex\n0.158.0\n' > "$darwinHomebrewPrefix/npm-installed/@openai
 : > "$commandLog"
 darwinRunStatus=0
 darwinRunOutput="$(runInStubbedSandbox "$sandbox" TMPDIR="$sandboxTemp" DOTFILES_PLATFORM=darwin \
-  PATH="$sandbox/.local/share/mise/shims:$stubBin:$coreBin" DOTFILES_CRON_ETC_PATH="$sandbox/etc" \
+  PATH="$sandbox/.local/share/mise/shims:$stubBin:$coreBin" DOTFILES_ETC_PATH="$sandbox/etc" \
   DOTFILES_PROFILE=work DOTFILES_TEST_HOMEBREW_PREFIX="$darwinHomebrewPrefix" \
   DOTFILES_TEST_APPLICATIONS_DIRECTORY="$darwinApplicationsDirectory" \
   DOTFILES_TEST_BASH_COMPLETION_PATH="$stubBin/bash_completion" NO_COLOR=1 \
