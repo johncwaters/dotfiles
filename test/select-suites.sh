@@ -3,7 +3,7 @@
 set -euo pipefail
 
 repoRoot="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-crossCuttingSuites=(test/bootstrap.sh test/packages-lib.sh test/dot.sh test/repo-wiring.sh)
+crossCuttingSuites=(test/bootstrap.sh test/packages-lib.sh test/dot.sh test/repo-wiring.sh test/devbox-run-tests.sh)
 mentionedNames=()
 changesAnInstallerInput=0
 declare -A selectedSuites=([test/repo-wiring.sh]=1)

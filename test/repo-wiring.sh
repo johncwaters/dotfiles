@@ -597,7 +597,7 @@ suitesReachedBy() {
 everySuite="$(bash "$repoRoot/test/select-suites.sh" < /dev/null)"
 topicSuiteCount="$(find "$repoRoot" -mindepth 2 -maxdepth 2 -name test.sh | wc -l)"
 check "every suite runs when nothing says what changed" \
-  test "$(wc -l <<< "$everySuite")" -eq "$((topicSuiteCount + 4))"
+  test "$(wc -l <<< "$everySuite")" -eq "$((topicSuiteCount + 5))"
 for unplacedPath in script/lib/link.sh profiles/work/profile.json test/harness.sh bin/dot retired-topic/install.sh .gitignore; do
   check "a change to $unplacedPath beside a skill edit runs every suite" \
     test "$(suitesReachedBy M ai/skills/landing/SKILL.md M "$unplacedPath")" = "$everySuite"

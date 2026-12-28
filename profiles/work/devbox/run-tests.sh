@@ -22,8 +22,6 @@ if ! baseCommit="$(git -C "$localCheckout" merge-base HEAD origin/HEAD 2> /dev/n
   printf 'run-tests: HEAD shares no commit with origin/HEAD; run git remote set-head origin -a, or git fetch --unshallow in a shallow clone\n' >&2
   exit 2
 fi
-runName="$(basename -- "$localCheckout")"
-runName="${runName//[^A-Za-z0-9._-]/-}"
 
 temporaryDirectory="$(mktemp -d "${TMPDIR:-/tmp}/devbox-test-run.XXXXXX")"
 trap 'rm -rf -- "$temporaryDirectory"' EXIT
@@ -37,25 +35,28 @@ GIT_INDEX_FILE="$scratchIndexPath" git -C "$localCheckout" diff --cached --binar
 boxScript="$(
   cat <<'BOX_SCRIPT'
 set -euo pipefail
-runName="$1"
-baseCommit="$2"
-pollSeconds="$3"
-shift 3
+baseCommit="$1"
+pollSeconds="$2"
+shift 2
 boxCheckout="$HOME/posthog"
 mkdir -p "$HOME/.cache/devbox-test-runs"
 runsDirectory="$(cd -- "$HOME/.cache/devbox-test-runs" && pwd -P)"
-boxWorktree="$runsDirectory/$runName"
+runFolder="$runsDirectory/run-$$"
 otherPytestRunPattern='^[^ ]*[Pp]ython[^ ]* (.* )?(-m pytest|[^ ]*/pytest)( |$)'
 
-removeBoxWorktree() {
-  [[ -e "$boxWorktree" ]] || return 0
-  if [[ "$(git -C "$boxWorktree" rev-parse --show-toplevel 2> /dev/null)" != "$boxWorktree" ]]; then
-    printf 'run-tests: %s is not a worktree this script made; move it away\n' "$boxWorktree" >&2
-    return 1
+clearEveryRunFolder() {
+  find "$runsDirectory" -path "$runsDirectory/run-*" -type d ! -perm -700 -exec chmod u+rwx {} \;
+  rm -rf -- "$runsDirectory"/run-*
+  git -C "$boxCheckout" worktree prune
+}
+waitForOtherPytestRuns() {
+  if ! pgrep -f "$otherPytestRunPattern" > /dev/null; then
+    return
   fi
-  git -C "$boxWorktree" reset --quiet --hard
-  git -C "$boxWorktree" clean -fdq
-  git -C "$boxCheckout" worktree remove "$boxWorktree"
+  printf 'run-tests: waiting for another pytest run on the box\n' >&2
+  while pgrep -f "$otherPytestRunPattern" > /dev/null; do
+    sleep "$pollSeconds"
+  done
 }
 
 exec 9> "$runsDirectory/lock"
@@ -63,28 +64,30 @@ if ! flock --nonblock 9; then
   printf 'run-tests: waiting for another run-tests run on the box\n' >&2
   flock 9
 fi
-trap removeBoxWorktree EXIT
-removeBoxWorktree
-git -C "$boxCheckout" worktree prune
+waitForOtherPytestRuns
+trap clearEveryRunFolder EXIT
+trap 'exit 143' TERM
+clearEveryRunFolder
 git -C "$boxCheckout" cat-file -e "$baseCommit^{commit}" 2> /dev/null || git -C "$boxCheckout" fetch --quiet origin
-git -c core.hooksPath=/dev/null -C "$boxCheckout" worktree add --quiet --detach "$boxWorktree" "$baseCommit"
-git -C "$boxWorktree" apply --whitespace=nowarn --allow-empty -
-if pgrep -f "$otherPytestRunPattern" > /dev/null; then
-  printf 'run-tests: waiting for another pytest run on the box\n' >&2
-fi
-while pgrep -f "$otherPytestRunPattern" > /dev/null; do
-  sleep "$pollSeconds"
+git -c core.hooksPath=/dev/null -C "$boxCheckout" worktree add --quiet --detach "$runFolder" "$baseCommit"
+git -C "$runFolder" apply --whitespace=nowarn --allow-empty -
+cd -- "$runFolder"
+credentialFreeEnvironment=(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false)
+for variableName in HOME USER LOGNAME SHELL PATH LANG TERM TMPDIR; do
+  if [[ -n "${!variableName:-}" ]]; then
+    credentialFreeEnvironment+=("$variableName=${!variableName}")
+  fi
 done
-cd -- "$boxWorktree"
-GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false \
+waitForOtherPytestRuns
+env -i "${credentialFreeEnvironment[@]}" \
   flox activate -d "$boxCheckout" -- bash -c 'exec python -m pytest -n 1 -p no:cacheprovider "$@"' run-tests "$@" < /dev/null 9>&-
 BOX_SCRIPT
 )"
+deadlineSeconds="${DEVBOX_SSH_DEADLINE_SECONDS:-1200}"
 if [[ -n "${CODER_WORKSPACE_NAME:-}" ]]; then
-  deadlineSeconds="${DEVBOX_SSH_DEADLINE_SECONDS:-1200}"
   testStatus=0
   timeout --kill-after=10 "$deadlineSeconds" \
-    bash -c "$boxScript" run-tests "$runName" "$baseCommit" "$devboxSshDeadlinePollSeconds" "$@" < "$patchPath" || testStatus=$?
+    bash -c "$boxScript" run-tests "$baseCommit" "$devboxSshDeadlinePollSeconds" "$@" < "$patchPath" || testStatus=$?
   if ((testStatus == 124)); then
     printf 'run-tests: ran past %s seconds; killed\n' "$deadlineSeconds" >&2
     exit "$devboxSshDeadlineStatus"
@@ -111,5 +114,6 @@ for pytestArgument in "$@"; do
 done
 
 testStatus=0
-runDevboxSsh bash -c "$quotedBoxScript" run-tests "$runName" "$baseCommit" "$devboxSshDeadlinePollSeconds" "${quotedPytestArguments[@]}" < "$patchPath" || testStatus=$?
+runDevboxSsh timeout --kill-after=10 "$deadlineSeconds" \
+  bash -c "$quotedBoxScript" run-tests "$baseCommit" "$devboxSshDeadlinePollSeconds" "${quotedPytestArguments[@]}" < "$patchPath" || testStatus=$?
 exit "$testStatus"
