@@ -16,9 +16,12 @@ pub fn uncapped<Answer>(run: impl FnOnce() -> Answer) -> Answer {
 }
 
 pub fn lent<Answer>(max_bytes: u64, run: impl FnOnce() -> Answer) -> Answer {
-    let was_lifted = set_soft_limit(max_bytes);
+    let Ok((soft_limit, hard_limit)) = getrlimit(Resource::RLIMIT_AS) else {
+        return run();
+    };
+    let was_lifted = setrlimit(Resource::RLIMIT_AS, max_bytes.min(hard_limit), hard_limit).is_ok();
     let answer = run();
-    if was_lifted && !cap() {
+    if was_lifted && setrlimit(Resource::RLIMIT_AS, soft_limit, hard_limit).is_err() {
         eprintln!("agent-lint could not cap its own memory again");
     }
     answer
