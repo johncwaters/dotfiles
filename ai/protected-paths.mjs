@@ -7,6 +7,7 @@ export const protectedPaths = [
   { path: "~/.netrc", kind: "file" },
   { path: "~/.git-credentials", kind: "file" },
   { path: "~/.config/gh", kind: "directory" },
+  { path: "~/.config/team-review/slack-token*", kind: "file" },
   { path: "~/.claude/.credentials.json", kind: "file" },
   { path: "~/.glimmervoid/config.json*", kind: "file" },
   { path: "~/.glimmervoid/secrets.env", kind: "file" },
