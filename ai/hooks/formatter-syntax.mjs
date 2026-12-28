@@ -31,10 +31,21 @@ export function loc(line, column) {
   return `line ${line}, column ${column}`;
 }
 
-function firstInstalled(overridePath, relativePaths, extraFolders = []) {
-  const folders = [...(process.env.PATH || "").split(path.delimiter).filter(Boolean), ...extraFolders];
-  const candidates = folders.flatMap((folder) => relativePaths.map((relativePath) => path.join(folder, relativePath)));
-  return [overridePath, ...candidates].find(exists) ?? null;
+function onPath(relativePaths) {
+  const folders = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  return folders.flatMap((folder) => relativePaths.map((relativePath) => path.join(folder, relativePath)));
+}
+
+function firstInstalled(overridePath, relativePaths) {
+  return [overridePath, ...onPath(relativePaths)].find(exists) ?? null;
+}
+
+function accountHome() {
+  try {
+    return os.userInfo().homedir;
+  } catch {
+    return os.homedir();
+  }
 }
 
 export function validateDart(content) {
@@ -51,18 +62,29 @@ export function validateDart(content) {
   };
 }
 
-export function validateRust(content) {
-  const executable = firstInstalled(process.env.RUSTFMT_BIN, ["rustfmt"], [path.join(process.env.HOME || os.homedir(), ".cargo", "bin")]);
-  if (!executable) return null;
-  const includedExpression = `fn wrapped() { let _ =\n${content}\n;}`;
-  const readings = [...RUST_EDITIONS.map((edition) => [edition, content]), ["2021", includedExpression]];
+function rustSyntaxErrors(executable, readings) {
+  const options = { ...SPAWN_OPTS, cwd: OUTSIDE_ANY_REPO, env: { ...process.env, RUSTUP_AUTO_INSTALL: "0" } };
   const errors = [];
   for (const [edition, input] of readings) {
-    const formatProcess = spawnSync(executable, ["--edition", edition], { ...SPAWN_OPTS, cwd: OUTSIDE_ANY_REPO, input });
+    const formatProcess = spawnSync(executable, ["--edition", edition], { ...options, input });
     const syntaxError = RUST_ERROR_RE.exec(formatProcess.stderr || "");
-    if (!syntaxError) return null;
+    if (!syntaxError) return errors.length === 0 && formatProcess.status !== 0 ? null : [];
     errors.push(syntaxError);
   }
-  const [, problem, line, column] = errors[0];
-  return { where: loc(line, column), why: `invalid Rust: ${problem}`, fix: "Check near the reported position for a missing semicolon, brace, parenthesis, quote, or expression." };
+  return errors;
+}
+
+export function validateRust(content) {
+  const rustupRustfmt = path.join(accountHome(), ".cargo", "bin", "rustfmt");
+  const executables = new Set([process.env.RUSTFMT_BIN, ...onPath(["rustfmt"]), rustupRustfmt].filter(exists));
+  const includedExpression = `fn wrapped() { let _ =\n${content}\n;}`;
+  const readings = [...RUST_EDITIONS.map((edition) => [edition, content]), ["2021", includedExpression]];
+  for (const executable of executables) {
+    const errors = rustSyntaxErrors(executable, readings);
+    if (!errors) continue;
+    if (errors.length === 0) return null;
+    const [, problem, line, column] = errors[0];
+    return { where: loc(line, column), why: `invalid Rust: ${problem}`, fix: "Check near the reported position for a missing semicolon, brace, parenthesis, quote, or expression." };
+  }
+  return null;
 }
