@@ -5,6 +5,10 @@ description: "Shepherds the carbon unit's open PRs to merged: fixes red checks a
 
 # Shepherd PRs
 
+### Extensions
+
+Load every `shepherding-prs-` extension before the first pass, as coordinator or child. Terms: extension. Defined in `~/.dotfiles/GLOSSARY.md`.
+
 ## Input
 
 Pull requests as URLs, `owner/repo#n`, or bare numbers in the current repo; a stack URL; or `all`, read from `glimmervoid prs`. More can arrive mid-chat.
