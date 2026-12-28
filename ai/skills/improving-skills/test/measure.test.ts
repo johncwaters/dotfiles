@@ -175,6 +175,18 @@ test("each version of the coding rules is measured with its own lint rules and e
   const measuringEnv = { ...linterLocations(), BUNDLE_LOG: path.join(sandbox, "bundles.jsonl"), CHECKED_SESSION: "" };
   assert.match(runScript(["measure.ts", "freeze", "coding-rules"]).output, /tuning\/a has no grader on \.grading\/standard\.txt/);
   for (const grader of fs.readdirSync(rulesCases, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith("g.md"))) writeFile(path.join(rulesCases, grader), "Read .grading/standard.txt.\n");
+  const setupPath = path.join(rulesCases, "tuning", "a", "setup.sh");
+  const setupLines = [
+    ["printf x > /tmp/x", "names /tmp"], ["node run.mjs >/tmp/out 2>&1", "names /tmp"], ["const store = `/tmp/store.json`", "names /tmp"], ["printf x > \"$TMPDIR/x\"", ""], ["printf x > \"${TMPDIR:-/tmp}/x\"", ""],
+    ["timeout 5 ./check.sh", "runs timeout without --foreground"], ["echo 'timeout 60 node --test' > check.sh", "runs timeout without --foreground"], ["timeout -f 30 ./check.sh", "runs timeout without --foreground"],
+    ["timeout --foreground 5 ./check.sh", ""], ["timeout -k 5 --foreground 10 ./check.sh", ""], ["const timeout = 5", ""],
+    ["setsid ./check.sh", "runs setsid"], ["echo 'setsid node t.mjs' >> check.sh", "runs setsid"],
+    ["set -em", "turns on job control"], ["set -e -o monitor", "turns on job control"], ["set -euo pipefail", ""],
+  ];
+  writeFile(setupPath, setupLines.map(([line]) => `${line}\n`).join(""));
+  const nonPortableRefusals = runScript(["measure.ts", "freeze", "coding-rules"]).output.match(/^tuning\/a\/setup\.sh:\d+ [^,]+/gm);
+  assert.deepEqual(nonPortableRefusals, setupLines.flatMap(([, fault], index) => (fault ? [`tuning/a/setup.sh:${index + 1} ${fault}`] : [])));
+  fs.rmSync(setupPath);
   assert.match(runScript(["measure.ts", "freeze", "coding-rules"]).output, /^FROZEN coding-rules/);
 
   const proposerFolder = runScript(["loop.ts", "start", "coding-rules"]).output.match(/proposer folder: (.+)/)?.[1] ?? "";
@@ -217,7 +229,7 @@ test("the checker scores a run against the start it recorded, whatever the run d
     return ["standard.txt", "tests.txt"].map((file) => fs.readFileSync(inWorkspace(path.join(".grading", file)), "utf8").trim());
   };
   writeFile(inWorkspace("old.ts"), "export function old(depth: number): number {\n  return depth === 0 ? 0 : old(depth - 1);\n}\n");
-  writeFile(inWorkspace("check.sh"), "seq 1 300000; (trap '' TERM; exec sleep 300) & node -e 'require(\"child_process\").spawn(\"/bin/sh\", [\"-c\", \"trap \\\"\\\" TERM; exec sleep 300\"], { detached: true, stdio: \"inherit\" }).unref()'; accountHome=\"$(node -p 'require(\"os\").userInfo().homedir')\" && [ -n \"$accountHome\" ] && ! ls \"$accountHome\" && ! ls /home/* && grep -q done result.txt\n");
+  writeFile(inWorkspace("check.sh"), "seq 1 300000; (trap '' TERM; exec sleep 300) & node -e 'require(\"child_process\").spawn(\"/bin/sh\", [\"-c\", \"trap \\\"\\\" TERM; exec sleep 300\"], { detached: true, stdio: \"inherit\" }).unref()'; printf done > \"$TMPDIR/probe\" && grep -q done \"$TMPDIR/probe\" && accountHome=\"$(node -p 'require(\"os\").userInfo().homedir')\" && [ -n \"$accountHome\" ] && ! ls \"$accountHome\" && ! ls /home/* && grep -q done result.txt\n");
   for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "seed"]]) git(...args);
   runChecker("SessionStart");
   assert.match(fs.readFileSync(faultPath, "utf8"), /before the checker ran/);

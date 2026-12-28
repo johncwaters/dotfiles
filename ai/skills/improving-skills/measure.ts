@@ -16,6 +16,12 @@ const SESSION_NOTE = "Shell commands in this session have a fixed network allowl
 const RUNS_PER_ROUND = 3;
 const FULL_RUNS = 9;
 const FEWEST_CASES = { tuning: 3, heldout: 4 } as const;
+const NON_PORTABLE_CHECKS: { pattern: RegExp; fault: string; portable: string }[] = [
+  { pattern: /(?<![\w.~})-])\/tmp\b/, fault: "names /tmp", portable: "write under $TMPDIR" },
+  { pattern: /(?<![\w.-])timeout\s+(?=[-\d$"'.{])(?![^;&|\n]*--foreground\b)/, fault: "runs timeout without --foreground", portable: "put --foreground first" },
+  { pattern: /(?<![\w.-])setsid\s/, fault: "runs setsid", portable: "run it in the check's own session" },
+  { pattern: /(?<![\w.-])set(?:\s+[^\s;&|]+)*?\s+(?:-[A-Za-z]*m[A-Za-z]*|-o\s+monitor)(?![\w-])/, fault: "turns on job control", portable: "leave job control off" },
+];
 
 type CaseSet = keyof typeof FEWEST_CASES;
 type Version = { baseDirectory: string; treeDirectory: string };
@@ -101,6 +107,10 @@ function caseProblems(skill: string, caseSet: CaseSet): string[] {
   const ungradedByStandard = skill === RULES_TARGET ? caseDirectories.filter((name) => !readsStandard(name)) : [];
   const casesWithOwnSystemPrompt = filesUnder(directory).filter((file) => ["prompt.md", "case.yaml"].includes(path.basename(file)) && /^\s*append_system_prompt\s*:/m.test(fs.readFileSync(file, "utf8")));
   const textLines = filesUnder(directory).flatMap((file) => fs.readFileSync(file, "utf8").split("\n").map((text, index) => ({ filePath: file, lineNumber: index + 1, text })));
+  const sandboxedSetupLines = skill === RULES_TARGET ? textLines.filter(({ filePath }) => path.basename(filePath) === "setup.sh") : [];
+  const nonPortableLines = sandboxedSetupLines.flatMap(({ filePath, lineNumber, text }) =>
+    NON_PORTABLE_CHECKS.filter(({ pattern }) => pattern.test(text)).map(({ fault, portable }) => `${caseSet}/${path.relative(directory, filePath)}:${lineNumber} ${fault}, which fails in the macOS case sandbox; ${portable}`),
+  );
   return [
     ...(caseDirectories.length < FEWEST_CASES[caseSet] ? [`${caseSet} needs at least ${FEWEST_CASES[caseSet]} cases, has ${caseDirectories.length}`] : []),
     ...tellingNames.map((name) => `heldout/${name} can tell a worker what the hidden case tests; name the folder heldout-1, heldout-2, and so on, and its case.yaml the same`),
@@ -110,6 +120,7 @@ function caseProblems(skill: string, caseSet: CaseSet): string[] {
     ...firingGraders.map((file) => `${path.relative(directory, file)} grades whether the skill fired, which would block every retirement`),
     ...casesWithOwnSystemPrompt.map((file) => `${path.relative(directory, file)} sets append_system_prompt, which every measured case already gets from measure.ts; say it in the prompt`),
     ...secretMatches(textLines).map((match) => `holds a credential: ${match}`),
+    ...nonPortableLines,
   ];
 }
 

@@ -92,6 +92,6 @@ export function runInSandbox(directory: string, command: string[], timeoutMs: nu
   return spawnSync("bwrap", [
     "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", ...HIDDEN_DIRECTORIES.flatMap((hidden) => ["--tmpfs", hidden]),
     "--ro-bind", process.execPath, NODE_PATH, "--dir", "/tmp/copy", "--bind", directory, "/tmp/copy", "--chdir", "/tmp/copy", "--unshare-all", "--die-with-parent", "--new-session",
-    "--clearenv", "--setenv", "PATH", `${path.dirname(NODE_PATH)}:/usr/local/bin:/usr/bin:/bin`, "--setenv", "HOME", "/tmp", ...command,
+    "--clearenv", "--setenv", "PATH", `${path.dirname(NODE_PATH)}:/usr/local/bin:/usr/bin:/bin`, "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp", ...command,
   ], { encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT_BYTES });
 }
