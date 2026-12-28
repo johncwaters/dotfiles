@@ -32,14 +32,18 @@ unsetSessionGitRedirectsSoSandboxHomeOwnsGitConfig() {
 }
 unsetSessionGitRedirectsSoSandboxHomeOwnsGitConfig
 
-putRealNodeAheadOfMiseShimsSinceTheyRefuseConfigUnderSandboxHome() {
-  local realNodePath
-  realNodePath="$(node -p process.execPath 2>/dev/null)" || return 0
-  [[ -x "$realNodePath" ]] || return 0
-  PATH="$(dirname -- "$realNodePath"):$PATH"
+putRealNodeAndRustAheadOfMiseShimsSinceTheyRefuseConfigUnderSandboxHome() {
+  local realNodePath rustSysroot
+  if [[ "$(command -v cargo)" == "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims/cargo" ]] && rustSysroot="$(rustc --print sysroot 2>/dev/null)" && [[ -x "$rustSysroot/bin/cargo" ]]; then
+    PATH="$rustSysroot/bin:$PATH"
+    export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+  fi
+  if realNodePath="$(node -p process.execPath 2>/dev/null)" && [[ -x "$realNodePath" ]]; then
+    PATH="$(dirname -- "$realNodePath"):$PATH"
+  fi
   export PATH
 }
-putRealNodeAheadOfMiseShimsSinceTheyRefuseConfigUnderSandboxHome
+putRealNodeAndRustAheadOfMiseShimsSinceTheyRefuseConfigUnderSandboxHome
 
 failures=0
 sandbox=""
