@@ -4,7 +4,7 @@ Work one skill until it rests. The design is settled in the archived `skill-impr
 
 ## 1. Cases
 
-No `cases/<skill>/frozen.json` in the state folder: spawn a fresh agent (`opus`) to follow `cases.md` for `ai/skills/<skill>`, and wait. Leave the held-out cases and `coverage.md` unlisted and unread, and keep them, and anything printed about a single one, out of every proposer's prompt: an edit fitted to them proves nothing.
+No `cases/<skill>/frozen.json` in the state folder: spawn a fresh agent (`opus`) to follow `cases.md` for `ai/skills/<skill>`, and wait. Put `Scope:`, `Out of scope:`, and `Definition of done:` on separate lines in its prompt (`Scope: cases/<skill>/` in the state folder, `Out of scope: repo files and other skills`, `Definition of done: cases/<skill>/frozen.json is written and verified`). Leave the held-out cases and `coverage.md` unlisted and unread, and keep them, and anything printed about a single one, out of every proposer's prompt: an edit fitted to them proves nothing.
 
 ## 2. Propose
 
@@ -15,8 +15,10 @@ No `cases/<skill>/frozen.json` in the state folder: spawn a fresh agent (`opus`)
 - Keep every rule that guards against data loss, a leaked secret, a public mistake, or an irreversible action. Write nothing that only makes sense for a tuning case, and no example, name, or number seen in a case or a trace: they are private and the repo is public.
 - Let the description ask for the skill in the same situations as before, plus those of any skill merged into it: it sits in every session, and no case shows the cost of a skill loading when it is not wanted.
 - Merging into or retiring a skill is allowed when its work is done without it; edit every touched skill in the same candidate.
-- Scope: the `ai/skills/` folder there. Out of scope: every path outside the proposer folder, `ai/skills/improving-skills`, and any other case set.
-- Definition of done: `node ai/hooks/skill-lint.mjs`, run in the proposer folder, passes, the skill's own tests pass, and the reply is one line naming the hypothesis.
+
+Scope: the `ai/skills/` folder there.
+Out of scope: every path outside the proposer folder, `ai/skills/improving-skills`, and any other case set.
+Definition of done: `node ai/hooks/skill-lint.mjs`, run in the proposer folder, passes, the skill's own tests pass, and the reply is one line naming the hypothesis.
 
 ## 3. Tune
 

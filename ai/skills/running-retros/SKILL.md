@@ -40,11 +40,11 @@ Any status but 0 is a failure to fix, and its empty output proves nothing. A dig
 
 ## Step 2: Complain in a fresh context
 
-Spawn one `general-purpose` agent. Its prompt carries only absolute paths: the brief [subskills/complain.md](subskills/complain.md) to follow, the digest file, the repo key, and the complaints file to create in the scratchpad. Leave the brief unread here, and add no incidents or conclusions of your own.
+Spawn one `general-purpose` agent. Its prompt carries only absolute paths, with `Scope:`, `Out of scope:`, and `Definition of done:` on separate lines: the brief [subskills/complain.md](subskills/complain.md) to follow, the digest file, the repo key, and the complaints file to create in the scratchpad. Leave the brief unread here, and add no incidents or conclusions of your own.
 
 ## Step 3: Judge in a fresh context
 
-Only a context outside the session that did the work may judge it. Spawn one `general-purpose` agent. Its prompt carries only absolute paths: the brief [subskills/judge.md](subskills/judge.md) to follow, the digest, complaints, review-comments and `ledger.ts show` output files, and the scratch path for its run file. Leave the brief unread here, and add no candidate incidents or conclusions, which anchor the judge. It edits nothing else and is done when `validate-report.ts` accepts its run file.
+Only a context outside the session that did the work may judge it. Spawn one `general-purpose` agent. Its prompt carries only absolute paths, with `Scope:`, `Out of scope:`, and `Definition of done:` on separate lines: the brief [subskills/judge.md](subskills/judge.md) to follow, the digest, complaints, review-comments and `ledger.ts show` output files, and the scratch path for its run file. Leave the brief unread here, and add no candidate incidents or conclusions, which anchor the judge. It edits nothing else and is done when `validate-report.ts` accepts its run file.
 
 Step 4 validates again; send any errors back to the same agent once, and if it fails again stop with them.
 

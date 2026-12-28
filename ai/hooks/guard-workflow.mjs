@@ -331,42 +331,36 @@ async function specGateDenialReason(transcriptPath, specsDirectory) {
 }
 
 function isRunAsShellCommand(textBeforeQuote) {
-  const currentCommandText = textBeforeQuote.split(/[;&|\n]/).pop();
-  return SHELL_EVALUATES_NEXT_WORD.test(textBeforeQuote) || SHELL_RUNS_NEXT_WORD.test(textBeforeQuote) || COMMAND_STRING_RUNNER.test(currentCommandText);
+  const beforeQuote = textBeforeQuote.replace(/(?:\s+--|\s*['"]{2}|\$)+\s*$/, " ");
+  return SHELL_EVALUATES_NEXT_WORD.test(beforeQuote) || SHELL_RUNS_NEXT_WORD.test(beforeQuote) || COMMAND_STRING_RUNNER.test(beforeQuote.split(/[;&|\n]/).pop());
 }
-
-function maskSingleQuotedText(command, { shouldMaskInertDoubleQuotes = false } = {}) {
+function maskInertQuote(quotedWord, emptyQuote, maskedCommand, shouldMaskSeparators) {
+  if (isRunAsShellCommand(maskedCommand)) return quotedWord;
+  if (/\s/.test(quotedWord)) return emptyQuote;
+  return shouldMaskSeparators ? quotedWord.replace(/[;&|()]/g, "_") : quotedWord;
+}
+const MASK_OPTIONS = { default: { shouldMaskInertDoubleQuotes: false, shouldMaskSeparators: false }, double: { shouldMaskInertDoubleQuotes: true, shouldMaskSeparators: false }, foreground: { shouldMaskInertDoubleQuotes: true, shouldMaskSeparators: true } };
+function maskSingleQuotedText(command, options = MASK_OPTIONS.default) {
   let maskedCommand = "";
   let index = 0;
   let isInsideDoubleQuotes = false;
   while (index < command.length) {
     const character = command[index];
-    if (character === "\\") {
-      maskedCommand += command.slice(index, index + 2);
-      index += 2;
-      continue;
-    }
-    if (character === '"' && shouldMaskInertDoubleQuotes) {
+    if (character === "\\") { maskedCommand += command.slice(index, index + 2); index += 2; continue; }
+    if (character === '"' && options.shouldMaskInertDoubleQuotes) {
       const closingIndex = closingQuoteIndex(command, index);
       if (closingIndex === -1) return maskedCommand + command.slice(index);
       const quotedWord = command.slice(index, closingIndex + 1);
       if (/\$\(|`/.test(quotedWord)) return maskedCommand + maskSingleQuotedText(command.slice(index));
-      const isInert = /\s/.test(quotedWord) && !isRunAsShellCommand(maskedCommand);
-      maskedCommand += isInert ? '""' : quotedWord;
+      maskedCommand += maskInertQuote(quotedWord, '""', maskedCommand, options.shouldMaskSeparators);
       index = closingIndex + 1;
       continue;
     }
     if (character === '"') isInsideDoubleQuotes = !isInsideDoubleQuotes;
-    if (character !== "'" || isInsideDoubleQuotes) {
-      maskedCommand += character;
-      index += 1;
-      continue;
-    }
+    if (character !== "'" || isInsideDoubleQuotes) { maskedCommand += character; index += 1; continue; }
     const closingIndex = command.indexOf("'", index + 1);
     if (closingIndex === -1) return maskedCommand + command.slice(index);
-    const quotedText = command.slice(index, closingIndex + 1);
-    const isEvaluatedByShell = SHELL_EVALUATES_NEXT_WORD.test(maskedCommand);
-    maskedCommand += isEvaluatedByShell || !/\s/.test(quotedText) ? quotedText : "''";
+    maskedCommand += maskInertQuote(command.slice(index, closingIndex + 1), "''", maskedCommand, options.shouldMaskSeparators);
     index = closingIndex + 1;
   }
   return maskedCommand;
@@ -500,7 +494,7 @@ function guardKillSelfMatch(command) {
 }
 
 function teamReviewPostTexts(command, cwd) {
-  const executedText = maskSingleQuotedText(maskLiteralHeredocBodies(command.replace(/\\\r?\n/g, " ")), { shouldMaskInertDoubleQuotes: true });
+  const executedText = maskSingleQuotedText(maskLiteralHeredocBodies(command.replace(/\\\r?\n/g, " ")), MASK_OPTIONS.double);
   const mentionsTeamReview = executedText.includes("team-review") || cwd.includes("team-review");
   if (!mentionsTeamReview || !TEAM_REVIEW_POST_CALL.test(executedText)) return [];
   const statements = topLevelStatements(command);
@@ -807,7 +801,7 @@ function isMergeConclusion(command, repositoryDirectory) {
 }
 
 async function guardRawCommit(command, transcriptPath, cwd) {
-  const executedText = maskSingleQuotedText(maskLiteralHeredocBodies(command), { shouldMaskInertDoubleQuotes: true });
+  const executedText = maskSingleQuotedText(maskLiteralHeredocBodies(command), MASK_OPTIONS.double);
   if (!GIT_COMMIT_OR_PUSH.test(executedText)) return;
   if (isEveryCommitOrPushThrowaway(command)) return;
   const hasLandingRun = fs.existsSync(transcriptPath) && (await hasSkillRunSinceLastPrompt(transcriptPath, LANDING_SKILLS));
@@ -1096,7 +1090,7 @@ const BACKGROUND_TASKS_DISABLED_VARIABLES = ["CLAUDE_CODE_DISABLE_BACKGROUND_TAS
 function guardForegroundBuild(toolInput) {
   if (toolInput.run_in_background === true) return;
   if (BACKGROUND_TASKS_DISABLED_VARIABLES.some((variableName) => /^(?:1|true|yes)$/i.test(process.env[variableName] ?? ""))) return;
-  const scannedCommand = maskSingleQuotedText(maskLiteralHeredocBodies(String(toolInput.command || "").replace(/\\\r?\n/g, " ")));
+  const scannedCommand = maskSingleQuotedText(maskLiteralHeredocBodies(String(toolInput.command || "").replace(/\\\r?\n/g, " ")), MASK_OPTIONS.foreground);
   const longCommand = FOREGROUND_LONG_COMMAND.exec(scannedCommand);
   if (!longCommand) return;
   denyPreToolUse(

@@ -348,6 +348,19 @@ test("a long build, suite, install, or converge in the foreground is denied for 
     "npm it",
     "sh -c 'npm ci'",
     'bash -c "pnpm install"',
+    'bash -c -- "npm install"',
+    'sh -c -- "npm install"',
+    'eval -- "npm install"',
+    'bash -c """npm install"',
+    "bash -lc 'true&&run-all.sh'",
+    "bash -ec 'true&&dot'",
+    "sh -xc '(dot)'",
+    "ssh host 'true&&run-all.sh'",
+    "docker exec c 'foo;run-all.sh'",
+    "bash -c $'true&&run-all.sh'",
+    '"/tmp/dir(1)/run-all.sh"',
+    "'/tmp/dir(1)/run-all.sh'",
+    '"/tmp/a;b/script/bootstrap"',
     "bash -x test/run-all.sh",
     "cd test && ./run-all.sh",
   ];
@@ -357,7 +370,20 @@ test("a long build, suite, install, or converge in the foreground is denied for 
     const backgroundCall = { tool_name: "Bash", tool_input: { command, run_in_background: true }, transcript_path: transcriptPath };
     assert.equal(decisionFor(backgroundCall).decision, "allow", command);
   }
-  for (const command of ["dot status", "dot --help", "npm test -- export", "yarn test", "grep -n 'npm install' README.md", "bash ai/test.sh", "echo dotfiles", "cat ~/.dotfiles/AGENTS.md"]) {
+  for (const command of [
+    "dot status",
+    "dot --help",
+    "npm test -- export",
+    "yarn test",
+    "grep -n 'npm install' README.md",
+    'grep -n "npm install" README.md',
+    'grep -E "(dot|foo)" README.md',
+    "grep -E '(dot|foo)' README.md",
+    'rg -n "foo|dot|run-all.sh" ai/',
+    "bash ai/test.sh",
+    "echo dotfiles",
+    "cat ~/.dotfiles/AGENTS.md",
+  ]) {
     assert.equal(decisionFor(bashCall(command, transcriptPath)).decision, "allow", command);
   }
   assert.equal(decisionFor(bashCall("npm ci", transcriptPath), { ...ATTENDED, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" }).decision, "allow");
