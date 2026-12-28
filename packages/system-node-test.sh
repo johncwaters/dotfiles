@@ -343,6 +343,26 @@ for heldFile in pipewire.service.d/10-path.conf service.d/10-path.conf default.t
     logLacks 'remove -y nodejs'
 done
 
+mkdir -p "$userUnitDirectory/default.target.wants"
+ln -s /usr/lib/systemd/user/pipewire.service "$userUnitDirectory/default.target.wants/pipewire.service"
+ln -s /lib/systemd/user/wireplumber.service "$userUnitDirectory/default.target.wants/wireplumber.service"
+ln -s pipewire-pulse.alias.service "$userUnitDirectory/pipewire-pulse.service"
+ln -s /usr/share/systemd/user/pipewire-pulse.service "$userUnitDirectory/pipewire-pulse.alias.service"
+ln -s /dev/null "$userUnitDirectory/tracker-miner.service"
+linkCoreUtilities --into "$stubBin" rm
+: > "$commandLog"
+runInstall > /dev/null || true
+withdrawCommand rm
+check "user unit links that resolve into a vendor unit folder or /dev/null let NodeSource node go while no user manager runs" \
+  logHas 'remove -y nodejs'
+ln -s /opt/units/app.service "$userUnitDirectory/default.target.wants/app.service"
+: > "$commandLog"
+runInstall > /dev/null || true
+rm -rf -- "${userUnitDirectory:?}/default.target.wants"
+rm -f -- "$userUnitDirectory/pipewire-pulse.service" "$userUnitDirectory/pipewire-pulse.alias.service" "$userUnitDirectory/tracker-miner.service"
+check "a user unit link into a folder no package owns keeps NodeSource node while no user manager runs" \
+  logLacks 'remove -y nodejs'
+
 mkdir -p "$sandbox/.config/autostart"
 printf '[Desktop Entry]\nExec=/usr/bin/true\n' > "$sandbox/.config/autostart/watcher.desktop"
 linkCoreUtilities --into "$stubBin" rm

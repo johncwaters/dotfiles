@@ -201,14 +201,38 @@ launchAgentPaths() {
     END { flush() }'
 }
 
+isVendorUserUnitFolder() {
+  case "$1" in
+    /usr/lib/systemd/user | /lib/systemd/user | /usr/share/systemd/user) return 0 ;;
+  esac
+  return 1
+}
+
+isLinkToVendorUserUnit() {
+  local unitPath="$1"
+  local linkTarget
+  local hopCount=0
+  while [[ -L "$unitPath" ]] && ((hopCount < 8)); do
+    linkTarget="$(readlink -- "$unitPath")" || return 1
+    [[ "$linkTarget" == /* ]] || linkTarget="${unitPath%/*}/$linkTarget"
+    unitPath="$linkTarget"
+    hopCount=$((hopCount + 1))
+  done
+  ((hopCount > 0)) || return 1
+  [[ "$unitPath" == /dev/null ]] || isVendorUserUnitFolder "${unitPath%/*}"
+}
+
 folderMayHold() {
   local folder="$1"
   local pattern
+  local heldPath
   shift
   [[ -e "$folder" ]] || return 1
   [[ -r "$folder" && -x "$folder" ]] || return 0
   for pattern in "$@"; do
-    compgen -G "$folder/$pattern" > /dev/null && return 0
+    while IFS= read -r heldPath; do
+      isLinkToVendorUserUnit "$heldPath" || return 0
+    done < <(compgen -G "$folder/$pattern")
   done
   return 1
 }
@@ -221,9 +245,7 @@ userScopeHoldsNoServices() {
   [[ -e "$runtimeRoot/user/$(id -u)" ]] && return 1
   unitDirectories="$(systemd-analyze --user unit-paths 2>/dev/null)" || return 1
   while IFS= read -r unitDirectory; do
-    case "$unitDirectory" in
-      /usr/lib/systemd/user | /lib/systemd/user | /usr/share/systemd/user) continue ;;
-    esac
+    isVendorUserUnitFolder "$unitDirectory" && continue
     folderMayHold "$unitDirectory" '*.service' '*service.d' '*.wants/*.service' '*.requires/*.service' '*.upholds/*.service' &&
       return 1
   done <<< "$unitDirectories"
