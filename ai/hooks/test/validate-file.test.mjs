@@ -53,6 +53,23 @@ test("Rust that no edition can parse is denied at its position, and code valid i
   }
 });
 
+test("Ruff in a mise release folder or bin folder judges Python, and a repo Ruff config it rejects cannot deny valid code", () => {
+  for (const releaseFolder of ["ruff-aarch64-apple-darwin", "bin"]) {
+    const miseData = path.join(validatorHome, `mise-${releaseFolder}`);
+    const ruffFolder = path.join(miseData, "installs", "ruff", "latest", releaseFolder);
+    fs.mkdirSync(ruffFolder, { recursive: true });
+    writeExecutable(path.join(ruffFolder, "ruff"), `#!${process.execPath}
+const content = require("node:fs").readFileSync(0, "utf8");
+if (!process.argv.includes("--isolated")) { console.error("ruff failed\\n  Cause: unknown field \`line-lenght\`"); process.exit(2); }
+if (content.includes("def f(:")) { console.error("error: Failed to parse f.py:1:7: Expected ')', found ':'"); process.exit(2); }
+process.stdout.write(content);
+`);
+    const ruffEnvironment = { ...validatorEnvironment, MISE_DATA_DIR: miseData };
+    assert.equal(validateWrite({ file_path: "a.py", content: "x = 1\n" }, ruffEnvironment).stdout, "", releaseFolder);
+    assert.match(readDenialReason(validateWrite({ file_path: "a.py", content: "def f(:\n    pass\n" }, ruffEnvironment)), /line 1, column 7[^]*invalid Python: Expected/);
+  }
+});
+
 test("ordinary text and allowed whitespace pass without a parser", () => {
   const hookProcess = validateWrite({ file_path: "a.txt", content: "hello\tworld\n\r\f" });
   assert.equal(hookProcess.status, 0, hookProcess.stderr);

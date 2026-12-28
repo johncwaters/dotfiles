@@ -382,13 +382,16 @@ export function pythonBin() {
 }
 
 export function pythonToolCommand(toolName) {
-  const miseBinary = path.join(miseDataDirectory(), "installs", toolName, "latest", ".mise-bins", toolName);
-  return exists(miseBinary) ? [miseBinary] : [pythonBin(), "-c", `import sys; sys.path = [entry for entry in sys.path if entry]; import runpy; runpy.run_module("${toolName}", run_name="__main__")`];
+  const install = path.join(miseDataDirectory(), "installs", toolName, "latest");
+  const releaseFolders = exists(install) ? fs.readdirSync(install).map((name) => path.join(install, name)) : [];
+  const folders = [install, path.join(install, ".mise-bins"), path.join(install, "bin"), ...releaseFolders];
+  const miseBinary = folders.map((folder) => path.join(folder, toolName)).find(exists);
+  return miseBinary ? [miseBinary] : [pythonBin(), "-c", `import sys; sys.path = [entry for entry in sys.path if entry]; import runpy; runpy.run_module("${toolName}", run_name="__main__")`];
 }
 
 function validatePython(content) {
   const [python, ...ruffArguments] = pythonToolCommand("ruff");
-  const r = runStdin(python, [...ruffArguments, "format", "--stdin-filename", "f.py", "-"], content);
+  const r = runStdin(python, [...ruffArguments, "format", "--isolated", "--stdin-filename", "f.py", "-"], content);
   if (r.error || r.status === 0) return null;
   const err = (r.stderr || r.stdout || "").trim();
   // Missing Ruff must fail open under the shared decision-engine contract.
