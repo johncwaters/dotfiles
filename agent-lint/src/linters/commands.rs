@@ -1,5 +1,5 @@
 use super::Linter;
-use super::programs::{biome_program, oxlint_script, program, program_without_a_shim, python, type_checker_script};
+use super::programs::{biome_program, cargo_program, oxlint_script, program, program_without_a_shim, python, type_checker_script};
 use super::rule_data::{OXLINT_DEFAULTS_CONFIG_NAME, RuffRules, RuleData};
 use super::workspace::Workspace;
 use std::path::{Path, PathBuf};
@@ -117,7 +117,7 @@ pub fn missing_linters() -> Vec<&'static str> {
         Linter::Ty => python_tool("ty").is_some(),
         Linter::PythonScopes => python().is_some(),
         Linter::ShellCheck => program("shellcheck").is_some(),
-        Linter::Clippy => program("cargo").is_some(),
+        Linter::Clippy => cargo_program().is_some(),
         Linter::ImportCircles => true,
     };
     Linter::ALL.into_iter().filter(|linter| !is_installed(linter)).map(Linter::name).collect()

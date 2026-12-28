@@ -308,3 +308,39 @@ fn uppercase_scripts_bom_jsonc_and_config_folder_replacements_are_judged() {
     let head_dir = tree_of(&dir_repo, &[("biome.json/app.ts", "const unused = 1;\n")]);
     assert_eq!(judged(&dir_repo, &base_dir, &head_dir).status.code(), Some(1));
 }
+
+#[cfg(unix)]
+#[test]
+fn clippy_bypasses_mise_cargo_shim_on_path() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repository = empty_repository("clippy-mise-shim");
+    let manifest = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let base = tree_of(&repository, &[("Cargo.toml", manifest), ("src/lib.rs", "pub fn answer() -> i32 { 42 }\n")]);
+    let head = tree_of(&repository, &[("Cargo.toml", manifest), ("src/lib.rs", "pub fn answer(value: Option<i32>) -> i32 { value.unwrap() }\n")]);
+
+    let fake_root = repository.join(".fake-mise");
+    let shims = fake_root.join("shims");
+    std::fs::create_dir_all(&shims).unwrap();
+    let fake_mise = fake_root.join("mise");
+    std::fs::write(&fake_mise, "#!/bin/sh\necho 'mise by @jdx – installing 1 tool' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&fake_mise, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for tool in ["cargo", "cargo-clippy", "rustc", "sccache"] {
+        std::os::unix::fs::symlink(&fake_mise, shims.join(tool)).unwrap();
+    }
+
+    let existing_path = std::env::var_os("PATH").unwrap_or_default();
+    let poisoned_path = std::env::join_paths(std::iter::once(shims).chain(std::env::split_paths(&existing_path))).unwrap();
+    let output = Command::new(program())
+        .current_dir(&repository)
+        .env("PATH", poisoned_path)
+        .env("RUSTC_WRAPPER", "sccache")
+        .env("XDG_STATE_HOME", std::env::temp_dir().join(format!("agent-lint-test-{}", std::process::id())))
+        .args(["commit", "--base", &base, "--head", &head, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    let verdict: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(verdict["unjudged"].as_array().unwrap().is_empty(), "{verdict}");
+    assert!(!verdict["refusals"].as_array().unwrap().is_empty(), "{verdict}");
+}

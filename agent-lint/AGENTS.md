@@ -24,8 +24,8 @@ code must stay writable (`tests/after_edit.rs`).
   Cargo replays one tree's warnings for the other.
 - Workspace links in `node_modules` are re-pointed at each checkout, or both trees would see the live package.
 
-Ruff and ty never run through a mise shim, since a shim reads the repo's mise config and may install a tool
-instead of judging (`ai/skills/improving-skills/test/measure.test.ts`).
+Ruff, ty, and cargo never run through a mise shim, since a shim reads the repo's mise config and may install a tool
+instead of judging (`ai/skills/improving-skills/test/measure.test.ts`, `tests/commit.rs`).
 
 `tools/` holds the limits and rule lists outside every repo, so no repo config loosens them and the skill loop can
 tighten them. Its `standard/` twin leaves Rust out, since build scripts would run outside the loop's sandbox.

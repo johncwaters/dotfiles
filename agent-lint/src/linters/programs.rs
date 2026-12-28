@@ -15,11 +15,15 @@ fn mise_install_of(tool: &str) -> PathBuf {
     var_os("MISE_DATA_DIR").map_or_else(from_data_home, PathBuf::from).join("installs").join(tool).join("latest")
 }
 
-fn from_mise(tool: &str) -> Option<PathBuf> {
-    let install = mise_install_of(tool);
+fn from_mise_tool(mise_tool: &str, binary_name: &str) -> Option<PathBuf> {
+    let install = mise_install_of(mise_tool);
     let release_folders = install.read_dir().into_iter().flatten().flatten().map(|entry| entry.path());
-    let folders = [install.join(".mise-bins"), install.join("bin")].into_iter().chain(release_folders);
-    folders.map(|folder| folder.join(tool)).find(|program| program.is_file())
+    let folders = [install.clone(), install.join(".mise-bins"), install.join("bin")].into_iter().chain(release_folders);
+    folders.map(|folder| folder.join(binary_name)).find(|program| program.is_file() && !is_a_mise_shim(program))
+}
+
+fn from_mise(tool: &str) -> Option<PathBuf> {
+    from_mise_tool(tool, tool)
 }
 
 fn every_program_on_the_path(program_name: &str) -> Vec<PathBuf> {
@@ -41,6 +45,19 @@ pub fn program(tool: &str) -> Option<PathBuf> {
 
 pub fn program_without_a_shim(tool: &str) -> Option<PathBuf> {
     from_mise(tool).or_else(|| every_program_on_the_path(tool).into_iter().find(|program| !is_a_mise_shim(program)))
+}
+
+pub fn is_a_mise_shim_dir(folder: &Path) -> bool {
+    ["cargo", "cargo-clippy", "rustc"].into_iter().any(|tool| is_a_mise_shim(&folder.join(tool)))
+}
+
+pub fn cargo_program() -> Option<PathBuf> {
+    let from_cargo_home = || {
+        let cargo_home =
+            var_os("CARGO_HOME").map(PathBuf::from).filter(|folder| folder.is_absolute()).or_else(|| Some(home()).filter(|folder| folder.is_absolute()).map(|folder| folder.join(".cargo")))?;
+        Some(cargo_home.join("bin/cargo")).filter(|program| program.is_file() && !is_a_mise_shim(program))
+    };
+    from_mise_tool("rust", "cargo").or_else(from_cargo_home).or_else(|| program_without_a_shim("cargo"))
 }
 
 fn is_in_venv(program: &Path) -> bool {

@@ -2,7 +2,7 @@ use super::engine::{Bench, Silence, first_words_of};
 use super::{Answer, Finding, Request, is_under};
 use crate::language::{extension_of, is_test_file};
 use crate::linters::Linter;
-use crate::linters::programs::program;
+use crate::linters::programs::{cargo_program, is_a_mise_shim_dir};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -73,8 +73,17 @@ fn crate_folders(request: &Request, files: &[String]) -> BTreeSet<PathBuf> {
 }
 
 fn cargo(folder: &Path) -> Result<Command, Silence> {
-    let mut command = Command::new(program("cargo").ok_or_else(|| Silence::Fatal("cargo is not installed".to_owned()))?);
-    command.current_dir(folder).env("CARGO_NET_OFFLINE", "true").env("RUSTUP_AUTO_INSTALL", "0");
+    let binary = cargo_program().ok_or_else(|| Silence::Fatal("cargo is not installed".to_owned()))?;
+    let mut command = Command::new(&binary);
+    if let Some(bin_dir) = binary.parent() {
+        let existing = std::env::var_os("PATH").unwrap_or_default();
+        let filtered = std::env::split_paths(&existing).filter(|entry| !entry.as_os_str().is_empty() && !is_a_mise_shim_dir(entry));
+        let combined = std::iter::once(bin_dir.to_path_buf()).chain(filtered);
+        if let Ok(search_path) = std::env::join_paths(combined) {
+            command.env("PATH", search_path);
+        }
+    }
+    command.current_dir(folder).env("CARGO_NET_OFFLINE", "true").env("RUSTUP_AUTO_INSTALL", "0").env_remove("RUSTC_WRAPPER");
     Ok(command)
 }
 
