@@ -7,6 +7,10 @@ writeSystemctlReportingServicePath() {
   writeStub systemctl <<'STUB'
 #!/usr/bin/env bash
 printf 'systemctl %s\n' "$*" >> "$DOTFILES_TEST_LOG"
+if [[ -f "$DOTFILES_TEST_STATE/user-manager-absent" && " $* " == *' --user '* ]]; then
+  printf 'Failed to connect to bus: No medium found\n' >&2
+  exit 1
+fi
 [[ -f "$DOTFILES_TEST_STATE/pinned-service-path" && " $* " == *' show '* && " $* " == *' --user '* ]] || exit 0
 printf 'Id=pipewire.service\nEnvironment=\n\nEnvironment=PATH=%s HOME=/nowhere\nId=pinned.service\n' \
   "$(< "$DOTFILES_TEST_STATE/pinned-service-path")"
@@ -106,6 +110,58 @@ check "the converge says it could not read what reaches node when the crontab ca
   outputMatches "$unreadableCronOutput" 'system node.*kept, could not read which services or cron jobs reach it'
 withdrawCommand crontab
 rm -f -- "$stubState/account-crontab-refusal" "$stubState/account-crontab"
+
+userScopeOnlyListed() {
+  logHas 'systemd-analyze --user unit-paths' && ! grep '^systemd-analyze ' "$commandLog" | grep -qvx 'systemd-analyze --user unit-paths'
+}
+
+writeStub systemd-analyze <<'STUB'
+#!/usr/bin/env bash
+printf 'systemd-analyze %s\n' "$*" >> "$DOTFILES_TEST_LOG"
+cat "$DOTFILES_TEST_STATE/user-unit-paths"
+STUB
+provideCommand systemd-analyze
+userUnitDirectory="$sandbox/.config/systemd/user"
+mkdir -p "$userUnitDirectory/timers.target.wants"
+printf '%s\n' "$userUnitDirectory" "$sandbox/.local/share/systemd/user" /usr/lib/systemd/user > "$stubState/user-unit-paths"
+: > "$stubState/user-manager-absent"
+linkCoreUtilities --into "$stubBin" rm
+: > "$commandLog"
+noUserManagerOutput="$(runInstall)" || true
+withdrawCommand rm
+check "an account with no user manager and no user unit of its own lets NodeSource node go" logHas 'remove -y nodejs'
+check "an account with no user manager no longer warns that it could not read what reaches node" \
+  outputLacks "$noUserManagerOutput" 'could not read'
+check "the user scope is read only through systemd-analyze's unit paths" userScopeOnlyListed
+
+: > "$userUnitDirectory/watcher.service"
+: > "$commandLog"
+userUnitOutput="$(runInstall)" || true
+rm -f -- "$userUnitDirectory/watcher.service"
+check "an account user unit while no user manager runs keeps NodeSource node" logLacks 'remove -y nodejs'
+check "the converge says it could not read what reaches node while an account user unit exists" \
+  outputMatches "$userUnitOutput" 'system node.*kept, could not read which services or cron jobs reach it'
+
+for heldFile in pipewire.service.d/10-path.conf service.d/10-path.conf default.target.wants/app.service \
+  ../../autostart/watcher.desktop; do
+  mkdir -p "$userUnitDirectory/${heldFile%/*}"
+  : > "$userUnitDirectory/$heldFile"
+  : > "$commandLog"
+  runInstall > /dev/null || true
+  rm -rf -- "${userUnitDirectory:?}/${heldFile%/*}"
+  check "an account's $heldFile under its user unit folder keeps NodeSource node while no user manager runs" \
+    logLacks 'remove -y nodejs'
+done
+
+mkdir -p "$sandbox/run/user/$(id -u)"
+: > "$commandLog"
+runtimeDirectoryOutput="$(runInstall)" || true
+rmdir "$sandbox/run/user/$(id -u)" "$sandbox/run/user"
+check "a user runtime directory the manager cannot answer for keeps NodeSource node" logLacks 'remove -y nodejs'
+check "the converge says it could not read what reaches node while a user runtime directory exists" \
+  outputMatches "$runtimeDirectoryOutput" 'system node.*kept, could not read which services or cron jobs reach it'
+withdrawCommand systemd-analyze
+rm -f -- "$stubState/user-manager-absent" "$stubState/user-unit-paths"
 shellPathPrefix=""
 withdrawCommand dpkg-query
 rm -f -- "$stubState/pinned-service-path"

@@ -188,6 +188,39 @@ cronJobPaths() {
   return 0
 }
 
+folderMayHold() {
+  local folder="$1"
+  local pattern
+  shift
+  [[ -e "$folder" ]] || return 1
+  [[ -r "$folder" && -x "$folder" ]] || return 0
+  for pattern in "$@"; do
+    compgen -G "$folder/$pattern" > /dev/null && return 0
+  done
+  return 1
+}
+
+userScopeHoldsNoServices() {
+  local runtimeRoot
+  local unitDirectories
+  local unitDirectory
+  local autostartFolder
+  runtimeRoot="$(dirname -- "$(dirname -- "$(sandboxRedirectedPath "${DOTFILES_SYSTEMD_RUNTIME_PATH:-}" /run/systemd/system)")")"
+  [[ -e "$runtimeRoot/user/$(id -u)" ]] && return 1
+  unitDirectories="$(systemd-analyze --user unit-paths 2>/dev/null)" || return 1
+  while IFS= read -r unitDirectory; do
+    case "$unitDirectory" in
+      /usr/lib/systemd/user | /lib/systemd/user | /usr/share/systemd/user) continue ;;
+    esac
+    folderMayHold "$unitDirectory" '*.service' '*service.d' '*.wants/*.service' '*.requires/*.service' '*.upholds/*.service' &&
+      return 1
+  done <<< "$unitDirectories"
+  for autostartFolder in "$HOME/.config/autostart" "${XDG_CONFIG_HOME:-$HOME/.config}/autostart"; do
+    folderMayHold "$autostartFolder" '*.desktop' && return 1
+  done
+  return 0
+}
+
 pinnedServicePaths() {
   cronJobPaths || return 1
   if isDarwin; then
@@ -196,7 +229,8 @@ pinnedServicePaths() {
   fi
   command -v systemctl >/dev/null 2>&1 || return 0
   [[ -d "$(sandboxRedirectedPath "${DOTFILES_SYSTEMD_RUNTIME_PATH:-}" /run/systemd/system)" ]] || return 0
-  systemdServicePaths && systemdServicePaths --user
+  systemdServicePaths || return 1
+  systemdServicePaths --user || userScopeHoldsNoServices
 }
 
 servicesStrandedByRetiring() {
