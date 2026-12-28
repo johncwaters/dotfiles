@@ -603,7 +603,7 @@ check "pyyaml retry uses noninteractive pip" \
 
 check "no command was refused for reaching outside the stubs" logLacks "sudo refused"
 systemctlOnlyRead() {
-  ! grep '^systemctl ' "$commandLog" | grep -qvE '^systemctl (--user )?show '
+  ! grep '^systemctl ' "$commandLog" | grep -qvE '^systemctl (--user )?show( |-environment$)'
 }
 
 check "systemd is only ever read" systemctlOnlyRead

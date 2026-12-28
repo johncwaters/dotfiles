@@ -11,12 +11,23 @@ if [[ -f "$DOTFILES_TEST_STATE/user-manager-absent" && " $* " == *' --user '* ]]
   printf 'Failed to connect to bus: No medium found\n' >&2
   exit 1
 fi
+if [[ " $* " == *' show-environment '* && -f "$DOTFILES_TEST_STATE/manager-path" ]]; then
+  managerPath="$(< "$DOTFILES_TEST_STATE/manager-path")"
+  [[ "$managerPath" != *' '* ]] || managerPath="\$'$managerPath'"
+  printf 'LANG=C.UTF-8\nPATH=%s\n' "$managerPath"
+fi
 [[ -f "$DOTFILES_TEST_STATE/pinned-service-path" && " $* " == *' show '* && " $* " == *' --user '* ]] || exit 0
 printf 'Id=pipewire.service\nEnvironment=\n\nEnvironment=PATH=%s HOME=/nowhere\nId=pinned.service\n' \
   "$(< "$DOTFILES_TEST_STATE/pinned-service-path")"
-[[ -f "$DOTFILES_TEST_STATE/pinned-environment-file" ]] || exit 0
-printf '\nEnvironment=PATH=/usr/local/bin\nEnvironmentFiles=%s (ignore_errors=yes)\nId=from-file.service\n' \
-  "$(< "$DOTFILES_TEST_STATE/pinned-environment-file")"
+if [[ -f "$DOTFILES_TEST_STATE/pinned-environment-file" ]]; then
+  fromFileServicePath=/usr/local/bin
+  [[ -f "$DOTFILES_TEST_STATE/from-file-service-path" ]] && fromFileServicePath="$(< "$DOTFILES_TEST_STATE/from-file-service-path")"
+  printf '\nEnvironment=PATH=%s\nEnvironmentFiles=%s (ignore_errors=yes)\nId=from-file.service\n' \
+    "$fromFileServicePath" "$(< "$DOTFILES_TEST_STATE/pinned-environment-file")"
+fi
+[[ -f "$DOTFILES_TEST_STATE/listed-units" ]] || exit 0
+printf '\n'
+cat "$DOTFILES_TEST_STATE/listed-units"
 STUB
   provideCommand systemctl
 }
@@ -53,6 +64,35 @@ check "a service reading the system-wide /etc/environment PATH lets NodeSource n
 check "the converge does not name a service that only reads /etc/environment" \
   outputLacks "$systemEnvironmentRunOutput" 'from-file.service'
 
+printf 'PATH="%s"\n' "$sandbox/.local/share/mise/shims" > "$sandbox/etc/environment"
+printf '%s\n' "$sandbox/etc/environment" > "$stubState/pinned-environment-file"
+printf '%s\n' "$pinnedServiceDirectory" > "$stubState/from-file-service-path"
+linkCoreUtilities --into "$stubBin" rm
+: > "$commandLog"
+runInstall > /dev/null || true
+withdrawCommand rm
+rm -f -- "$stubState/pinned-environment-file" "$stubState/from-file-service-path" "$sandbox/etc/environment"
+check "a service whose /etc/environment PATH overrides its own Environment= PATH lets NodeSource node go" \
+  logHas 'remove -y nodejs'
+
+npxDirectory="$sandbox/npx-bin"
+mkdir -p "$npxDirectory"
+printf '#!/usr/bin/env node\n' > "$npxDirectory/npx"
+chmod +x "$npxDirectory/npx"
+printf '%s:%s:%s\n' "$sandbox/My Tools" "$npxDirectory" "$pinnedServiceDirectory" > "$stubState/manager-path"
+printf 'ExecStart={ path=npx ; argv[]=npx watcher ; ignore_errors=no ; status=0/0 }\nId=npx-watcher.service\n\n%s\n' \
+  'ExecStart={ path=/bin/sh ; argv[]=/bin/sh -c cd /srv; node server.js ; ignore_errors=no ; status=0/0 }' > "$stubState/listed-units"
+printf 'Id=shell-watcher.service\n' >> "$stubState/listed-units"
+: > "$commandLog"
+managerPathOutput="$(runInstall)" || true
+rm -f -- "$stubState/listed-units" "$stubState/manager-path"
+check "a service running npx through its manager's PATH keeps NodeSource node while that PATH's node is it" \
+  logLacks 'remove -y nodejs'
+check "the converge names the service that reaches NodeSource node through npx on a manager PATH systemd quotes" \
+  outputMatches "$managerPathOutput" 'system node.*kept.*npx-watcher\.service'
+check "the converge names the service whose shell command runs node after a semicolon" \
+  outputMatches "$managerPathOutput" 'system node.*kept.*shell-watcher\.service'
+
 writeSystemctlReportingServicePath "$sandbox/.local/share/mise/shims:$pinnedServiceDirectory"
 linkCoreUtilities --into "$stubBin" rm
 : > "$commandLog"
@@ -79,21 +119,38 @@ cat "$DOTFILES_TEST_STATE/account-crontab"
 STUB
 provideCommand crontab
 mkdir -p "$sandbox/etc/cron.d"
-printf '# m h dom mon dow command\n*/2 * * * * PATH=%q %q %q tick >> /dev/null 2>&1\n' \
-  "$sandbox/.local/share/mise/shims" "$sandbox/usr/bin/node" "$sandbox/watcher.ts" > "$stubState/account-crontab"
+{
+  printf '# m h dom mon dow command\n*/2 * * * * PATH=%q %q %q tick >> /dev/null 2>&1\n' \
+    "$sandbox/.local/share/mise/shims" "$sandbox/usr/bin/node" "$sandbox/watcher.ts"
+  printf 'PATH=%s\n*/5 * * * * ~/bin/sync.js\n*/5 * * * * cd ~/app && ./tool run\n' "$pinnedServiceDirectory"
+  printf '*/5 * * * * PATH=/opt/none:$PATH node job.js\n*/5 * * * * export PATH=/opt/none:$PATH; node job.js\n'
+  printf '*/5 * * * * PATH=%s true; node job.js\n*/5 * * * * PATH=%s:$PATH node job.js\n' \
+    "$sandbox/.local/share/mise/shims" "$sandbox/.local/share/mise/shims"
+} > "$stubState/account-crontab"
+mkdir -p "$sandbox/bin" "$sandbox/app"
+printf '#!/usr/bin/env node\n' > "$sandbox/bin/sync.js"
+printf '#!%s\n' "$sandbox/usr/bin/node" > "$sandbox/app/tool"
+chmod +x "$sandbox/bin/sync.js" "$sandbox/app/tool"
 {
   printf 'SHELL=/bin/sh\n0 4 * * * root node /opt/nightly.js\n'
   printf 'PATH=%s:/usr/bin\n30 4 * * * root cd /opt && node nightly.js\n' "$pinnedServiceDirectory"
   printf 'PATH=%s\n45 4 * * * root PATH=%s node late.js\n' "$sandbox/.local/share/mise/shims" "$pinnedServiceDirectory"
   printf 'NIGHTLY_NODE=%s\n50 4 * * * root "%s" later.js\n' "$sandbox/usr/bin/node" "\$NIGHTLY_NODE"
   printf '55 4 * * * root %s latest.js\n' "\${NODE:-$sandbox/usr/bin/node}"
+  printf 'PATH=%s:%s\n5 5 * * * root npx tick\n' "$npxDirectory" "$pinnedServiceDirectory"
+  printf '10 5 * * * root %s run\n' "$sandbox/watch-with-node"
 } > "$sandbox/etc/cron.d/nightly"
+printf '#!%s\n' "$sandbox/usr/bin/node" > "$sandbox/watch-with-node"
+chmod +x "$sandbox/watch-with-node"
 : > "$commandLog"
 cronRunOutput="$(runInstall)" || true
 nightlyTable="$sandbox/etc/cron\\.d/nightly"
-check "a cron job running NodeSource node by its path, a variable or a PATH it sets keeps it" logLacks 'remove -y nodejs'
+check "a cron job running NodeSource node by its path, a variable, a PATH it sets, npx or a node script keeps it" \
+  logLacks 'remove -y nodejs'
 check "the converge names each cron line that still runs NodeSource node, and no line above the PATH that reaches it" \
-  outputMatches "$cronRunOutput" "system node.*kept.*: crontab line 2, $nightlyTable line 4, $nightlyTable line 6, $nightlyTable line 7, $nightlyTable line 9\$"
+  outputMatches "$cronRunOutput" "system node.*kept.*: crontab line 2, crontab line 4, crontab line 5, crontab line 6, crontab line 7, crontab line 8, $nightlyTable line 4, $nightlyTable line 6, $nightlyTable line 7, $nightlyTable line 8, $nightlyTable line 9, $nightlyTable line 11, $nightlyTable line 12\$"
+check "a cron command reaches node through its home, the folder it changes to, and the PATH in force where it runs" \
+  outputMatches "$cronRunOutput" 'system node.*kept.*: crontab line 2, crontab line 4, crontab line 5, crontab line 6, crontab line 7, crontab line 8, '
 check "reading cron jobs only lists the account crontab" cronOnlyListed
 
 rm -f -- "$sandbox/etc/cron.d/nightly"
@@ -113,6 +170,16 @@ rm -f -- "$sandbox/etc/cron.d/nightly"
 check "a cron.d folder the converge cannot list keeps NodeSource node" logLacks 'remove -y nodejs'
 check "the converge says it could not read what reaches node when cron.d cannot be listed" \
   outputMatches "$unlistableCronOutput" 'system node.*kept, could not read which services or cron jobs reach it'
+
+printf '#!/usr/bin/env node\n' > "$sandbox/locked-job"
+chmod 000 "$sandbox/locked-job"
+printf '0 6 * * * app %s\n' "$sandbox/locked-job" > "$sandbox/etc/cron.d/nightly"
+: > "$commandLog"
+lockedJobOutput="$(runInstall)" || true
+rm -f -- "$sandbox/etc/cron.d/nightly" "$sandbox/locked-job"
+check "a cron job whose program the converge cannot read keeps NodeSource node" logLacks 'remove -y nodejs'
+check "the converge says it could not read what reaches node when a job's program is unreadable" \
+  outputMatches "$lockedJobOutput" 'system node.*kept, could not read which services or cron jobs reach it'
 
 printf 'crontab: cannot open spool directory\n' > "$stubState/account-crontab-refusal"
 : > "$commandLog"
@@ -184,9 +251,21 @@ printf 'plutil %s\n' "$*" >> "$DOTFILES_TEST_LOG"
 cat "${*: -1}"
 STUB
 provideCommand plutil
+writeLaunchAgent() {
+  local agentPath="$2"
+  {
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n'
+    [[ -z "$agentPath" ]] || printf '\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>PATH</key>\n\t\t<string>%s</string>\n\t</dict>\n' "$agentPath"
+    printf '\t<key>ProgramArguments</key>\n\t<array>\n'
+    printf '\t\t<string>%s</string>\n' "${@:3}"
+    printf '\t</array>\n</dict>\n</plist>\n'
+  } > "$sandbox/Library/LaunchAgents/$1"
+}
 mkdir -p "$sandbox/Library/LaunchAgents"
 cp "$stubState/available/node" "$darwinHomebrewPrefix/bin/node"
-printf '%s/bin\n' "$darwinHomebrewPrefix" > "$sandbox/Library/LaunchAgents/pinned.agent.plist"
+writeLaunchAgent pinned.agent.plist "$darwinHomebrewPrefix/bin" /usr/bin/true
+writeLaunchAgent env.agent.plist "" /usr/bin/env "$darwinHomebrewPrefix/bin/node" watcher.js
+writeLaunchAgent script.agent.plist "" /bin/sh -c "$(printf 'cd /tmp\n%s watcher.js' "$darwinHomebrewPrefix/bin/node")"
 : > "$stubState/formula-installed/node"
 : > "$commandLog"
 darwinStrandedOutput="$(runInStubbedSandbox "$sandbox" TMPDIR="$sandboxTemp" DOTFILES_PLATFORM=darwin \
@@ -199,5 +278,9 @@ darwinStrandedOutput="$(runInStubbedSandbox "$sandbox" TMPDIR="$sandboxTemp" DOT
 check "darwin keeps Homebrew node while a LaunchAgent's own PATH reaches it first" logLacks 'brew uninstall node'
 check "darwin names the LaunchAgent that still needs Homebrew node" \
   outputMatches "$darwinStrandedOutput" 'system node.*kept.*pinned\.agent\.plist'
+check "darwin names the LaunchAgent that runs Homebrew node as an argument of env" \
+  outputMatches "$darwinStrandedOutput" 'system node.*kept.*env\.agent\.plist'
+check "darwin names the LaunchAgent whose multi-line shell script runs Homebrew node" \
+  outputMatches "$darwinStrandedOutput" 'system node.*kept.*script\.agent\.plist'
 withdrawCommand plutil
 rm -rf "$sandbox/Library/LaunchAgents"
