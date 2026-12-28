@@ -677,21 +677,15 @@ exec "$DOTFILES_TEST_NODE_PATH" "$@"
 STUB
 glimmervoidBinaryStubPath="$sandbox/.glimmervoid/bin/glimmervoid"
 mkdir -p "${glimmervoidBinaryStubPath%/*}"
-cat > "$glimmervoidBinaryStubPath" <<'JS'
-#!/usr/bin/env node
-const fs = require("node:fs");
-const path = require("node:path");
-const stateDirectory = process.env.DOTFILES_TEST_STATE;
-fs.appendFileSync(process.env.DOTFILES_TEST_LOG, `glimmervoid ${process.argv.slice(2).join(" ")}\n`);
-if (process.argv[2] === "--version") {
-  process.stdout.write(fs.readFileSync(path.join(stateDirectory, "glimmervoid-version")));
-  process.exit(0);
-}
-fs.appendFileSync(process.env.DOTFILES_TEST_LOG, `glimmervoid-path ${process.env.PATH}\n`);
-fs.writeFileSync(path.join(stateDirectory, "listening-3456"), "");
-if (fs.existsSync(path.join(stateDirectory, "no-remote-listener"))) process.exit(0);
-fs.writeFileSync(path.join(stateDirectory, "listening-3457"), "");
-JS
+cat > "$glimmervoidBinaryStubPath" <<'STUB'
+#!/usr/bin/env bash
+printf 'glimmervoid %s\n' "$*" >> "$DOTFILES_TEST_LOG"
+[[ "${1:-}" != --version ]] || exec cat "$DOTFILES_TEST_STATE/glimmervoid-version"
+printf 'glimmervoid-path %s\n' "$PATH" >> "$DOTFILES_TEST_LOG"
+: > "$DOTFILES_TEST_STATE/listening-3456"
+[[ ! -f "$DOTFILES_TEST_STATE/no-remote-listener" ]] || exit 0
+: > "$DOTFILES_TEST_STATE/listening-3457"
+STUB
 chmod +x "$glimmervoidBinaryStubPath"
 cp "$glimmervoidBinaryStubPath" "$stubState/glimmervoid-binary"
 writeStub codex <<'STUB'
@@ -1542,21 +1536,13 @@ check "startup readiness waits are bounded to 15 seconds" test "$(countLogLines 
 withdrawCommand sleep
 
 definitionsPath="$stubState/provision-functions.sh"
-awk '$0 == "case \"$devboxAction\" in" { exit } { print }' "$repoRoot/profiles/work/devbox/provision.sh" > "$definitionsPath"
+awk '$0 == "case \"$devboxAction\" in" { exit } { print }' "$instrumentedProvisionPath" > "$definitionsPath"
 
 runProvisionFunction() {
   runInStubbedSandbox "$sandbox" bash -c 'source "$1" prepare coder.dev.posthog.dev; shift; "$@"' _ "$definitionsPath" "$@"
 }
 
-: > "$commandLog"
-printf '0.31.0\n' > "$stubState/glimmervoid-version"
-newerVersionOutput="$(runProvisionFunction installDevboxGlimmervoid)"
-check "a newer in-app release satisfies the version floor" outputHas "$newerVersionOutput" '[present] glimmervoid: 0.31.0'
-check "a newer in-app release is never downgraded" logLacks 'glimmervoid-installer'
-rm -f "$stubState/listening-3456" "$stubState/listening-3457"
-printf '0.28.0\n' > "$stubState/glimmervoid-version"
-olderVersionOutput="$(runProvisionFunction installDevboxGlimmervoid)"
-check "an older release upgrades to the minimum" outputHas "$olderVersionOutput" '[installed] glimmervoid: 0.29.1'
+source "$topicDirectory/test/glimmervoid-version-floor.sh"
 workbenchEnvironmentPath="$sandbox/Projects/wizard-workbench/.env"
 workbenchTokenPath="$sandbox/.config/posthog/wizard-gateway-token"
 mkdir -p "$sandbox/Projects/wizard-workbench" "$sandbox/.local/state/dotfiles/devbox-workbench"

@@ -8,7 +8,6 @@ export PATH="$HOME/.glimmervoid/bin:$HOME/.local/share/mise/shims:$HOME/.local/b
 glimmervoidDirectory="$HOME/.glimmervoid"
 glimmervoidBinaryPath="$glimmervoidDirectory/bin/glimmervoid"
 glimmervoidReleasesUrl="https://github.com/johncwaters/glimmervoid/releases"
-hasUpdatedApt=0
 hasFailedGlimmervoidInstall=0
 devboxFallbackReleaseStatus=75
 devboxPublicHostName=""
@@ -30,6 +29,14 @@ requireDevboxPublicHost() {
     return 0
   fi
   reportDevboxItem warned "devbox host" "Coder workspace variables missing; nothing changed"
+  exit 1
+}
+
+requireDevboxNode() {
+  if command -v node >/dev/null 2>&1; then
+    return 0
+  fi
+  reportDevboxItem warned node "missing until the dotfiles converge installs it through mise; nothing changed"
   exit 1
 }
 
@@ -280,28 +287,8 @@ devboxPortListens() {
 }
 
 installDevboxAptPackages() {
-  if ((hasUpdatedApt == 0)); then
-    sudo -n apt-get update >> "$glimmervoidDirectory/provision.log" 2>&1 || return
-    hasUpdatedApt=1
-  fi
+  sudo -n apt-get update >> "$glimmervoidDirectory/provision.log" 2>&1 || return
   sudo -n apt-get install -y "$@" >> "$glimmervoidDirectory/provision.log" 2>&1
-}
-
-installDevboxNode() {
-  if command -v node >/dev/null 2>&1 && node -e '
-    const [major, minor] = process.versions.node.split(".").map(Number);
-    process.exit(major > 22 || (major === 22 && minor >= 18) ? 0 : 1);
-  '; then
-    reportDevboxItem present Node "$(node --version)"
-    return 0
-  fi
-  local nodeSetupPath
-  nodeSetupPath="$(mktemp "$glimmervoidDirectory/.nodesource.XXXXXX")"
-  curl -fsSL https://deb.nodesource.com/setup_22.x -o "$nodeSetupPath"
-  sudo -n bash "$nodeSetupPath" >> "$glimmervoidDirectory/provision.log" 2>&1
-  rm -f "$nodeSetupPath"
-  installDevboxAptPackages nodejs
-  reportDevboxItem installed Node "$(node --version)"
 }
 
 # Only the release binary counts, so the retired npm copy at the same version never passes for installed.
@@ -312,17 +299,16 @@ installedDevboxGlimmervoidVersion() {
 }
 
 devboxGlimmervoidMeetsMinimum() {
-  node -e '
-    const parseVersion = text => /^(\d+)\.(\d+)\.(\d+)(?:-([^+]+))?(?:\+.*)?$/.exec(text.trim());
-    const installed = parseVersion(process.argv[1]);
-    const minimum = parseVersion(process.argv[2]);
-    if (!installed || !minimum) process.exit(1);
-    for (let index = 1; index <= 3; index++) {
-      if (+installed[index] > +minimum[index]) process.exit(0);
-      if (+installed[index] < +minimum[index]) process.exit(1);
-    }
-    process.exit(installed[4] ? 1 : 0);
-  ' "$1" "$glimmervoidVersion"
+  local versionPattern='^([0-9]+)\.([0-9]+)\.([0-9]+)(-[^+]+)?(\+.*)?$' installedParts minimumParts partIndex
+  [[ "$1" =~ $versionPattern ]] || return 1
+  installedParts=("${BASH_REMATCH[@]:1:4}")
+  [[ "$glimmervoidVersion" =~ $versionPattern ]] || return 1
+  minimumParts=("${BASH_REMATCH[@]:1:3}")
+  for partIndex in 0 1 2; do
+    ((10#${installedParts[partIndex]} > 10#${minimumParts[partIndex]})) && return 0
+    ((10#${installedParts[partIndex]} < 10#${minimumParts[partIndex]})) && return 1
+  done
+  [[ -z "${installedParts[3]}" ]]
 }
 
 resolveDevboxLatestGlimmervoid() {
@@ -495,7 +481,6 @@ installDevboxModernGit() {
 installDevboxPrerequisites() {
   touch "$glimmervoidDirectory/provision.log"
   chmod 600 "$glimmervoidDirectory/provision.log"
-  installDevboxNode
   installDevboxGlimmervoid
   removeRetiredDevboxGhWrapper
   installDevboxPersonalGitAuth
@@ -713,6 +698,7 @@ case "$devboxAction" in
   pair) exec glimmervoid pair --config "$glimmervoidDirectory/config.json" --name "${3:?missing pairing label}" ;;
   restart)
     requireDevboxPublicHost
+    requireDevboxNode
     holdDevboxProvisionLock
     requireMergeableDevboxConfig "$devboxPublicHostName"
     stopDevboxGlimmervoid
@@ -735,6 +721,7 @@ case "$devboxAction" in
 esac
 
 requireDevboxPublicHost
+requireDevboxNode
 holdDevboxProvisionLock
 linkDevboxTemplateRepository
 convergeDevboxConfig "$devboxPublicHostName"
