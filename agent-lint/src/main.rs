@@ -22,6 +22,7 @@ mod running_program;
 mod samples;
 mod source;
 mod text;
+mod usage_log;
 
 use agent::Agent;
 use commit::Question;
@@ -30,7 +31,8 @@ use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use usage_log::UsageEntry;
 
 const USAGE: &str = "usage: agent-lint hook <pre-edit|post-edit> --agent=<claude|codex|agy>
        agent-lint commit --base <tree> --head <tree> [--whole <folder>]... [--rules <folder>] --json
@@ -54,30 +56,85 @@ fn joined_texts(refusals: Vec<Refusal>) -> String {
     refusals.into_iter().map(|refusal| refusal.text).collect::<Vec<_>>().join("\n\n")
 }
 
-fn refusal_for(agent: Agent, payload: &Value) -> Option<Value> {
-    let text = joined_texts(judge::refused_writes(&agent.changes_of(payload), rules::ALL));
-    (!text.is_empty()).then(|| agent.refusal(&text))
+struct HookAnswer {
+    reply: Option<Value>,
+    rules: Vec<String>,
 }
 
-fn words_after(agent: Agent, payload: &Value) -> Option<Value> {
-    agent.words_after_an_edit(payload, &joined_texts(judge::refused_edits(&agent.edited_files(payload), rules::ALL)))
+struct HookSpec {
+    stage: &'static str,
+    budget: Duration,
+    hit_outcome: &'static str,
+    answer_to: fn(Agent, &Value) -> HookAnswer,
 }
 
-fn read_hook_payload() -> Option<String> {
+enum PayloadRead {
+    Ok(String),
+    Oversized,
+    Unreadable,
+}
+
+fn rule_ids(refusals: &[Refusal]) -> Vec<String> {
+    refusals.iter().map(|refusal| refusal.rule.id.to_owned()).collect()
+}
+
+fn refusal_for(agent: Agent, payload: &Value) -> HookAnswer {
+    let refusals = judge::refused_writes(&agent.changes_of(payload), rules::ALL);
+    let rules = rule_ids(&refusals);
+    let text = joined_texts(refusals);
+    HookAnswer { reply: (!text.is_empty()).then(|| agent.refusal(&text)), rules }
+}
+
+fn words_after(agent: Agent, payload: &Value) -> HookAnswer {
+    let refusals = judge::refused_edits(&agent.edited_files(payload), rules::ALL);
+    let rules = rule_ids(&refusals);
+    HookAnswer { reply: agent.words_after_an_edit(payload, &joined_texts(refusals)), rules }
+}
+
+fn read_hook_payload() -> PayloadRead {
     let mut bytes = Vec::new();
-    let size = std::io::stdin().take(MAX_PAYLOAD_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
-    (size <= MAX_PAYLOAD_BYTES).then(|| String::from_utf8(bytes).ok())?
+    let Ok(size) = std::io::stdin().take(MAX_PAYLOAD_BYTES as u64 + 1).read_to_end(&mut bytes) else {
+        return PayloadRead::Unreadable;
+    };
+    if size > MAX_PAYLOAD_BYTES {
+        return PayloadRead::Oversized;
+    }
+    String::from_utf8(bytes).map_or(PayloadRead::Unreadable, PayloadRead::Ok)
 }
 
-fn answer_hook(agent_flag: &str, budget: Duration, answer_to: fn(Agent, &Value) -> Option<Value>) -> ExitCode {
-    deadline::within(budget, || {
-        let (Some(agent), Some(payload_text)) = (Agent::from_flag(agent_flag), read_hook_payload()) else {
-            return ExitCode::SUCCESS;
+fn record_hook_error(stage: &str, agent: &str, outcome: &str, started: Instant, detail: &str) -> ExitCode {
+    usage_log::record(&UsageEntry { command: stage, agent, outcome, duration_ms: started.elapsed().as_millis(), rules: &[], detail });
+    ExitCode::SUCCESS
+}
+
+fn answer_hook(spec: &HookSpec, agent_flag: &str) -> ExitCode {
+    let started = Instant::now();
+    let Some(agent) = Agent::from_flag(agent_flag) else {
+        return record_hook_error(spec.stage, agent_flag, "invalid_agent", started, "unknown agent flag");
+    };
+    deadline::within(spec.budget, || {
+        let payload_text = match read_hook_payload() {
+            PayloadRead::Ok(text) => text,
+            PayloadRead::Oversized => return record_hook_error(spec.stage, agent.name(), "oversized_payload", started, "payload exceeded limit"),
+            PayloadRead::Unreadable => return record_hook_error(spec.stage, agent.name(), "bad_payload", started, "unreadable stdin"),
         };
-        let Ok(Some(answer)) = std::panic::catch_unwind(|| answer_to(agent, &serde_json::from_str(&payload_text).ok()?)) else {
-            return ExitCode::SUCCESS;
+        let payload: Value = match serde_json::from_str(&payload_text) {
+            Ok(parsed) => parsed,
+            Err(error) => return record_hook_error(spec.stage, agent.name(), "bad_payload", started, &error.to_string()),
         };
-        printed(&answer.to_string())
+        let Ok(answer) = std::panic::catch_unwind(|| (spec.answer_to)(agent, &payload)) else {
+            return record_hook_error(spec.stage, agent.name(), "panic", started, "hook panicked");
+        };
+        let expired = deadline::is_expired();
+        let has_hit = !answer.rules.is_empty();
+        let (outcome, detail) = match (has_hit, expired) {
+            (true, true) => (spec.hit_outcome, "deadline expired"),
+            (true, false) => (spec.hit_outcome, ""),
+            (false, true) => ("timeout", ""),
+            (false, false) => ("allow", ""),
+        };
+        usage_log::record(&UsageEntry { command: spec.stage, agent: agent.name(), outcome, duration_ms: started.elapsed().as_millis(), rules: &answer.rules, detail });
+        answer.reply.map_or(ExitCode::SUCCESS, |reply| printed(&reply.to_string()))
     })
 }
 
@@ -87,15 +144,29 @@ fn refuse_usage() -> ExitCode {
 }
 
 fn judge_commit(base_tree: &str, head_tree: &str, options: &[&str]) -> ExitCode {
+    let started = Instant::now();
     let Some(question) = Question::of([base_tree, head_tree], options) else {
+        usage_log::record(&UsageEntry { command: "commit", agent: "-", outcome: "error", duration_ms: started.elapsed().as_millis(), rules: &[], detail: "invalid commit arguments" });
         return refuse_usage();
     };
     let judged = std::panic::catch_unwind(|| commit::verdict(Path::new("."), &question));
-    let verdict = judged.unwrap_or_else(|_| Err("a rule crashed; agent-lint doctor shows where".to_owned()));
+    let Ok(verdict) = judged else {
+        let reason = "a rule crashed; agent-lint doctor shows where";
+        usage_log::record(&UsageEntry { command: "commit", agent: "-", outcome: "panic", duration_ms: started.elapsed().as_millis(), rules: &[], detail: reason });
+        eprintln!("ERROR: agent-lint could not judge this commit: {reason}");
+        return ExitCode::from(COULD_NOT_RUN);
+    };
     match verdict {
-        Ok(refusals) if refusals.is_clean() => printed(&refusals.to_json().to_string()),
-        Ok(refusals) => printed_with(ExitCode::FAILURE, &refusals.to_json().to_string()),
+        Ok(refusals) => {
+            let rules = refusals.refusal_rules();
+            let outcome = if refusals.is_clean() { "clean" } else { "refuse" };
+            let detail = if refusals.unjudged().is_empty() { String::new() } else { format!("unjudged: {}", refusals.unjudged().join("; ")) };
+            usage_log::record(&UsageEntry { command: "commit", agent: "-", outcome, duration_ms: started.elapsed().as_millis(), rules: &rules, detail: &detail });
+            let exit_code = if refusals.is_clean() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+            printed_with(exit_code, &refusals.to_json().to_string())
+        }
         Err(reason) => {
+            usage_log::record(&UsageEntry { command: "commit", agent: "-", outcome: "error", duration_ms: started.elapsed().as_millis(), rules: &[], detail: &reason });
             eprintln!("ERROR: agent-lint could not judge this commit: {reason}");
             ExitCode::from(COULD_NOT_RUN)
         }
@@ -103,7 +174,17 @@ fn judge_commit(base_tree: &str, head_tree: &str, options: &[&str]) -> ExitCode 
 }
 
 fn check_rules(rule_folder: &str) -> ExitCode {
-    let problems = repository_lint::rule_check::rules_that_do_not_run(Path::new(rule_folder)).unwrap_or_else(|reason| vec![reason]);
+    let started = Instant::now();
+    let checked = repository_lint::rule_check::rules_that_do_not_run(Path::new(rule_folder));
+    let (problems, outcome, detail) = match checked {
+        Ok(problems) if problems.is_empty() => (problems, "clean", String::new()),
+        Ok(problems) => {
+            let detail = problems.join("; ");
+            (problems, "error", detail)
+        }
+        Err(reason) => (vec![reason.clone()], "error", reason),
+    };
+    usage_log::record(&UsageEntry { command: "check-rules", agent: "-", outcome, duration_ms: started.elapsed().as_millis(), rules: &[], detail: &detail });
     let exit_code = if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     printed_with(exit_code, &problems.join("\n"))
 }
@@ -147,8 +228,8 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["hook", "pre-edit", agent_flag] => answer_hook(agent_flag, deadline::PRE_EDIT_BUDGET, refusal_for),
-        ["hook", "post-edit", agent_flag] => answer_hook(agent_flag, deadline::POST_EDIT_BUDGET, words_after),
+        ["hook", "pre-edit", agent_flag] => answer_hook(&HookSpec { stage: "pre-edit", budget: deadline::PRE_EDIT_BUDGET, hit_outcome: "refuse", answer_to: refusal_for }, agent_flag),
+        ["hook", "post-edit", agent_flag] => answer_hook(&HookSpec { stage: "post-edit", budget: deadline::POST_EDIT_BUDGET, hit_outcome: "warn", answer_to: words_after }, agent_flag),
         ["commit", "--base", base_tree, "--head", head_tree, options @ .., "--json"] => judge_commit(base_tree, head_tree, options),
         ["check-rules", rule_folder] => check_rules(rule_folder),
         ["rules", "--json"] => list_rules(),

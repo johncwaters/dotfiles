@@ -3,10 +3,20 @@ use std::io::Write;
 use std::panic::PanicHookInfo;
 use std::path::PathBuf;
 
+fn absolute_env_path(variable: &str) -> Option<PathBuf> {
+    let value = std::env::var_os(variable)?;
+    let folder = PathBuf::from(value);
+    folder.is_absolute().then_some(folder)
+}
+
+pub fn state_dir() -> Option<PathBuf> {
+    let from_home = || absolute_env_path("HOME").map(|home| home.join(".local/state"));
+    let state = absolute_env_path("XDG_STATE_HOME").or_else(from_home)?;
+    Some(state.join("agent-lint"))
+}
+
 pub fn path() -> Option<PathBuf> {
-    let from_home = || std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"));
-    let state = std::env::var_os("XDG_STATE_HOME").filter(|folder| !folder.is_empty()).map(PathBuf::from).or_else(from_home)?;
-    Some(state.join("agent-lint/crashes.tsv"))
+    Some(state_dir()?.join("crashes.tsv"))
 }
 
 fn record(crash: &PanicHookInfo) -> Option<()> {

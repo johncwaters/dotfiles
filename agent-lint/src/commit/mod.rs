@@ -46,6 +46,14 @@ impl Verdict {
         self.refusals.is_empty()
     }
 
+    pub fn refusal_rules(&self) -> Vec<String> {
+        self.refusals.iter().map(|refusal| refusal.rule.id.to_owned()).collect()
+    }
+
+    pub fn unjudged(&self) -> &[String] {
+        &self.unjudged
+    }
+
     pub fn to_json(&self) -> Value {
         let described = self.refusals.iter().map(|refusal| json!({ "rule": refusal.rule.id, "files": refusal.file_paths, "added": refusal.added, "lines": refusal.shown, "text": refusal.text }));
         json!({ "source": SOURCE_HASH, "refusals": described.collect::<Vec<_>>(), "unjudged": self.unjudged, "counts": self.counts })
