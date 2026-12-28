@@ -216,7 +216,7 @@ test("the checker scores a run against the start it recorded, whatever the run d
     return ["standard.txt", "tests.txt"].map((file) => fs.readFileSync(inWorkspace(path.join(".grading", file)), "utf8").trim());
   };
   writeFile(inWorkspace("old.ts"), "export function old(depth: number): number {\n  return depth === 0 ? 0 : old(depth - 1);\n}\n");
-  writeFile(inWorkspace("check.sh"), "seq 1 300000; ! ls /home/* && grep -q done result.txt\n");
+  writeFile(inWorkspace("check.sh"), "seq 1 300000; accountHome=\"$(node -p 'require(\"os\").userInfo().homedir')\" && [ -n \"$accountHome\" ] && ! ls \"$accountHome\" && ! ls /home/* && grep -q done result.txt\n");
   for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "seed"]]) git(...args);
   runChecker("SessionStart");
   assert.match(fs.readFileSync(faultPath, "utf8"), /before the checker ran/);

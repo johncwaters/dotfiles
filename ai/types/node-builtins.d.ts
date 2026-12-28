@@ -1,28 +1,38 @@
 // Local declarations avoid requiring an @types/node dependency tree for shared AI tooling.
 
 declare module "node:child_process" {
+  type StdioOption = "pipe" | "ignore" | "inherit";
   export type SpawnSyncOptions = {
     cwd?: string;
-    input?: string;
-    encoding: "utf8";
+    input?: string | Uint8Array;
+    encoding?: "utf8";
     maxBuffer?: number;
     env?: Record<string, string | undefined>;
+    timeout?: number;
+    killSignal?: string;
+    detached?: boolean;
+    stdio?: StdioOption | StdioOption[];
   };
-  export type SpawnSyncReturn = {
+  export type SpawnSyncReturns<Output> = {
+    pid: number;
     status: number | null;
-    stdout: string | null;
-    stderr: string | null;
+    signal: string | null;
+    stdout: Output;
+    stderr: Output;
+    error?: Error;
   };
   export function spawnSync(
     command: string,
     args: string[],
-    options: SpawnSyncOptions,
-  ): SpawnSyncReturn;
+    options: SpawnSyncOptions & { encoding: "utf8" },
+  ): SpawnSyncReturns<string>;
+  export function spawnSync(command: string, args: string[], options?: SpawnSyncOptions): SpawnSyncReturns<Buffer>;
 }
 
 declare module "node:fs" {
   const fs: {
     existsSync(path: string): boolean;
+    realpathSync(path: string): string;
     readFileSync(path: string, encoding: "utf8"): string;
     writeFileSync(path: string, data: string, encoding: "utf8"): void;
     mkdirSync(path: string, options?: { recursive?: boolean }): void;
@@ -34,7 +44,7 @@ declare module "node:fs" {
 }
 
 declare module "node:os" {
-  const os: { tmpdir(): string };
+  const os: { tmpdir(): string; userInfo(): { homedir: string } };
   export default os;
 }
 
@@ -71,6 +81,9 @@ declare module "node:assert/strict" {
 declare const process: {
   argv: string[];
   env: Record<string, string | undefined>;
+  platform: string;
+  execPath: string;
+  kill(pid: number, signal?: string): true;
   cwd(): string;
   exit(code: number): never;
   stdout: { write(text: string): boolean };

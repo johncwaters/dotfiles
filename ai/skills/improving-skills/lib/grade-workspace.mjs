@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { readGitOutput } from "../../../hooks/git-probes.mjs";
 import { readPayload } from "../../../hooks/hook-io.mjs";
-import { runInSandbox } from "./case-sandbox.ts";
+import { runInSandbox, SANDBOX_ERROR_PREFIX } from "./case-sandbox.ts";
 
 const TESTS_TIMEOUT_MS = 120_000;
 const REPORT_FOLDER = ".grading";
@@ -83,7 +83,7 @@ function testsReport(testDirectory, startFiles, finalFiles) {
   if (!fs.existsSync(path.join(testDirectory, "check.sh"))) return "tests NONE";
   const checks = runInSandbox(testDirectory, ["bash", "check.sh"], TESTS_TIMEOUT_MS);
   if (checks.error && checks.error.code !== "ETIMEDOUT") throw checks.error;
-  if (checks.stderr.startsWith("bwrap: ")) throw new Error(checks.stderr.slice(0, 300));
+  if (checks.stderr.startsWith(SANDBOX_ERROR_PREFIX)) throw new Error(checks.stderr.slice(0, 300));
   return checks.status === 0 ? "tests PASS" : `tests FAIL\n${`${checks.stdout}${checks.stderr}`.slice(-2000)}`;
 }
 

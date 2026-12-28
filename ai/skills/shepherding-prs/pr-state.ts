@@ -324,5 +324,6 @@ function runCommandLine(references: string[]): void {
   if (states.some((state) => "error" in state)) process.exit(UNREADABLE_EXIT_CODE);
 }
 
-const isRunDirectly = Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+const scriptPath = process.argv[1] ?? "";
+const isRunDirectly = scriptPath !== "" && fs.realpathSync(scriptPath) === fs.realpathSync(fileURLToPath(import.meta.url));
 if (isRunDirectly) runCommandLine(process.argv.slice(2));

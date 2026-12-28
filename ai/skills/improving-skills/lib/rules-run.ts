@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { miseDataDirectory, npmGlobalRoots, pythonBin, pythonToolCommand } from "../../../hooks/validate-file.mjs";
-import { runInSandbox } from "./case-sandbox.ts";
+import { runInSandbox, SANDBOX_NAME } from "./case-sandbox.ts";
 import { filesUnder, hashFiles } from "./skill-tree.ts";
 import { builtProgramPath, PROGRAM_DIRECTORY, rulesThatDoNotRun } from "./target.ts";
 
@@ -44,7 +44,7 @@ export function assertRulesCanBeMeasured(tree: string): void {
   const emptyDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "sandbox-check-"));
   const sandboxCheck = runInSandbox(emptyDirectory, ["true"], SANDBOX_TIMEOUT_MS);
   fs.rmSync(emptyDirectory, { recursive: true, force: true });
-  if (sandboxCheck.status !== 0) throw new Error(`the checker runs a case's tests only inside bubblewrap, which does not work here: ${sandboxCheck.error?.message ?? sandboxCheck.stderr}`);
+  if (sandboxCheck.status !== 0) throw new Error(`the checker runs a case's tests only inside ${SANDBOX_NAME}, which does not work here: ${sandboxCheck.error?.message ?? sandboxCheck.stderr}`);
   const problems = rulesThatDoNotRun(tree);
   if (problems.length > 0) throw new Error(problems.join("\n"));
 }
