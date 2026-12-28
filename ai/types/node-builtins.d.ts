@@ -1,7 +1,7 @@
 // Local declarations avoid requiring an @types/node dependency tree for shared AI tooling.
 
 declare module "node:child_process" {
-  type StdioOption = "pipe" | "ignore" | "inherit";
+  type StdioOption = "pipe" | "ignore" | "inherit" | number;
   export type SpawnSyncOptions = {
     cwd?: string;
     input?: string | Uint8Array;
@@ -15,6 +15,7 @@ declare module "node:child_process" {
   };
   export type SpawnSyncReturns<Output> = {
     pid: number;
+    output: Array<Output | null>;
     status: number | null;
     signal: string | null;
     stdout: Output;
@@ -39,6 +40,8 @@ declare module "node:fs" {
     mkdtempSync(prefix: string): string;
     rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
     chmodSync(path: string, mode: number): void;
+    openSync(path: string, flags: "r" | "w"): number;
+    closeSync(fd: number): void;
   };
   export default fs;
 }
@@ -83,6 +86,7 @@ declare const process: {
   env: Record<string, string | undefined>;
   platform: string;
   execPath: string;
+  pid: number;
   kill(pid: number, signal?: string): true;
   cwd(): string;
   exit(code: number): never;

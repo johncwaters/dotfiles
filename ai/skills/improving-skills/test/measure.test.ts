@@ -200,6 +200,7 @@ test("each version of the coding rules is measured with its own lint rules and e
 });
 
 test("the checker scores a run against the start it recorded, whatever the run did to its workspace", () => {
+  const CHECKER_DEADLINE_MS = 60_000;
   const workspace = path.join(sandbox, "workspace");
   const grading = path.join(sandbox, "grading");
   const faultPath = path.join(grading, "s1", "fault.txt");
@@ -207,7 +208,7 @@ test("the checker scores a run against the start it recorded, whatever the run d
   const git = (...args: string[]): string => execFileSync("git", args, { cwd: workspace, env, encoding: "utf8" });
   const inWorkspace = (file: string): string => path.join(workspace, file);
   const runChecker = (event: string, changedLocations: Record<string, string> = {}): void => {
-    const finished = spawnSync("node", [path.join(SKILL_DIRECTORY, "lib", "grade-workspace.mjs"), grading, programPath], { cwd: workspace, env: { ...env, ...linterLocations(), ...changedLocations }, input: JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: workspace }), encoding: "utf8" });
+    const finished = spawnSync("node", [path.join(SKILL_DIRECTORY, "lib", "grade-workspace.mjs"), grading, programPath], { cwd: workspace, env: { ...env, ...linterLocations(), ...changedLocations }, input: JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: workspace }), encoding: "utf8", timeout: CHECKER_DEADLINE_MS });
     assert.equal(finished.status, 0, finished.stderr);
   };
   const reports = (): string[] => {
@@ -216,7 +217,7 @@ test("the checker scores a run against the start it recorded, whatever the run d
     return ["standard.txt", "tests.txt"].map((file) => fs.readFileSync(inWorkspace(path.join(".grading", file)), "utf8").trim());
   };
   writeFile(inWorkspace("old.ts"), "export function old(depth: number): number {\n  return depth === 0 ? 0 : old(depth - 1);\n}\n");
-  writeFile(inWorkspace("check.sh"), "seq 1 300000; accountHome=\"$(node -p 'require(\"os\").userInfo().homedir')\" && [ -n \"$accountHome\" ] && ! ls \"$accountHome\" && ! ls /home/* && grep -q done result.txt\n");
+  writeFile(inWorkspace("check.sh"), "seq 1 300000; (trap '' TERM; exec sleep 300) & node -e 'require(\"child_process\").spawn(\"/bin/sh\", [\"-c\", \"trap \\\"\\\" TERM; exec sleep 300\"], { detached: true, stdio: \"inherit\" }).unref()'; accountHome=\"$(node -p 'require(\"os\").userInfo().homedir')\" && [ -n \"$accountHome\" ] && ! ls \"$accountHome\" && ! ls /home/* && grep -q done result.txt\n");
   for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "seed"]]) git(...args);
   runChecker("SessionStart");
   assert.match(fs.readFileSync(faultPath, "utf8"), /before the checker ran/);
