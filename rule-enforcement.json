@@ -323,10 +323,11 @@
           "ai/hooks/test/diff-growth.test.mjs"
         ]
       },
-      "ruff-and-ty-never-run-through": {
+      "ruff-ty-and-cargo-never-run": {
         "kind": "check",
         "by": [
-          "ai/skills/improving-skills/test/measure.test.ts"
+          "ai/skills/improving-skills/test/measure.test.ts",
+          "agent-lint/tests/commit.rs"
         ]
       },
       "tools-holds-the-limits-and-rule": {
