@@ -124,7 +124,72 @@ launchAgentPaths() {
   done
 }
 
+cronTableRecords() {
+  awk -v table="$1" -v quote="'" '
+    BEGIN {
+      cronPath = "/usr/bin:/bin"
+      edgeCharacters = " \t;&|()<>{}:`\"" quote
+      edge = "[" edgeCharacters "]"
+      nodePathPattern = "/[^" edgeCharacters "]*/node(" edge "|$)"
+      bareNodePattern = "(^|" edge ")node(" edge "|$)"
+      inlinePathPattern = "(^|" edge ")PATH=[^ \t;&|()<>`]*"
+    }
+    /^[ \t]*(#|$)/ { next }
+    /^[ \t]*PATH[ \t]*=/ {
+      cronPath = $0
+      sub(/^[ \t]*PATH[ \t]*=[ \t]*/, "", cronPath)
+      sub(/[ \t]+$/, "", cronPath)
+      if (cronPath ~ /^".*"$/ || cronPath ~ ("^" quote ".*" quote "$")) cronPath = substr(cronPath, 2, length(cronPath) - 2)
+      next
+    }
+    {
+      jobName = table " line " NR
+      unscanned = $0
+      while (match(unscanned, nodePathPattern)) {
+        nodePath = substr(unscanned, RSTART, RLENGTH)
+        sub(edge "$", "", nodePath)
+        printf "%s\037\037%s\n", jobName, nodePath
+        unscanned = substr(unscanned, RSTART + RLENGTH)
+      }
+      if ($0 !~ bareNodePattern) next
+      printf "%s\037%s\037\n", jobName, cronPath
+      unscanned = $0
+      while (match(unscanned, inlinePathPattern)) {
+        inlinePath = substr(unscanned, RSTART, RLENGTH)
+        sub(/^.*PATH=/, "", inlinePath)
+        gsub("[\"" quote "]", "", inlinePath)
+        printf "%s\037%s\037\n", jobName, inlinePath
+        unscanned = substr(unscanned, RSTART + RLENGTH)
+      }
+    }' "${@:2}"
+}
+
+accountCronRecords() {
+  local accountTable
+  command -v crontab >/dev/null 2>&1 || return 0
+  if ! accountTable="$(crontab -l 2>&1)"; then
+    [[ "$accountTable" == *"no crontab for "* ]]
+    return
+  fi
+  cronTableRecords crontab <<< "$accountTable" || return 1
+}
+
+cronJobPaths() {
+  local cronDirectory
+  local tablePath
+  accountCronRecords || return 1
+  cronDirectory="$(sandboxRedirectedPath "${DOTFILES_CRON_ETC_PATH:-}" /etc)"
+  [[ ! -e "$cronDirectory/cron.d" ]] || [[ -r "$cronDirectory/cron.d" && -x "$cronDirectory/cron.d" ]] || return 1
+  for tablePath in "$cronDirectory/crontab" "$cronDirectory"/cron.d/*; do
+    [[ -f "$tablePath" ]] || continue
+    [[ -r "$tablePath" ]] || return 1
+    cronTableRecords "$tablePath" "$tablePath" || return 1
+  done
+  return 0
+}
+
 pinnedServicePaths() {
+  cronJobPaths || return 1
   if isDarwin; then
     launchAgentPaths
     return 0
@@ -160,11 +225,12 @@ systemNodeStrandsNoService() {
   local strandedServices
   [[ -e "$retiredNode" ]] || return 0
   if ! strandedServices="$(servicesStrandedByRetiring "$retiredNode")"; then
-    noteWarned "system node" "kept, could not read which services pin their own PATH"
+    noteWarned "system node" "kept, could not read which services or cron jobs reach it"
     return 1
   fi
   [[ -z "$strandedServices" ]] && return 0
-  noteWarned "system node" "kept, these services' own PATH reaches $retiredNode before mise's shims: ${strandedServices//$'\n'/, }"
+  strandedServices="$(awk '!named[$0]++' <<< "$strandedServices")"
+  noteWarned "system node" "kept, these reach $retiredNode before mise's shims: ${strandedServices//$'\n'/, }"
   return 1
 }
 

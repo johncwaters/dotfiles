@@ -43,6 +43,69 @@ linkCoreUtilities --into "$stubBin" rm
 runInstall > /dev/null || true
 withdrawCommand rm
 check "a service whose own PATH finds mise's shims first lets NodeSource node go" logHas 'remove -y nodejs'
+
+cronOnlyListed() {
+  logHas 'crontab -l' && ! grep '^crontab ' "$commandLog" | grep -qvx 'crontab -l'
+}
+
+retiredAfterListingCrontab() {
+  logHas 'crontab -l' && logHas 'remove -y nodejs'
+}
+
+writeStub crontab <<'STUB'
+#!/usr/bin/env bash
+printf 'crontab %s\n' "$*" >> "$DOTFILES_TEST_LOG"
+if [[ -f "$DOTFILES_TEST_STATE/account-crontab-refusal" ]]; then
+  cat "$DOTFILES_TEST_STATE/account-crontab-refusal" >&2
+  exit 1
+fi
+cat "$DOTFILES_TEST_STATE/account-crontab"
+STUB
+provideCommand crontab
+mkdir -p "$sandbox/etc/cron.d"
+printf '# m h dom mon dow command\n*/2 * * * * PATH=%q %q %q tick >> /dev/null 2>&1\n' \
+  "$sandbox/.local/share/mise/shims" "$sandbox/usr/bin/node" "$sandbox/watcher.ts" > "$stubState/account-crontab"
+{
+  printf 'SHELL=/bin/sh\n0 4 * * * root node /opt/nightly.js\n'
+  printf 'PATH=%s:/usr/bin\n30 4 * * * root cd /opt && node nightly.js\n' "$pinnedServiceDirectory"
+  printf 'PATH=%s\n45 4 * * * root PATH=%s node late.js\n' "$sandbox/.local/share/mise/shims" "$pinnedServiceDirectory"
+  printf 'NIGHTLY_NODE=%s\n50 4 * * * root "%s" later.js\n' "$sandbox/usr/bin/node" "\$NIGHTLY_NODE"
+  printf '55 4 * * * root %s latest.js\n' "\${NODE:-$sandbox/usr/bin/node}"
+} > "$sandbox/etc/cron.d/nightly"
+: > "$commandLog"
+cronRunOutput="$(runInstall)" || true
+nightlyTable="$sandbox/etc/cron\\.d/nightly"
+check "a cron job running NodeSource node by its path, a variable or a PATH it sets keeps it" logLacks 'remove -y nodejs'
+check "the converge names each cron line that still runs NodeSource node, and no line above the PATH that reaches it" \
+  outputMatches "$cronRunOutput" "system node.*kept.*: crontab line 2, $nightlyTable line 4, $nightlyTable line 6, $nightlyTable line 7, $nightlyTable line 9\$"
+check "reading cron jobs only lists the account crontab" cronOnlyListed
+
+rm -f -- "$sandbox/etc/cron.d/nightly"
+printf 'no crontab for carbon\n' > "$stubState/account-crontab-refusal"
+linkCoreUtilities --into "$stubBin" rm
+: > "$commandLog"
+runInstall > /dev/null || true
+withdrawCommand rm
+check "an account with no crontab and no cron job reaching NodeSource node lets it go" retiredAfterListingCrontab
+
+printf '0 4 * * * root %s /opt/nightly.js\n' "$sandbox/usr/bin/node" > "$sandbox/etc/cron.d/nightly"
+chmod 300 "$sandbox/etc/cron.d"
+: > "$commandLog"
+unlistableCronOutput="$(runInstall)" || true
+chmod 755 "$sandbox/etc/cron.d"
+rm -f -- "$sandbox/etc/cron.d/nightly"
+check "a cron.d folder the converge cannot list keeps NodeSource node" logLacks 'remove -y nodejs'
+check "the converge says it could not read what reaches node when cron.d cannot be listed" \
+  outputMatches "$unlistableCronOutput" 'system node.*kept, could not read which services or cron jobs reach it'
+
+printf 'crontab: cannot open spool directory\n' > "$stubState/account-crontab-refusal"
+: > "$commandLog"
+unreadableCronOutput="$(runInstall)" || true
+check "an account crontab that cannot be listed keeps NodeSource node" logLacks 'remove -y nodejs'
+check "the converge says it could not read what reaches node when the crontab cannot be listed" \
+  outputMatches "$unreadableCronOutput" 'system node.*kept, could not read which services or cron jobs reach it'
+withdrawCommand crontab
+rm -f -- "$stubState/account-crontab-refusal" "$stubState/account-crontab"
 shellPathPrefix=""
 withdrawCommand dpkg-query
 rm -f -- "$stubState/pinned-service-path"
@@ -59,6 +122,7 @@ printf '%s/bin\n' "$darwinHomebrewPrefix" > "$sandbox/Library/LaunchAgents/pinne
 : > "$stubState/formula-installed/node"
 : > "$commandLog"
 darwinStrandedOutput="$(runInStubbedSandbox "$sandbox" TMPDIR="$sandboxTemp" DOTFILES_PLATFORM=darwin \
+  DOTFILES_CRON_ETC_PATH="$sandbox/etc" \
   PATH="$sandbox/.local/share/mise/shims:$stubBin:$coreBin" \
   DOTFILES_PROFILE=work DOTFILES_TEST_HOMEBREW_PREFIX="$darwinHomebrewPrefix" \
   DOTFILES_TEST_APPLICATIONS_DIRECTORY="$darwinApplicationsDirectory" \
