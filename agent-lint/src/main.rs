@@ -109,10 +109,11 @@ fn record_hook_error(stage: &str, agent: &str, outcome: &str, started: Instant, 
 
 fn answer_hook(spec: &HookSpec, agent_flag: &str) -> ExitCode {
     let started = Instant::now();
-    let Some(agent) = Agent::from_flag(agent_flag) else {
-        return record_hook_error(spec.stage, agent_flag, "invalid_agent", started, "unknown agent flag");
-    };
     deadline::within(spec.budget, || {
+        let Some(agent) = Agent::from_flag(agent_flag) else {
+            std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).ok();
+            return record_hook_error(spec.stage, agent_flag, "invalid_agent", started, "unknown agent flag");
+        };
         let payload_text = match read_hook_payload() {
             PayloadRead::Ok(text) => text,
             PayloadRead::Oversized => return record_hook_error(spec.stage, agent.name(), "oversized_payload", started, "payload exceeded limit"),

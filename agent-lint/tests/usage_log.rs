@@ -36,20 +36,36 @@ fn read_rows(state_home: &Path) -> Vec<Vec<String>> {
     content.lines().map(|line| line.split('\t').map(ToOwned::to_owned).collect()).collect()
 }
 
+fn assert_silent(output: &Output) {
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+}
+
 #[test]
-fn pre_edit_allow_and_refusal_append_structured_usage_rows() {
-    let state = fresh_state_dir("pre-edit");
+fn pre_edit_allow_appends_structured_usage_row() {
+    let state = fresh_state_dir("pre-edit-allow");
     let clean = json!({
         "hook_event_name": "PreToolUse",
         "tool_name": "Write",
         "tool_input": { "file_path": "clean.ts", "content": "export const answer = 42;\n" }
     })
     .to_string();
-    let allow_out = run_hook(&state, "pre-edit", "claude", clean.as_bytes());
-    assert!(allow_out.status.success());
-    assert!(allow_out.stdout.is_empty());
-    assert!(allow_out.stderr.is_empty());
+    assert_silent(&run_hook(&state, "pre-edit", "claude", clean.as_bytes()));
 
+    let rows = read_rows(&state);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].len(), 8);
+    assert!(rows[0][0].ends_with('Z') && rows[0][0].len() == 20, "timestamp: {}", rows[0][0]);
+    assert_eq!((&rows[0][2], &rows[0][3], &rows[0][4]), (&"pre-edit".to_owned(), &"claude".to_owned(), &"allow".to_owned()));
+    assert!(rows[0][5].parse::<u64>().is_ok());
+    assert_eq!((&rows[0][6], &rows[0][7]), (&"-".to_owned(), &"-".to_owned()));
+    std::fs::remove_dir_all(&state).ok();
+}
+
+#[test]
+fn pre_edit_refusal_appends_rule_ids_to_usage_row() {
+    let state = fresh_state_dir("pre-edit-refuse");
     let bad = json!({
         "hook_event_name": "PreToolUse",
         "tool_name": "Write",
@@ -57,60 +73,35 @@ fn pre_edit_allow_and_refusal_append_structured_usage_rows() {
     })
     .to_string();
     let deny_out = run_hook(&state, "pre-edit", "claude", bad.as_bytes());
-    assert!(deny_out.status.success());
-    assert!(deny_out.stderr.is_empty());
-    assert!(!deny_out.stdout.is_empty());
+    assert!(deny_out.status.success() && deny_out.stderr.is_empty() && !deny_out.stdout.is_empty());
 
     let rows = read_rows(&state);
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].len(), 8);
-    assert!(rows[0][0].ends_with('Z') && rows[0][0].len() == 20, "timestamp: {}", rows[0][0]);
-    assert_eq!(rows[0][2], "pre-edit");
-    assert_eq!(rows[0][3], "claude");
-    assert_eq!(rows[0][4], "allow");
-    assert!(rows[0][5].parse::<u64>().is_ok());
-    assert_eq!(rows[0][6], "-");
-    assert_eq!(rows[0][7], "-");
-
-    assert_eq!(rows[1][2], "pre-edit");
-    assert_eq!(rows[1][3], "claude");
-    assert_eq!(rows[1][4], "refuse");
-    assert_eq!(rows[1][6], "no-else");
-
+    assert_eq!(rows.len(), 1);
+    assert_eq!((&rows[0][2], &rows[0][3], &rows[0][4], &rows[0][6]), (&"pre-edit".to_owned(), &"claude".to_owned(), &"refuse".to_owned(), &"no-else".to_owned()));
     std::fs::remove_dir_all(&state).ok();
 }
 
 #[test]
 fn hook_error_outcomes_stay_silent_and_record_reason() {
     let state = fresh_state_dir("hook-errors");
-
-    let bad_agent = run_hook(&state, "pre-edit", "unknown", b"{}");
-    assert!(bad_agent.status.success() && bad_agent.stdout.is_empty() && bad_agent.stderr.is_empty());
-
-    let bad_json = run_hook(&state, "post-edit", "agy", b"{not json");
-    assert!(bad_json.status.success() && bad_json.stdout.is_empty() && bad_json.stderr.is_empty());
-
+    let larger_than_pipe = vec![b'a'; 128 * 1024];
+    assert_silent(&run_hook(&state, "pre-edit", "unknown", &larger_than_pipe));
+    assert_silent(&run_hook(&state, "post-edit", "agy", b"{not json"));
     let huge = vec![b'a'; 8 * 1024 * 1024 + 16];
-    let oversized = run_hook(&state, "pre-edit", "codex", &huge);
-    assert!(oversized.status.success() && oversized.stdout.is_empty() && oversized.stderr.is_empty());
+    assert_silent(&run_hook(&state, "pre-edit", "codex", &huge));
 
     let rows = read_rows(&state);
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0][4], "invalid_agent");
-    assert_eq!(rows[1][2], "post-edit");
-    assert_eq!(rows[1][3], "agy");
-    assert_eq!(rows[1][4], "bad_payload");
+    assert_eq!((&rows[1][2], &rows[1][3], &rows[1][4]), (&"post-edit".to_owned(), &"agy".to_owned(), &"bad_payload".to_owned()));
     assert_ne!(rows[1][7], "-");
-    assert_eq!(rows[2][3], "codex");
-    assert_eq!(rows[2][4], "oversized_payload");
-
+    assert_eq!((&rows[2][3], &rows[2][4]), (&"codex".to_owned(), &"oversized_payload".to_owned()));
     std::fs::remove_dir_all(&state).ok();
 }
 
 #[test]
 fn check_rules_and_commit_errors_are_logged_while_probes_are_not() {
     let state = fresh_state_dir("commands");
-
     for probe in [vec!["version"], vec!["rules", "--json"], vec!["tools", "--json"]] {
         let out = Command::new(program()).args(&probe).env("XDG_STATE_HOME", &state).output().expect("probe runs");
         assert!(out.status.success());
@@ -119,17 +110,13 @@ fn check_rules_and_commit_errors_are_logged_while_probes_are_not() {
 
     let missing = Command::new(program()).args(["check-rules", "/nonexistent/agent-lint-rules-dir"]).env("XDG_STATE_HOME", &state).output().expect("check-rules runs");
     assert!(!missing.status.success());
-
     let bad_commit = Command::new(program()).args(["commit", "--base", "0000000", "--head", "0000000", "--json"]).env("XDG_STATE_HOME", &state).output().expect("commit runs");
     assert!(!bad_commit.status.success());
 
     let rows = read_rows(&state);
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0][2], "check-rules");
-    assert_eq!(rows[0][4], "error");
-    assert_eq!(rows[1][2], "commit");
-    assert_eq!(rows[1][4], "error");
-
+    assert_eq!((&rows[0][2], &rows[0][4]), (&"check-rules".to_owned(), &"error".to_owned()));
+    assert_eq!((&rows[1][2], &rows[1][4]), (&"commit".to_owned(), &"error".to_owned()));
     std::fs::remove_dir_all(&state).ok();
 }
 
@@ -138,8 +125,7 @@ fn usage_log_rotates_above_5_mib_and_ignores_unwritable_state_dir() {
     let state = fresh_state_dir("rotate");
     let log_dir = state.join("agent-lint");
     std::fs::create_dir_all(&log_dir).expect("log dir created");
-    let log_path = log_dir.join("usage.tsv");
-    std::fs::write(&log_path, vec![b'x'; 5 * 1024 * 1024 + 10]).expect("seed oversized log");
+    std::fs::write(log_dir.join("usage.tsv"), vec![b'x'; 5 * 1024 * 1024 + 10]).expect("seed oversized log");
 
     let clean = json!({
         "hook_event_name": "PreToolUse",
@@ -147,23 +133,18 @@ fn usage_log_rotates_above_5_mib_and_ignores_unwritable_state_dir() {
         "tool_input": { "file_path": "clean.ts", "content": "export const answer = 1;\n" }
     })
     .to_string();
-    let out = run_hook(&state, "pre-edit", "claude", clean.as_bytes());
-    assert!(out.status.success() && out.stderr.is_empty());
-
+    assert_silent(&run_hook(&state, "pre-edit", "claude", clean.as_bytes()));
     assert!(log_dir.join("usage.tsv.1").exists(), "rotated log should exist");
-    let rows = read_rows(&state);
-    assert_eq!(rows.len(), 1, "fresh usage.tsv should hold only the new row");
+    assert_eq!(read_rows(&state).len(), 1, "fresh usage.tsv should hold only the new row");
 
     let blocker = state.join("not-a-directory");
     std::fs::write(&blocker, b"file").expect("blocker file created");
-    let unwritable = run_hook(&blocker, "pre-edit", "claude", clean.as_bytes());
-    assert!(unwritable.status.success() && unwritable.stdout.is_empty() && unwritable.stderr.is_empty());
-
+    assert_silent(&run_hook(&blocker, "pre-edit", "claude", clean.as_bytes()));
     std::fs::remove_dir_all(&state).ok();
 }
 
 #[test]
-fn agy_clean_post_edit_logs_allow_and_relative_state_home_does_not_write_in_cwd() {
+fn agy_clean_post_edit_logs_allow() {
     let state = fresh_state_dir("agy-post-edit");
     let agy_clean = json!({
         "cwd": state.to_string_lossy(),
@@ -175,11 +156,12 @@ fn agy_clean_post_edit_logs_allow_and_relative_state_home_does_not_write_in_cwd(
     assert!(post_out.status.success() && post_out.stderr.is_empty());
     let rows = read_rows(&state);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0][2], "post-edit");
-    assert_eq!(rows[0][3], "agy");
-    assert_eq!(rows[0][4], "allow");
-    assert_eq!(rows[0][6], "-");
+    assert_eq!((&rows[0][2], &rows[0][3], &rows[0][4], &rows[0][6]), (&"post-edit".to_owned(), &"agy".to_owned(), &"allow".to_owned(), &"-".to_owned()));
+    std::fs::remove_dir_all(&state).ok();
+}
 
+#[test]
+fn relative_state_home_and_empty_home_do_not_write_in_cwd() {
     let sandbox_cwd = fresh_state_dir("relative-cwd");
     let mut child = Command::new(program())
         .args(["hook", "pre-edit", "--agent=claude"])
@@ -192,11 +174,8 @@ fn agy_clean_post_edit_logs_allow_and_relative_state_home_does_not_write_in_cwd(
         .spawn()
         .expect("agent-lint starts");
     child.stdin.take().expect("stdin is piped").write_all(b"{}").expect("payload written");
-    let rel_out = child.wait_with_output().expect("agent-lint exits");
-    assert!(rel_out.status.success() && rel_out.stdout.is_empty() && rel_out.stderr.is_empty());
+    assert_silent(&child.wait_with_output().expect("agent-lint exits"));
     assert!(!sandbox_cwd.join("relative-state").exists(), "relative XDG_STATE_HOME must be ignored");
     assert!(!sandbox_cwd.join(".local").exists(), "empty HOME must be ignored");
-
-    std::fs::remove_dir_all(&state).ok();
     std::fs::remove_dir_all(&sandbox_cwd).ok();
 }
