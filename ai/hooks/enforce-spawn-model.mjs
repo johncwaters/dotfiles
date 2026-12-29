@@ -30,8 +30,9 @@ const PIN_HINT =
   'short checkable answer).';
 
 function childPromptOf(input) {
-  if (input.action === "spawn") return [input.prompt, ...(Array.isArray(input.done) ? input.done : [])].filter((part) => typeof part === "string").join("\n");
-  if (input.action === "send" && typeof input.text === "string") return input.text;
+  const refs = Array.isArray(input.refs) ? input.refs : [];
+  if (input.action === "spawn") return [input.prompt, ...(Array.isArray(input.done) ? input.done : []), ...refs].filter((part) => typeof part === "string").join("\n");
+  if (input.action === "send") return [input.text, ...refs].filter((part) => typeof part === "string").join("\n");
   return "";
 }
 

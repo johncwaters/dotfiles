@@ -118,7 +118,11 @@ test("a Glimmervoid child prompt, through the session tool or the CLI, naming a 
     { action: "spawn", prompt: "Shepherd PostHog/posthog#1.", done: ["Run /shepherding-prs as the child :: true"] },
     { action: "spawn", prompt: "Use the shepherding-prs skill as the child for PostHog/posthog#1." },
     { action: "spawn", prompt: "Run /Shepherding-PRs as the child for PostHog/posthog#1." },
+    { action: "spawn", operatorMessages: ["latest"], refs: ["skill:shepherding-prs"] },
+    { action: "send", child: "c1", refs: ["skill:shepherding-prs"] },
   ]) assert.equal(JSON.parse(sessionCall(skippedSkill, bypass).stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(sessionCall(ranSkill, { action: "spawn", operatorMessages: ["latest"], refs: ["skill:shepherding-prs"] }).stdout, "");
+  assert.equal(sessionCall(skippedSkill, { action: "spawn", operatorMessages: ["latest"], refs: ["ai/MODELS.md"] }).stdout, "");
   const cliSpawn = (transcriptPath) => runHook("guard-workflow.mjs", {
     tool_name: "Bash",
     transcript_path: transcriptPath,
