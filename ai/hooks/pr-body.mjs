@@ -1,0 +1,177 @@
+import fs from "node:fs";
+import path from "node:path";
+import { COMMAND_START, COMMAND_WRAPPERS, denyPreToolUse } from "./hook-io.mjs";
+import { findRepositoryRoot, readBoundedRegularFile } from "./instruction-files.mjs";
+import { simpleCommandsIn } from "./shell-commands.mjs";
+
+export const DEFAULT_PR_WORD_BUDGET = 150;
+
+const PR_TEMPLATE_PATHS = [
+  ".github/pull_request_template.md",
+  ".github/PULL_REQUEST_TEMPLATE.md",
+  "docs/pull_request_template.md",
+  "pull_request_template.md",
+];
+const STATED_BUDGET = /\b(\d{2,4})\s+words\s+or\s+(?:fewer|less)\b|\baim\s+for\s+(\d{2,4})\s+words\b/i;
+const SPANS_A_REVIEWER_SKIPS = [
+  /<!--[\s\S]*?(?:-->|$)/g,
+  /^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm,
+  /<details\b(?![^>]*\bopen\b)[\s\S]*?(?:<\/details>|$)/gi,
+  /!\[[^\]\n]{0,500}\]\([^)\s]{0,2000}\)/g,
+  /<img\b[^>\n]{0,2000}>/gi,
+  /\b[a-z][\w+.-]*:\/\/\S+/gi,
+];
+const COUNTED_WORD = /[\p{L}\p{N}]/u;
+const MAX_BODY_BYTES = 256 * 1024;
+
+const HEREDOC = /(?<!<)<<(?!<)-?[ \t]*(['"]?)([^\s'"<>;&|()]+)\1([^\n]*\n)([\s\S]*?\n)?[ \t]*\2[ \t]*(?=\n|$)/g;
+const HERE_STRING = /<<<[ \t]*(?:'([^']*)'|"((?:\\.|[^"\\])*)"|([^\s;&|]+))/;
+const STDIN_FILE = /(?<![<\d])<(?![<(&])[ \t]*(['"]?)([^\s'";&|<>]+)\1/;
+const GH_INVOCATION = new RegExp(String.raw`${COMMAND_START}\s*${COMMAND_WRAPPERS}['"\\]*(?:\S*/)?gh['"]?(?=\s)`, "gm");
+const GH_WORD_AT_END = /(?:\S*\/)?gh['"]?$/;
+const PR_BODY_ACTIONS = new Set(["create", "new", "edit"]);
+const GH_OPTIONS_TAKING_VALUE = new Set(["-R", "--repo", "--hostname"]);
+const OTHER_REPOSITORY_OPTION = /^(?:-R|--repo)(?:=|$)|^-R\S/;
+const PR_INLINE_BODY = /^(?:-b|--body)(=?)([\s\S]*)$/;
+const PR_BODY_FILE = /^(?:-F|--body-file)(=?)([\s\S]*)$/;
+const API_FIELD = /^(?:-[fF]|--field|--raw-field)(=?)([\s\S]*)$/;
+const PULLS_ENDPOINT = /^\/?repos\/[^/\s]+\/[^/\s]+\/pulls(?:\/\d+)?\/?$/;
+const SHELL_SUBSTITUTION = /\$\(|`/;
+const UNRESOLVED_PATH = /[$`*?]/;
+
+export function readerWordCount(body) {
+  const readerText = SPANS_A_REVIEWER_SKIPS.reduce((text, span) => text.replace(span, " "), String(body).slice(0, MAX_BODY_BYTES));
+  return (readerText.match(/\S+/g) ?? []).filter((word) => COUNTED_WORD.test(word)).length;
+}
+
+export function prWordBudget(directory) {
+  const repositoryRoot = findRepositoryRoot(directory);
+  if (!repositoryRoot) return DEFAULT_PR_WORD_BUDGET;
+  for (const templatePath of PR_TEMPLATE_PATHS) {
+    const statedBudget = readBoundedRegularFile(path.join(repositoryRoot, templatePath))?.match(STATED_BUDGET);
+    if (statedBudget) return Number(statedBudget[1] ?? statedBudget[2]);
+  }
+  return DEFAULT_PR_WORD_BUDGET;
+}
+
+function escapedForPattern(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function heredocsIn(command) {
+  return [...command.matchAll(HEREDOC)].map((heredoc) => {
+    const body = heredoc[4] ?? "";
+    const bodyEnd = heredoc.index + heredoc[0].length - heredoc[0].slice(heredoc[0].lastIndexOf("\n") + 1).length;
+    return { operatorIndex: heredoc.index, linePrefix: command.slice(command.lastIndexOf("\n", heredoc.index) + 1, heredoc.index), body, bodyStart: bodyEnd - body.length };
+  });
+}
+
+function withHeredocBodiesBlanked(command, heredocs) {
+  return heredocs.reduce((blanked, { body, bodyStart }) => blanked.slice(0, bodyStart) + body.replace(/[^\n]/g, " ") + blanked.slice(bodyStart + body.length), command);
+}
+
+function readBodyFile(filePath) {
+  try {
+    const descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    try {
+      if (!fs.fstatSync(descriptor).isFile()) return "";
+      const buffer = Buffer.alloc(MAX_BODY_BYTES);
+      return buffer.toString("utf8", 0, fs.readSync(descriptor, buffer, 0, MAX_BODY_BYTES, 0));
+    } finally {
+      fs.closeSync(descriptor);
+    }
+  } catch {
+    return "";
+  }
+}
+
+function positionalWordsOf(ghWords) {
+  return ghWords.slice(1).filter((word, index, words) => !word.startsWith("-") && !GH_OPTIONS_TAKING_VALUE.has(words[index - 1]));
+}
+
+function flagValue(word, nextWord, flagPattern) {
+  const flag = word.match(flagPattern);
+  if (!flag) return undefined;
+  return flag[1] === "" && flag[2] === "" ? nextWord : flag[2];
+}
+
+function prBodySources(ghWords) {
+  return ghWords.flatMap((word, index) => {
+    const fileValue = flagValue(word, ghWords[index + 1], PR_BODY_FILE);
+    if (fileValue !== undefined) return [{ isFile: true, value: fileValue }];
+    const inlineValue = flagValue(word, ghWords[index + 1], PR_INLINE_BODY);
+    return inlineValue === undefined ? [] : [{ isFile: false, value: inlineValue }];
+  });
+}
+
+function apiBodySources(ghWords) {
+  return ghWords.flatMap((word, index) => {
+    const fieldValue = flagValue(word, ghWords[index + 1], API_FIELD);
+    if (!fieldValue?.startsWith("body=")) return [];
+    const value = fieldValue.slice("body=".length);
+    const isFile = word.startsWith("-F") && value.startsWith("@");
+    return [{ isFile, value: isFile ? value.slice(1) : value }];
+  });
+}
+
+function bodySourcesOf(ghWords) {
+  const [command, action] = positionalWordsOf(ghWords);
+  if (command === "pr" && PR_BODY_ACTIONS.has(action)) return prBodySources(ghWords);
+  const isPullsCall = command === "api" && ghWords.some((word) => PULLS_ENDPOINT.test(word.split("?")[0]));
+  return isPullsCall ? apiBodySources(ghWords) : [];
+}
+
+function stdinText(call) {
+  const segmentHeredocs = call.heredocs.filter(({ operatorIndex }) => operatorIndex >= call.start && operatorIndex < call.end);
+  if (segmentHeredocs.length > 0) return segmentHeredocs.map(({ body }) => body).join("\n");
+  const segmentText = call.blanked.slice(call.start, call.end);
+  const hereString = segmentText.match(HERE_STRING);
+  if (hereString) return hereString[1] ?? hereString[2] ?? hereString[3];
+  const stdinFile = segmentText.match(STDIN_FILE);
+  return stdinFile && !UNRESOLVED_PATH.test(stdinFile[2]) ? readBodyFile(path.resolve(call.directory, stdinFile[2])) : "";
+}
+
+function namedFileText(filePath, call) {
+  if (UNRESOLVED_PATH.test(filePath)) return "";
+  const writesFile = new RegExp(String.raw`(?:>|\btee(?:\s+-a)?)\s*['"]?${escapedForPattern(filePath)}['"]?(?=[\s;&|)]|$)`);
+  const writingHeredoc = call.heredocs.filter(({ operatorIndex }) => operatorIndex < call.start).findLast(({ linePrefix }) => writesFile.test(linePrefix));
+  if (writingHeredoc) return writingHeredoc.body;
+  return writesFile.test(call.blanked.slice(0, call.start)) ? "" : readBodyFile(path.resolve(call.directory, filePath));
+}
+
+function bodyTextOf({ isFile, value }, call) {
+  if (!isFile) return SHELL_SUBSTITUTION.test(value) ? stdinText(call) : value;
+  return value === "-" ? stdinText(call) : namedFileText(value, call);
+}
+
+function ghCallWords(commandFromGh) {
+  for (const { words } of simpleCommandsIn(commandFromGh)) {
+    const ghIndex = words.findIndex((word) => path.basename(word) === "gh");
+    if (ghIndex !== -1) return words.slice(ghIndex);
+  }
+  return [];
+}
+
+export function pullRequestBodies(command, directory) {
+  const heredocs = heredocsIn(command);
+  const blanked = withHeredocBodiesBlanked(command, heredocs);
+  return [...blanked.matchAll(GH_INVOCATION)].flatMap((invocation) => {
+    const start = invocation.index + invocation[0].search(GH_WORD_AT_END);
+    const lineEnd = blanked.indexOf("\n", start);
+    const call = { start, end: lineEnd === -1 ? blanked.length : lineEnd, heredocs, blanked, directory };
+    const ghWords = ghCallWords(command.slice(start));
+    const targetsOtherRepository = positionalWordsOf(ghWords)[0] === "api" || ghWords.some((word) => OTHER_REPOSITORY_OPTION.test(word));
+    return bodySourcesOf(ghWords).map((source) => ({ text: bodyTextOf(source, call), targetsOtherRepository }));
+  });
+}
+
+export function guardPullRequestBodyLength(command, commandDirectory) {
+  const bodies = pullRequestBodies(command, commandDirectory);
+  if (bodies.length === 0) return;
+  const wordCount = Math.max(...bodies.map(({ text }) => readerWordCount(text)));
+  const budget = bodies.some(({ targetsOtherRepository }) => targetsOtherRepository) ? DEFAULT_PR_WORD_BUDGET : prWordBudget(commandDirectory);
+  if (wordCount <= budget) return;
+  denyPreToolUse(
+    `This PR body is ${wordCount} reader words, over the ${budget}-word budget (the repo PR template's stated limit, else ${DEFAULT_PR_WORD_BUDGET}). Reviewers skip long bodies. Cut it to what a reviewer must know: each section a few short bullets of what changes for them and why, no narrated mechanism. Move agent-facing detail into one collapsed <details> block, which with HTML comments, code blocks, images and URLs does not count. A change that still needs more is a stack of smaller PRs.`,
+  );
+}

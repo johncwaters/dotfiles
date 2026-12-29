@@ -4,6 +4,7 @@ import path from "node:path";
 import { protectedPaths } from "../protected-paths.mjs";
 import { denyPreToolUse } from "./hook-io.mjs";
 import { simpleCommandsIn } from "./shell-commands.mjs";
+import { guardPullRequestBodyLength } from "./pr-body.mjs";
 
 const PROTECTED_ENV_BASENAME = /^\.env(?:\..+)?$/i;
 const SAFE_ENV_TEMPLATE_SUFFIX = /\.(?:example|sample|template|dist)$/i;
@@ -191,6 +192,7 @@ function guardShellCommand(command, startDirectory) {
 
 export function guardIrreversibleActions(toolName, toolInput, { sessionDirectory, commandDirectory }) {
   if (toolName === "Bash") guardShellCommand(String(toolInput.command || ""), commandDirectory);
+  if (toolName === "Bash") guardPullRequestBodyLength(String(toolInput.command || ""), commandDirectory);
   const toolReadPath = { Read: toolInput.file_path, Grep: toolInput.path }[toolName];
   if (typeof toolReadPath === "string") denyProtectedRead(toolReadPath.trim().replace(HOME_REFERENCE, () => os.homedir()), sessionDirectory);
 }

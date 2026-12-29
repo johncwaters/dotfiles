@@ -1033,3 +1033,56 @@ test("guard-workflow denies secret reads and irreversible commands across Claude
     fs.rmSync(symlinkDirectory, { recursive: true, force: true });
   }
 });
+
+test("a PR body over the reader word budget is denied, and folded or unreadable bodies pass", () => {
+  const withVoice = writeTranscript([prompt("open a PR"), ...skillRun("writing-in-voice"), ...skillRun("opening-prs")]);
+  const budgetRepository = makeRepository();
+  const atRepository = { cwd: budgetRepository };
+  const longBody = "word ".repeat(151);
+  const shortBody = "word ".repeat(150);
+  const overBudget = decisionFor(bashCall(`gh pr create --title t --body "${longBody}"`, withVoice, atRepository));
+  assert.equal(overBudget.decision, "deny");
+  assert.match(overBudget.reason, /151 reader words, over the 150-word budget/);
+  assert.match(overBudget.reason, /<details>/);
+  assert.equal(decisionFor(bashCall(`gh pr create --title t --body "${shortBody}"`, withVoice, atRepository)).decision, "allow");
+  const foldedBody = `${shortBody}\n<!-- ${longBody} -->\n\`\`\`\n${longBody}\n\`\`\`\n<details><summary>For agents</summary>\n\n${longBody}\n</details>\n![shot](https://example.com/a.png) https://example.com/${"x/".repeat(40)}`;
+  assert.equal(decisionFor(bashCall(`gh pr create --title t --body '${foldedBody}'`, withVoice, atRepository)).decision, "allow");
+  fs.writeFileSync(path.join(budgetRepository, "long.md"), longBody, "utf8");
+  assert.equal(decisionFor(bashCall("gh pr edit 7 --body-file long.md", withVoice, atRepository)).decision, "deny");
+  assert.equal(decisionFor(bashCall("gh -R o/r pr edit 7 -F=long.md", withVoice, atRepository)).decision, "deny");
+  assert.equal(decisionFor(bashCall(`gh pr create --title t --body-file - <<'BODY'\n${longBody}\nBODY`, withVoice, atRepository)).decision, "deny");
+  for (const unreadableBody of ["gh pr edit 7 --body-file missing.md", 'gh pr edit 7 --body-file "$BODY_FILE"', "gh pr edit 7 --title t", "printf x | gh pr edit 7 --body-file -"]) {
+    assert.equal(decisionFor(bashCall(unreadableBody, withVoice, atRepository)).decision, "allow", unreadableBody);
+  }
+  const shortBodyLines = "short body\n";
+  for (const overBudgetForm of [
+    `gh pr create --title t --body "$(cat <<'EOF'\n${longBody}\nEOF\n)"`,
+    `gh api repos/o/r/pulls -f title=t -f body="${longBody}"`,
+    `gh api -X PATCH repos/o/r/pulls/7 -F body=@${path.join(budgetRepository, "long.md")}`,
+    `env gh pr create --title t --body "${longBody}"`,
+    `command gh pr edit 7 --body "${longBody}"`,
+    `gh pr create --title t -b"${longBody}"`,
+    `gh pr edit 7 -F${path.join(budgetRepository, "long.md")}`,
+    `gh pr create --title t --body '<details open><summary>s</summary>\n\n${longBody}\n</details>'`,
+    `gh pr create --title t --body-file - <<'PR-BODY'\n${longBody}\nPR-BODY`,
+    `gh pr create --title t --body-file - <<< "${longBody}"`,
+    "gh pr create --title t --body-file - < long.md",
+    `cat > fresh.md <<'NEW'\n${longBody}\nNEW\ngh pr edit 7 --body-file fresh.md`,
+  ]) {
+    assert.match(decisionFor(bashCall(overBudgetForm, withVoice, { ...atRepository, agent_id: "subagent" })).reason, /\d+ reader words, over the 150-word budget/, overBudgetForm);
+  }
+  for (const withinBudgetForm of [
+    `git commit -F - <<'MSG'\n${longBody}\nMSG\ngh pr create --title t --body-file - <<'BODY'\n${shortBodyLines}BODY`,
+    `cat > long.md <<'B'\n${shortBodyLines}B\ngh pr edit 7 --body-file long.md`,
+  ]) {
+    const withinBudget = decisionFor(bashCall(withinBudgetForm, withVoice, { ...atRepository, agent_id: "subagent" }));
+    assert.equal(withinBudget.decision, "allow", `${withinBudgetForm}: ${withinBudget.reason}`);
+  }
+  fs.mkdirSync(path.join(budgetRepository, ".github"));
+  fs.writeFileSync(path.join(budgetRepository, ".github", "pull_request_template.md"), "<!-- Aim for 40 words or fewer. -->\n## Problem\n", "utf8");
+  const repoBudget = decisionFor(bashCall(`gh pr create --title t --body "${"word ".repeat(41)}"`, withVoice, atRepository));
+  assert.match(repoBudget.reason, /41 reader words, over the 40-word budget/);
+  assert.equal(decisionFor(bashCall(`gh pr create -R o/r --title t --body "${"word ".repeat(41)}"`, withVoice, atRepository)).decision, "allow");
+  assert.equal(decisionFor(bashCall(`gh pr create --title t --body "${longBody}"`, withVoice, { ...atRepository, agent_id: "subagent" })).decision, "deny");
+  removeAll(budgetRepository);
+});

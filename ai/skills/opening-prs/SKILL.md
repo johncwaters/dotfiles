@@ -56,7 +56,9 @@ Any visual change (frontend files, or anything a repo rule covers) requires scre
 
 ## Step 5: Build the body
 
-The body is written as the carbon unit, so load `/writing-in-voice` before drafting any prose in it: the description sections and testing notes. It supplies the word choice, first person ("from me setting one up myself"), and the work-doc framing: the change against the old behavior, with the proof beside the claim it proves. The repo's template and rules from Step 2 still own section structure.
+The body is written as the carbon unit, so load `/writing-in-voice` before drafting any prose in it: the description sections and testing notes. It supplies the word choice and first person ("from me setting one up myself"). The repo's template and rules from Step 2 still own section structure.
+
+The body has two readers. The reviewer reads the visible part in under a minute: each section a few short bullets of what changes for them and why, with no narrated mechanism, no warning block restating Changes, and no test-by-test list. The agent or deep reviewer gets one collapsed `<details>` block at the end (the template's own agent block when it has one) for decisions, edge cases, test detail, and follow-ups. `guard-workflow` refuses a create or edit whose visible part, outside HTML comments, code blocks, `<details>`, images, and URLs, runs past the word count the template states, else 150; over it, cut, or split the change into a stack.
 
 Use the template's `##` headings without adding new ones, since some repos reject PRs that change a template's section structure.
 
@@ -64,7 +66,7 @@ New PR: fill the rest of the template under the rules from Step 2, then delete e
 
 Where repo rules are silent, an agent context section holds only its required fields (autonomy, agent, skills as a bare list) plus a line for a gate that found something: a duplicate PR, or non-public source material. A gate that passed stays silent, and so do the review loop's history, search queries, and fixes made before opening, since reviewers read the shipped diff, not the session.
 
-Update mode: delete any `Feedback wanted` or `PR status` block an older body carries. Keep every other byte of the body, since it may hold screenshots, links, and ticked boxes a carbon unit added. The append-only rule from Step 2 overrides these edits.
+Update mode: rewrite the body to describe the PR at its head, within the same budget, rather than adding a bullet per review round: a fix a review asked for changes the sentence it touches, and the thread reply records the round. Carry over every screenshot, link, and ticked box a carbon unit added, and drop any `Feedback wanted` or `PR status` block. The append-only rule from Step 2 overrides these edits.
 
 ## Step 6: Apply
 

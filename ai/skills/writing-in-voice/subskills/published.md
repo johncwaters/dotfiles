@@ -20,7 +20,7 @@ Read the template that fits the piece:
 - [Blog or post](blog-or-post.md), including short and playful social posts.
 - [Docs or tutorial](docs-or-tutorial.md) for docs pages, tutorials, and pocket guides.
 - [Launch or pitch](launch-or-pitch.md) for launch posts, pitches, announcements, talks, demos, and README intros.
-- Work docs: a PR description, GitHub issue, comment, review reply, or status update leads with the answer and ends with the ask, and a reply on a review thread the change addressed is one or two sentences, saying what changed only when the diff does not show it, with no recap, no thanks, and no commit hash; a design doc, RFC, or proposal takes its shape from the planning skill that loaded this one. Either borrows from the launch arc after the answer: the change framed against the old behavior on a real timeline, the problem as the villain, each number beside a comparison, and each claim beside the output or screenshot that proves it.
+- Work docs: a PR description takes its shape and word budget from `opening-prs` Step 5 and skips the launch arc. A GitHub issue, comment, review reply, or status update leads with the answer and ends with the ask, and a reply on a review thread the change addressed is one or two sentences, saying what changed only when the diff does not show it, with no recap, no thanks, and no commit hash; a design doc, RFC, or proposal takes its shape from the planning skill that loaded this one. Either borrows from the launch arc after the answer: the change framed against the old behavior on a real timeline, the problem as the villain, each number beside a comparison, and each claim beside the output or screenshot that proves it.
 
 ## Sentence rules
 
