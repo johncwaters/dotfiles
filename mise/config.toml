@@ -1,6 +1,7 @@
 [tools]
 node = "24"
 "npm:@biomejs/biome" = "latest"
+"npm:@earendil-works/pi-coding-agent" = "latest"
 "npm:@openai/codex" = "latest"
 "npm:oxlint" = "latest"
 "npm:oxlint-tsgolint" = "latest"
