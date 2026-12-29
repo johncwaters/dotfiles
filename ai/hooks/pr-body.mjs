@@ -9,7 +9,8 @@ const AGENT_REPLY_WORD_BUDGET = 60;
 const AGENT_FOOTER = /Not written by a human/;
 const AGENT_FOOTER_LINE = /<sub>[^<\n]{0,300}Not written by a human<\/sub>/gi;
 const AGENT_REPLY_OPENER = /^[\s*_#~]*(?:@[\w-]+(?:\/[\w.-]+)?[,:]?[\s*_]+)*(?:(?:yes|yep|yeah|ok|okay)[,.!]?\s+)?(thanks?\b(?!\s+to\b)|thank you|you(?:'re|\u2019re| are| were) (?:(?:absolutely|totally|completely|quite)\s+)?(?:right|correct)|agreed|(?:good|great|nice) (?:catch|call|point|find)|fair point|makes sense|absolutely(?=[\s*_]*(?:[.,!:;]|$)))/i;
-const GRAPHQL_REPLY_BODY = /\b(?:addPullRequestReviewThreadReply|addPullRequestReviewComment|addPullRequestReview|addComment|updateIssueComment|updatePullRequestReviewComment)\s*\(\s*input\s*:\s*\{[^}]*?\bbody\s*:\s*\\?"((?:\\.|[^"\\])*)/g;
+const GRAPHQL_REPLY_BODY = /\b(?:addPullRequestReviewThreadReply|addPullRequestReviewComment|addPullRequestReview|addComment|updateIssueComment|updatePullRequestReviewComment)\s*\(\s*input\s*:\s*(?:\{[^}]*?\bbody\s*:\s*(?:\\?"((?:\\.|[^"\\])*)|\$(\w+))|\$(\w+))/g;
+const FILE_READING_FIELD = /^(?:-F|--field)(?:=|$)|^-F\S/;
 
 const PR_TEMPLATE_PATHS = [
   ".github/pull_request_template.md",
@@ -119,14 +120,28 @@ function apiBodySources(ghWords) {
     const fieldValue = flagValue(word, ghWords[index + 1], API_FIELD);
     if (!fieldValue?.startsWith("body=")) return [];
     const value = fieldValue.slice("body=".length);
-    const isFile = word.startsWith("-F") && value.startsWith("@");
+    const isFile = FILE_READING_FIELD.test(word) && value.startsWith("@");
     return [{ isFile, value: isFile ? value.slice(1) : value }];
   });
 }
 
 function graphqlReplySources(ghWords) {
-  const queries = ghWords.map((word, index) => flagValue(word, ghWords[index + 1], API_FIELD)).filter((value) => value?.startsWith("query="));
-  return queries.flatMap((query) => [...query.matchAll(GRAPHQL_REPLY_BODY)].map((match) => ({ isFile: false, value: match[1].replace(/\\n/g, "\n"), isReply: true })));
+  const fields = ghWords.flatMap((word, index) => {
+    const fieldValue = flagValue(word, ghWords[index + 1], API_FIELD);
+    const separator = fieldValue?.indexOf("=") ?? -1;
+    return separator > 0 ? [{ name: fieldValue.slice(0, separator), value: fieldValue.slice(separator + 1), isFileFlag: FILE_READING_FIELD.test(word) }] : [];
+  });
+  const queries = fields.filter(({ name }) => name === "query").map(({ value }) => value);
+  return queries.flatMap((query) =>
+    [...query.matchAll(GRAPHQL_REPLY_BODY)].flatMap(([, literalBody, bodyVariable, inputVariable]) => {
+      if (literalBody !== undefined) return [{ isFile: false, value: literalBody.replace(/\\n/g, "\n"), isReply: true }];
+      const bodyFieldName = bodyVariable ?? `${inputVariable}[body]`;
+      return fields.filter(({ name }) => name === bodyFieldName).map(({ value, isFileFlag }) => {
+        const isFile = isFileFlag && value.startsWith("@");
+        return { isFile, value: isFile ? value.slice(1) : value, isReply: true };
+      });
+    }),
+  );
 }
 
 function bodySourcesOf(ghWords) {

@@ -1071,7 +1071,9 @@ test("an agent reply on a PR over 60 reader words is denied, and one with its me
   }
   for (const opener of ["@rnegron you were right, and this PR now holds only the fix.", "Agreed, the cache is gone.", "Good catch. The cache is gone.", "Thanks! The cache is gone.", "You’re absolutely right, the cache is gone.", "**Good catch.** The cache is gone.", "@posthog/team-x thanks, the cache is gone.", "Yes, you were right: the cache is gone."]) {
     const threadReply = `gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "PRRT_1", body: "${opener} ${footer}"}) { comment { id } } }'`;
-    for (const form of [...replyForms(`${opener}\n\n${footer}`), threadReply]) {
+    const threadReplyFromVariable = `gh api graphql -f query='mutation($t:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:$b}){comment{databaseId}}}' -f t=PRRT_1 -F b=@- <<'EOF'\n${opener}\n\n${footer}\nEOF`;
+    const threadReplyFromInput = `gh api graphql -f query='mutation($i:AddPullRequestReviewThreadReplyInput!){addPullRequestReviewThreadReply(input:$i){comment{databaseId}}}' -f 'i[pullRequestReviewThreadId]=PRRT_1' --field 'i[body]=@-' <<'EOF'\n${opener}\n\n${footer}\nEOF`;
+    for (const form of [...replyForms(`${opener}\n\n${footer}`), threadReply, threadReplyFromVariable, threadReplyFromVariable.replace("-F b=", "--field b="), threadReplyFromInput]) {
       const denial = decisionFor(bashCall(form, withAgentVoice, { cwd: replyRepository }));
       assert.equal(denial.decision, "deny", form);
       assert.match(denial.reason, /opens with/);
