@@ -49,13 +49,15 @@ function incidentsBehind(proposal: ProposalEntry, lessonSightings: SightingEntry
 }
 function showLedger(options: Arguments): void {
   const ledger = readRetroLedger(options.ledger);
-  const readyLessons = [...lessonsReadyToPropose(ledger.sightings)].map(([lessonKey, sightings]) => ({
+  const repoSessionIds = new Set(ledger.sessions.filter((session) => session.repo === options.repo || session.repo === null).map((session) => session.sessionId));
+  const isInRepo = (sessionId: string) => !options.repo || repoSessionIds.has(sessionId);
+  const readyLessons = [...lessonsReadyToPropose(ledger.sightings)].filter(([, sightings]) => sightings.some((sighting) => isInRepo(sighting.sessionId))).map(([lessonKey, sightings]) => ({
     lessonKey, sessionIds: [...new Set(sightings.map((sighting) => sighting.sessionId))],
     explicit: sightings.some((sighting) => sighting.explicit), summaries: [...new Set(sightings.map((sighting) => sighting.summary))],
   }));
   const sightingsByLessonKey = Map.groupBy(ledger.sightings, (sighting) => sighting.lessonKey);
   process.stdout.write(`${JSON.stringify({
-    pendingProposals: pendingProposals(ledger).map((proposal) => ({ ...proposal, incidents: incidentsBehind(proposal, sightingsByLessonKey.get(proposal.lessonKey) ?? []) })), readyLessons,
+    pendingProposals: pendingProposals(ledger).filter((proposal) => proposal.sessionIds.some(isInRepo)).map((proposal) => ({ ...proposal, incidents: incidentsBehind(proposal, sightingsByLessonKey.get(proposal.lessonKey) ?? []) })), readyLessons,
     knownLessonKeys: [...new Set([...ledger.sightings, ...ledger.proposals].map((entry) => entry.lessonKey))],
     unreviewedSessions: unreviewedSessions(ledger, 1).filter((session) => !options.repo || session.repo === options.repo),
   })}\n`);

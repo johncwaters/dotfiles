@@ -4,7 +4,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { lessonsReadyToPropose, readRetroLedger, recordSession, replaceSessionSightings } from "../lib/ledger.ts";
+import { lessonsReadyToPropose, readRetroLedger, recordProposals, recordSession, replaceSessionSightings } from "../lib/ledger.ts";
 import type { SightingEntry } from "../lib/ledger.ts";
 import type { RetroReport, RetroRun } from "../lib/report.ts";
 
@@ -105,6 +105,36 @@ test("record-run and show persist pending proposals with their paired retirement
   equal(ledger.proposals.length, 1);
   equal(ledger.sessions[0]?.reviewed, true);
   equal(readFileSync(process.env.RETRO_LEDGER as string, "utf8").split("\n").filter((line) => line && JSON.parse(line).kind === "proposal").length, 1);
+}));
+
+test("show --repo lists only proposals and ready lessons a session in that repo or in no known repo saw, counting other repos' sightings toward readiness", () => withLedger(() => {
+  type Shown = { pendingProposals: { id: string }[]; readyLessons: { lessonKey: string; sessionIds: string[] }[]; knownLessonKeys: string[] };
+  const recordReviewedSession = (sessionId: string, repo: string | null) => recordSession({ v: 1, kind: "session", at: "2026-10-13T12:00:00Z", sessionId,
+    transcriptPath: `/transcripts/${sessionId}.jsonl`, repo, incidentCount: 1, counts: { "permission-denial": 1 }, reviewed: true });
+  const show = (repo: string): Shown => {
+    const shown: unknown = JSON.parse(runCli("ledger.ts", ["show", "--repo", repo]).stdout);
+    return shown as Shown;
+  };
+  const lessonKeys = (shown: Shown) => shown.readyLessons.map((lesson) => lesson.lessonKey).sort();
+  ok(recordProposals([{ v: 1, kind: "proposal", at: "2026-10-14T12:00:00Z", id: "proposal-one", lessonKey: "bash-stash-denied", sessionIds: ["session-one"],
+    target: "ai/hooks/guard.mjs", changeKind: "hook", summary: "Respect the stash restriction", origin: "focus", status: "pending" }]));
+  ok(replaceSessionSightings("session-one", [sighting("session-one", "bash-stash-denied", true)]));
+  ok(replaceSessionSightings("session-two", [sighting("session-two", "shared-lesson")]));
+  ok(replaceSessionSightings("session-three", [sighting("session-three", "shared-lesson")]));
+  ok(recordReviewedSession("session-one", "/repo"));
+  ok(recordReviewedSession("session-two", "/repo"));
+  ok(recordReviewedSession("session-three", "/other"));
+  const inRepo = show("/repo");
+  deepEqual(inRepo.pendingProposals.map((proposal) => proposal.id), ["proposal-one"]);
+  deepEqual(lessonKeys(inRepo), ["bash-stash-denied", "shared-lesson"]);
+  const elsewhere = show("/other");
+  deepEqual(elsewhere.pendingProposals, []);
+  deepEqual(elsewhere.readyLessons.map((lesson) => [lesson.lessonKey, lesson.sessionIds]), [["shared-lesson", ["session-two", "session-three"]]]);
+  deepEqual([...elsewhere.knownLessonKeys].sort(), ["bash-stash-denied", "shared-lesson"]);
+  ok(replaceSessionSightings("session-four", [sighting("session-four", "repo-unknown-lesson", true)]));
+  ok(recordReviewedSession("session-four", null));
+  ok(lessonKeys(show("/repo")).includes("repo-unknown-lesson"));
+  ok(lessonKeys(show("/other")).includes("repo-unknown-lesson"));
 }));
 
 test("start-run output is unrecordable until judged, refuses to skip a session with incidents, and keeps the ledger's repo for a gone worktree", () => withLedger((directory) => {
