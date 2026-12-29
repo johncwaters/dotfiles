@@ -23,20 +23,20 @@ Otherwise, for a PR ready for review, and whenever no checkout is on `main`, the
 
 Name the channel, as `#channel-name`, on the line above a printed block. The right channel is the one where PRs for the touched product area already get posted, and that often isn't the carbon unit's own team channel. Find it with the Slack MCP's `slack_search_public`: search the product's name together with `github.com/PostHog`, look at the last two months, and give the carbon unit's own past posts first weight. Name only a channel the search returned. When the search finds none, say so and ask the carbon unit. A team PR needs no search: its channel is `#wizard-docs-agents`. A team PR is one in `PostHog/wizard` or `PostHog/wizard-docs-agents`, a posthog.com docs PR, or a `PostHog/posthog-private` PR touching the knowledge writer.
 
-The team posts PRs as one casual sentence, not a restated PR body, so match that. The agent drafts it, so write it with `/writing-as-agent` on its Slack path: `:robot-blue:` first, then the team's shape below. A thread reply under it, such as a report of follow-up work, also goes through `/writing-as-agent`'s Slack path, without that shape.
+The team posts PRs as a casual line or two, not a restated PR body, so match that. The agent drafts it, so write it with `/writing-as-agent` on its Slack path: `:robot-blue:` first, then the team's shape below. A thread reply under it, such as a report of follow-up work, also goes through `/writing-as-agent`'s Slack path, without that shape.
 
 - Lead with the bare PR link after the `:robot-blue:` opener, e.g. `https://github.com/org/repo/pull/123`: the composer does not render `<url|label>`, but Slack autolinks and unfurls a bare URL.
-- One sentence on what it changes, in the reader's words, not how. That sentence is the whole message: keep evidence, risk, and requests such as "quick stamp?" in the PR body, since posting the link is the ask.
+- One or two plain sentences: who is affected and what is wrong for them today, which is why the PR exists, then what it fixes and a direct ask, such as "could someone from <team> take a look?". Leave mechanism, file names, and numbers in the PR body, since `guard-workflow` refuses a post with a number outside its links; a reader decides from the post whether to open the PR, not whether it is correct.
 - One workspace emoji where it fits the subject. Find it with the Slack MCP's `slack_search_emojis` (name substring search, e.g. `wizard` finds `:pet_wizard:`) rather than guessing a name, since a custom emoji that does not exist renders as literal text.
 - Link every companion PR this run opened or cited in other repos (the backend or config change it depends on), plus the issue it closes and the stack tip or base PR ("review the stack as a whole"), as bare URLs after the sentence.
-- Leave out thanks, credits, @-mentions, caveats, and side stories. The PR body holds those.
+- Leave out credits, @-mentions, caveats, and side stories. The PR body holds those.
 
 ```
-:robot-blue: https://github.com/PostHog/posthog.com/pull/20413 gives the pocket guides setup command the same wizard button :pet_wizard: as the docs install pages instead of the plain grey box.
+:robot-blue: https://github.com/PostHog/posthog.com/pull/20413 folks setting up from a pocket guide get a plain grey box instead of the wizard button :pet_wizard: the docs install pages have, so this gives them the same one click. Could someone from website take a look?
 ```
 
 ```
-:robot-blue: https://github.com/PostHog/wizard/pull/1322 adds `wizard feature-flags`, which creates example backend and frontend flags and wires up their evaluation :bufo-gives-you-a-feature-flag: (gateway allowlist: https://github.com/PostHog/charts/pull/16288)
+:robot-blue: https://github.com/PostHog/wizard/pull/1322 new users who run the wizard still have to hand-write their first feature flags, so this adds `wizard feature-flags` to create working backend and frontend ones :bufo-gives-you-a-feature-flag: Would love a review from someone on flags. (gateway allowlist: https://github.com/PostHog/charts/pull/16288)
 ```
 
-Update mode: the sentence says what changed since the last post, e.g. "retries moved into the task queue, ready for review".
+Update mode: say what changed since the last post in plain words, e.g. "retries no longer block the page, ready for another look".

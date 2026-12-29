@@ -14,9 +14,10 @@ export type NextAction =
   | "requestApproval"
   | "waitChecks"
   | "waitQueue"
+  | "waitReview"
   | "merge";
-export type UnresolvedThread = { id: string; author: string; isBot: boolean; path: string | null; firstComment: string };
-export type UnansweredComment = { id: string; kind: "conversation" | "reviewBody"; author: string; isBot: boolean; url: string; body: string };
+export type UnresolvedThread = { id: string; author: string; isBot: boolean; askedBy: string | null; path: string | null; firstComment: string; latestComment: string };
+export type UnansweredComment = { id: string; kind: "conversation" | "reviewBody"; author: string; isBot: boolean; askedBy: string | null; url: string; body: string };
 export type CheckSummary = { name: string; link: string };
 export type PullRequestFacts = {
   repo: string;
@@ -32,6 +33,8 @@ export type PullRequestFacts = {
   mergeStateStatus: string;
   reviewDecision: string | null;
   humanApproversOfHead: string[];
+  changesRequestedBy: string[];
+  requestedReviewers: string[];
   failingChecks: CheckSummary[];
   pendingCheckNames: string[];
   reportedCheckCount: number;
@@ -51,6 +54,19 @@ const MERGE_QUEUE_MENTION = /merge queue|trunk merge|gh pr merge|merging-prs/i;
 const UNREADABLE_EXIT_CODE = 2;
 const MAX_EXCERPT_CHARACTERS = 300;
 
+function chooseReviewAction(facts: PullRequestFacts): { next: NextAction; reason: string } | null {
+  const openItems = [...facts.unresolvedThreads, ...facts.unansweredComments];
+  const askers = [...new Set(openItems.flatMap((item) => (item.askedBy ? [item.askedBy] : [])))];
+  const askersNote = askers.length > 0 ? `; hand the questions from ${askers.join(", ")} to the carbon unit before any reply` : "";
+  if (askers.length > 0 && openItems.every((item) => item.askedBy)) return { next: "handBack", reason: `question(s) for the author from ${askers.join(", ")}; the carbon unit answers before any reply` };
+  if (facts.unresolvedThreads.length > 0) return { next: "answerThreads", reason: `${facts.unresolvedThreads.length} unresolved thread(s)${askersNote}` };
+  if (facts.unansweredComments.length > 0) return { next: "answerThreads", reason: `${facts.unansweredComments.length} unanswered comment(s) or review body(ies)${askersNote}` };
+  if (facts.reviewDecision !== "CHANGES_REQUESTED") return null;
+  const awaitingNote = facts.changesRequestedBy.filter((login) => !facts.requestedReviewers.includes(login));
+  if (awaitingNote.length === 0 && facts.requestedReviewers.length > 0) return { next: "waitReview", reason: "every reviewer who requested changes is re-requested; waiting on their review" };
+  return { next: "answerThreads", reason: "changes requested; answer the review body, then hand back the re-review note" };
+}
+
 export function chooseNextAction(facts: PullRequestFacts): { next: NextAction; reason: string } {
   if (facts.state === "MERGED") return { next: "done", reason: "merged" };
   if (facts.state === "CLOSED") return { next: "handBack", reason: "closed without merging" };
@@ -58,9 +74,8 @@ export function chooseNextAction(facts: PullRequestFacts): { next: NextAction; r
   if (facts.isDraft) return { next: "markReady", reason: "draft; mark ready unless a repo rule keeps it a draft" };
   if (facts.mergeable === "CONFLICTING") return { next: "resolveConflict", reason: `conflicts with ${facts.baseBranch}` };
   if (facts.failingChecks.length > 0) return { next: "fixChecks", reason: `failing: ${facts.failingChecks.map((check) => check.name).join(", ")}` };
-  if (facts.unresolvedThreads.length > 0) return { next: "answerThreads", reason: `${facts.unresolvedThreads.length} unresolved thread(s)` };
-  if (facts.unansweredComments.length > 0) return { next: "answerThreads", reason: `${facts.unansweredComments.length} unanswered comment(s) or review body(ies)` };
-  if (facts.reviewDecision === "CHANGES_REQUESTED") return { next: "answerThreads", reason: "changes requested; answer the review body, then re-request that reviewer" };
+  const reviewAction = chooseReviewAction(facts);
+  if (reviewAction) return reviewAction;
   if (facts.isInMergeQueue) return { next: "waitQueue", reason: "in the merge queue" };
   if (facts.reviewDecision === "REVIEW_REQUIRED") return { next: "requestApproval", reason: "required approval missing" };
   if (facts.pendingCheckNames.length > 0) return { next: "waitChecks", reason: `pending: ${facts.pendingCheckNames.join(", ")}` };
@@ -91,7 +106,8 @@ function runGh(ghArguments: string[]): { ok: boolean; stdout: string; stderr: st
 
 const PULL_REQUEST_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
 number url state isDraft isCrossRepository headRefOid headRefName baseRefName mergeable mergeStateStatus reviewDecision isInMergeQueue
-latestReviews(first:100){nodes{state authorAssociation author{__typename login} commit{oid}}}}}}`;
+latestReviews(first:100){nodes{state authorAssociation author{__typename login} commit{oid}}}
+reviewRequests(first:100){nodes{requestedReviewer{__typename ... on User{login}}}}}}}`;
 
 const CHECK_CONTEXTS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){
 commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{__typename
@@ -99,7 +115,7 @@ commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$cursor)
 ... on StatusContext{context state targetUrl}}}}}}}}}}`;
 
 const REVIEW_THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){
-reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{id isResolved path comments(first:1){nodes{body author{__typename login}}}}}}}}`;
+reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{id isResolved path comments(first:1){nodes{body author{__typename login}}} latest:comments(last:1){nodes{body author{__typename login}}}}}}}}`;
 
 const COMMENT_FIELDS = "id url body lastEditedAt viewerDidAuthor isMinimized author{__typename login} reactions(last:100,content:THUMBS_UP){nodes{createdAt user{login}}}";
 
@@ -129,6 +145,7 @@ type ReviewThreadNode = {
   isResolved: boolean;
   path: string | null;
   comments: { nodes: { body: string; author: { __typename: string; login: string } | null }[] };
+  latest: { nodes: { body: string; author: { __typename: string; login: string } | null }[] };
 };
 
 type CommentNode = {
@@ -215,6 +232,16 @@ function readMergePath(repo: string, baseBranch: string): MergePath {
   return REPO_INSTRUCTION_FILES.some((filePath) => MERGE_QUEUE_MENTION.test(readGitHubFile(repo, filePath))) ? "unknown" : "directSquash";
 }
 
+type ReviewRequestNode = { requestedReviewer: { login?: string } | null };
+
+function listChangesRequesters(latestReviews: LatestReview[]): string[] {
+  return latestReviews.flatMap((review) => (review.state === "CHANGES_REQUESTED" && review.author?.__typename === "User" ? [review.author.login] : []));
+}
+
+function listRequestedReviewers(reviewRequests: ReviewRequestNode[]): string[] {
+  return reviewRequests.flatMap((request) => (request.requestedReviewer?.login ? [request.requestedReviewer.login] : []));
+}
+
 function listHumanApproversOfHead(latestReviews: LatestReview[], headSha: string): string[] {
   return latestReviews
     .filter((review) => review.state === "APPROVED")
@@ -226,6 +253,15 @@ function listHumanApproversOfHead(latestReviews: LatestReview[], headSha: string
 export function isThumbedUpSinceLastEdit(comment: Pick<CommentNode, "lastEditedAt" | "reactions">, viewerLogin: string): boolean {
   const lastEditedAt = comment.lastEditedAt ?? "";
   return (comment.reactions?.nodes ?? []).some((reaction) => reaction.user?.login === viewerLogin && reaction.createdAt >= lastEditedAt);
+}
+
+const SPANS_NOT_ASKING = [/^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1/gm, /`[^`\n]*`/g, /^[ \t]*>.*$/gm, /\]\([^)\s]*\)/g, /<[a-z][\w+.-]*:[^>\s]*>/gi, /\b[a-z][\w+.-]*:\/\/\S+/gi];
+
+export function askerOf(body: string, author: { __typename: string; login: string } | null, viewerLogin: string): string | null {
+  if (author?.__typename !== "User" || author.login === viewerLogin) return null;
+  const ownWords = SPANS_NOT_ASKING.reduce((text, span) => text.replace(span, " "), body);
+  const mentionsViewer = new RegExp(`@${viewerLogin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(ownWords);
+  return ownWords.includes("?") || mentionsViewer ? author.login : null;
 }
 
 function excerptBody(body: string): string {
@@ -243,6 +279,7 @@ function listUnansweredComments(commentNodes: CommentNode[], kind: UnansweredCom
       kind,
       author: comment.author?.login ?? "ghost",
       isBot: comment.author?.__typename === "Bot",
+      askedBy: askerOf(comment.body, comment.author, viewerLogin),
       url: comment.url,
       body: excerptBody(comment.body),
     }));
@@ -251,18 +288,22 @@ function listUnansweredComments(commentNodes: CommentNode[], kind: UnansweredCom
 function readPullRequest(reference: PullRequestReference, viewerLogin: string): PullRequestState {
   const repo = `${reference.owner}/${reference.name}`;
   const pullRequest = queryPullRequest(PULL_REQUEST_QUERY, reference, null);
+  const reviewers = pullRequest as { latestReviews: { nodes: LatestReview[] }; reviewRequests: { nodes: ReviewRequestNode[] } };
   const contexts = readAllPages<CheckContext>(CHECK_CONTEXTS_QUERY, reference, (page) => page.commits.nodes[0]?.commit.statusCheckRollup?.contexts);
   const reviewThreads = readAllPages<ReviewThreadNode>(REVIEW_THREADS_QUERY, reference, (page) => page.reviewThreads);
   const unresolvedThreads: UnresolvedThread[] = reviewThreads
     .filter((thread) => !thread.isResolved)
     .map((thread) => {
       const firstComment = thread.comments.nodes[0];
+      const latestComment = thread.latest.nodes[0];
       return {
         id: thread.id,
         author: firstComment?.author?.login ?? "ghost",
         isBot: firstComment?.author?.__typename === "Bot",
+        askedBy: askerOf(latestComment?.body ?? "", latestComment?.author ?? null, viewerLogin),
         path: thread.path,
         firstComment: excerptBody(firstComment?.body ?? ""),
+        latestComment: excerptBody(latestComment?.body ?? ""),
       };
     });
   const unansweredComments = [
@@ -283,6 +324,8 @@ function readPullRequest(reference: PullRequestReference, viewerLogin: string): 
     mergeStateStatus: pullRequest.mergeStateStatus,
     reviewDecision: pullRequest.reviewDecision,
     humanApproversOfHead: listHumanApproversOfHead(pullRequest.latestReviews.nodes, pullRequest.headRefOid),
+    changesRequestedBy: listChangesRequesters(reviewers.latestReviews.nodes),
+    requestedReviewers: listRequestedReviewers(reviewers.reviewRequests.nodes),
     ...summarizeChecks(contexts),
     unresolvedThreads,
     unansweredComments,

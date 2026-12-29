@@ -30,7 +30,7 @@ Applies when the missing approval belongs to a named team outside the carbon uni
 
 ### answerThreads: re-review ask
 
-In the pass that re-requests a reviewer whose points are all answered, search the channel Step 7 picks for the PR's URL. A message carrying the link that is newer than that reviewer's review means this round's ask was made: send nothing. The search is the record, since a later pass or a restarted run sees the same changes-requested state again. Otherwise send one message in Step 7's update mode: what changed since the last post. A reviewer asked through another team's channel gets the update in the status line unsent instead.
+In the pass that re-requests a reviewer whose points are all answered, search the channel Step 7 picks for the PR's URL. A message carrying the link that is newer than that reviewer's review means this round's ask was made: send nothing. The search is the record, since a later pass or a restarted run sees the same changes-requested state again. Otherwise this ask is the carbon unit's re-review note from the pass reference, not a `:robot-blue:` post: hand it back with the `#channel` Step 7 picks, and the carbon unit sends it themselves.
 
 ### Sending
 

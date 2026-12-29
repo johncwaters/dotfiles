@@ -96,6 +96,21 @@ test("raw git commit and push outside /landing are denied in every command posit
   }
 });
 
+test("a :robot-blue: PR post holding a number outside its links is denied, so benchmarks stay in the PR body", () => {
+  const send = (message) => decisionFor({ tool_name: "mcp__claude_ai_Slack__slack_send_message", tool_input: { channel_id: "C123", message } });
+  const benchmarkPost = ":robot-blue: https://github.com/PostHog/coherence/pull/219 makes the mirrors refresh read only new commits, taking a cold Stop from 28 s and 819 MB to about 3.5 s :gottagofast:";
+  const denial = send(benchmarkPost);
+  assert.equal(denial.decision, "deny");
+  assert.match(denial.reason, /number outside its links/);
+  assert.equal(send(":robot-blue: https://github.com/PostHog/coherence/pull/220 commits the hooks; 62 added lines, ready for review :eyes:").decision, "deny");
+  for (const variant of [":robot-blue: https://github.com/a/b/pull/219 cuts the wait from ２８ s", ":robot-blue: https://GitHub.com/a/b/pull/219 cuts the wait from 28 s", ":robot-blue: <https://github.com/a/b/pull/219|28s-to-3s> cuts the wait"]) {
+    assert.equal(send(variant).decision, "deny", variant);
+  }
+  const plainPost = ":robot-blue: https://github.com/PostHog/wizard/pull/1322 new users still hand-write their first flags, so this adds `wizard feature-flags` :bufo-gives-you-a-feature-flag: Would love a review. (allowlist: https://github.com/PostHog/charts/pull/16288)";
+  assert.equal(send(plainPost).decision, "allow");
+  assert.equal(send(":robot-blue: the nightly digest found 3 stale branches").decision, "allow");
+});
+
 test("a Slack send without the :robot-blue: opener, and a thread reply even with it, is denied unless the carbon unit dictated or approved that exact text this turn", () => {
   const draft = "https://github.com/example/repo/pull/7 adds the export button";
   const markedDraft = `:robot-blue: ${draft}`;
@@ -1032,6 +1047,31 @@ test("guard-workflow denies secret reads and irreversible commands across Claude
   } finally {
     fs.rmSync(symlinkDirectory, { recursive: true, force: true });
   }
+});
+
+test("an agent reply on a PR over 60 reader words is denied, and one with its mechanism folded passes", () => {
+  const withAgentVoice = writeTranscript([prompt("answer the review"), ...skillRun("writing-as-agent"), ...skillRun("shepherding-prs")]);
+  const replyRepository = makeRepository();
+  const footer = "<sub>Automated review by [Glimmervoid](https://glimmervoid.dev). Not written by a human</sub>";
+  const reply = (words, extra = "") => `${"word ".repeat(words)}${extra}\n\n${footer}`;
+  const replyForms = (body) => [
+    `gh api repos/o/r/pulls/7/comments/99/replies -f body='${body}'`,
+    `gh api repos/o/r/pulls/comments/99/replies -f body='${body}'`,
+    `gh pr comment 7 --body '${body}'`,
+    `gh pr review 7 --comment --body '${body}'`,
+    `gh api repos/o/r/issues/7/comments -f body='${body}'`,
+    `gh api repos/o/r/pulls/7/reviews -f event=COMMENT -f body='${body}'`,
+  ];
+  for (const form of [...replyForms(reply(61)), ...replyForms(reply(0, `<sub>${"word ".repeat(70)}</sub>`))]) {
+    const denial = decisionFor(bashCall(form, withAgentVoice, { cwd: replyRepository }));
+    assert.equal(denial.decision, "deny", form);
+    assert.match(denial.reason, /reader words, over 60/);
+  }
+  const foldedMechanism = reply(40, `\n<details><summary>How</summary>\n\n${"detail ".repeat(200)}\n</details>`);
+  for (const form of [...replyForms(reply(60)), ...replyForms(foldedMechanism)]) {
+    assert.equal(decisionFor(bashCall(form, withAgentVoice, { cwd: replyRepository })).decision, "allow", form);
+  }
+  removeAll(replyRepository);
 });
 
 test("a PR body over the reader word budget is denied, and folded or unreadable bodies pass", () => {

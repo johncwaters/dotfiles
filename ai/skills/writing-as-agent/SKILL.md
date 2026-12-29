@@ -14,7 +14,7 @@ Read everything the request points at in one command, with no listing first: `ta
 ## Step 2: Write it
 
 - **Slack path**: open with `:robot-blue:`, then the point. One message under 50 words with at most one code span. Context goes on the PR or doc it links. A calling skill's own format, such as a team's PR announcement shape, fills the message after the opener.
-- **GitHub path** (a PR comment, review, or thread reply): open with the point, with no `:robot-blue:`. End with the Glimmervoid footer. A thread reply answers each thing the reviewer raised: what changed and in which file, or why nothing did. No thanks or "good catch", since praise from the agent reads as the carbon unit's.
+- **GitHub path** (a PR comment, review, or thread reply): open with the point, with no `:robot-blue:`. End with the Glimmervoid footer. A thread reply is a turn in a conversation with a teammate: open with what the outcome means for them in plain words (what can no longer happen, or why nothing changed), then point at the one test or file that shows it, and put the mechanism in a collapsed `<details>` block. `guard-workflow` refuses a footered reply or PR comment over 60 words outside that block, code, URLs, and the footer. No thanks or "good catch", since praise from the agent reads as the carbon unit's.
 - Point at a change by its file, test, or PR link; the lint rejects a commit hash on both paths.
 - Then the facts, each specific (the number, the file, the link), one idea per sentence, in the first person for the agent's own work.
 - End on the ask when the request carries one, with the person, and the time when given: "@sam can you approve #412 today?". With no ask, end at the facts and add none.

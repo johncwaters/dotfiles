@@ -5,6 +5,9 @@ import { findRepositoryRoot, readBoundedRegularFile } from "./instruction-files.
 import { simpleCommandsIn } from "./shell-commands.mjs";
 
 export const DEFAULT_PR_WORD_BUDGET = 150;
+const AGENT_REPLY_WORD_BUDGET = 60;
+const AGENT_FOOTER = /Not written by a human/;
+const AGENT_FOOTER_LINE = /<sub>[^<\n]{0,300}Not written by a human<\/sub>/gi;
 
 const PR_TEMPLATE_PATHS = [
   ".github/pull_request_template.md",
@@ -29,13 +32,15 @@ const HERE_STRING = /<<<[ \t]*(?:'([^']*)'|"((?:\\.|[^"\\])*)"|([^\s;&|]+))/;
 const STDIN_FILE = /(?<![<\d])<(?![<(&])[ \t]*(['"]?)([^\s'";&|<>]+)\1/;
 const GH_INVOCATION = new RegExp(String.raw`${COMMAND_START}\s*${COMMAND_WRAPPERS}['"\\]*(?:\S*/)?gh['"]?(?=\s)`, "gm");
 const GH_WORD_AT_END = /(?:\S*\/)?gh['"]?$/;
-const PR_BODY_ACTIONS = new Set(["create", "new", "edit"]);
+const PR_BODY_ACTIONS = new Set(["create", "new", "edit", "comment", "review"]);
+const PR_REPLY_ACTIONS = new Set(["comment", "review"]);
 const GH_OPTIONS_TAKING_VALUE = new Set(["-R", "--repo", "--hostname"]);
 const OTHER_REPOSITORY_OPTION = /^(?:-R|--repo)(?:=|$)|^-R\S/;
 const PR_INLINE_BODY = /^(?:-b|--body)(=?)([\s\S]*)$/;
 const PR_BODY_FILE = /^(?:-F|--body-file)(=?)([\s\S]*)$/;
 const API_FIELD = /^(?:-[fF]|--field|--raw-field)(=?)([\s\S]*)$/;
-const PULLS_ENDPOINT = /^\/?repos\/[^/\s]+\/[^/\s]+\/pulls(?:\/\d+)?\/?$/;
+const PULLS_ENDPOINT = /^\/?repos\/[^/\s]+\/[^/\s]+\/pulls(?:\/\d+)?(\/comments(?:\/\d+\/replies)?|\/reviews)?\/?$/;
+const ISSUE_COMMENTS_ENDPOINT = /^\/?repos\/[^/\s]+\/[^/\s]+\/issues\/\d+\/comments\/?$/;
 const SHELL_SUBSTITUTION = /\$\(|`/;
 const UNRESOLVED_PATH = /[$`*?]/;
 
@@ -116,9 +121,12 @@ function apiBodySources(ghWords) {
 
 function bodySourcesOf(ghWords) {
   const [command, action] = positionalWordsOf(ghWords);
-  if (command === "pr" && PR_BODY_ACTIONS.has(action)) return prBodySources(ghWords);
-  const isPullsCall = command === "api" && ghWords.some((word) => PULLS_ENDPOINT.test(word.split("?")[0]));
-  return isPullsCall ? apiBodySources(ghWords) : [];
+  if (command === "pr" && PR_BODY_ACTIONS.has(action)) return prBodySources(ghWords).map((source) => ({ ...source, isReply: PR_REPLY_ACTIONS.has(action) }));
+  if (command !== "api") return [];
+  const endpoints = ghWords.map((word) => word.split("?")[0]);
+  const pullsEndpoint = endpoints.map((endpoint) => endpoint.match(PULLS_ENDPOINT)).find(Boolean);
+  const isReply = endpoints.some((endpoint) => ISSUE_COMMENTS_ENDPOINT.test(endpoint)) || Boolean(pullsEndpoint?.[1]);
+  return pullsEndpoint || isReply ? apiBodySources(ghWords).map((source) => ({ ...source, isReply })) : [];
 }
 
 function stdinText(call) {
@@ -161,17 +169,38 @@ export function pullRequestBodies(command, directory) {
     const call = { start, end: lineEnd === -1 ? blanked.length : lineEnd, heredocs, blanked, directory };
     const ghWords = ghCallWords(command.slice(start));
     const targetsOtherRepository = positionalWordsOf(ghWords)[0] === "api" || ghWords.some((word) => OTHER_REPOSITORY_OPTION.test(word));
-    return bodySourcesOf(ghWords).map((source) => ({ text: bodyTextOf(source, call), targetsOtherRepository }));
+    return bodySourcesOf(ghWords).map((source) => ({ text: bodyTextOf(source, call), targetsOtherRepository, isReply: source.isReply }));
   });
 }
 
+function guardAgentReplyLength(replies) {
+  const wordCount = Math.max(0, ...replies.filter(({ text }) => AGENT_FOOTER.test(text)).map(({ text }) => readerWordCount(text.replace(AGENT_FOOTER_LINE, " "))));
+  if (wordCount <= AGENT_REPLY_WORD_BUDGET) return;
+  denyPreToolUse(
+    `This agent reply is ${wordCount} reader words, over ${AGENT_REPLY_WORD_BUDGET}. A teammate reads a reply as part of a conversation: open with what the outcome means for them in plain words, then point at the one test or file that shows it. Put the mechanism and file list in a collapsed <details> block, which with code blocks, URLs and the footer does not count.`,
+  );
+}
+
 export function guardPullRequestBodyLength(command, commandDirectory) {
-  const bodies = pullRequestBodies(command, commandDirectory);
+  const sentBodies = pullRequestBodies(command, commandDirectory);
+  guardAgentReplyLength(sentBodies.filter(({ isReply }) => isReply));
+  const bodies = sentBodies.filter(({ isReply }) => !isReply);
   if (bodies.length === 0) return;
   const wordCount = Math.max(...bodies.map(({ text }) => readerWordCount(text)));
   const budget = bodies.some(({ targetsOtherRepository }) => targetsOtherRepository) ? DEFAULT_PR_WORD_BUDGET : prWordBudget(commandDirectory);
   if (wordCount <= budget) return;
   denyPreToolUse(
     `This PR body is ${wordCount} reader words, over the ${budget}-word budget (the repo PR template's stated limit, else ${DEFAULT_PR_WORD_BUDGET}). Reviewers skip long bodies. Cut it to what a reviewer must know: each section a few short bullets of what changes for them and why, no narrated mechanism. Move agent-facing detail into one collapsed <details> block, which with HTML comments, code blocks, images and URLs does not count. A change that still needs more is a stack of smaller PRs.`,
+  );
+}
+
+const AGENT_PR_POST = /^:robot-blue:[\s\S]*?\bgithub\.com\/[^/\s]+\/[^/\s]+\/pull\/\d/i;
+const SPANS_WITHOUT_PROSE = [/\b[a-z][\w+.-]*:\/\/[^\s|>]+/gi, /:[\w+-]+:/g];
+
+export function guardAgentPrPost(messageTexts) {
+  const postsWithNumbers = messageTexts.filter((text) => AGENT_PR_POST.test(text) && /\p{Nd}/u.test(SPANS_WITHOUT_PROSE.reduce((prose, span) => prose.replace(span, " "), text)));
+  if (postsWithNumbers.length === 0) return;
+  denyPreToolUse(
+    "This :robot-blue: PR post holds a number outside its links. Teammates decide from the post whether to open the PR, so it says who is affected and what is wrong for them, then asks for a review, in plain words. Benchmarks, line counts and sizes belong in the PR body.",
   );
 }

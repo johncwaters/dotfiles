@@ -6,6 +6,7 @@ import v8 from "node:v8";
 import { hasMergeInProgress, isGitIgnored, isInsideGitWorktree } from "./git-probes.mjs";
 import { allow, COMMAND_START, COMMAND_WRAPPERS, denyPreToolUse, isAttendedMainLoopCall, RAW_COMMIT_DENIAL_OPENING, readPayload } from "./hook-io.mjs";
 import { guardIrreversibleActions } from "./irreversible-actions.mjs";
+import { guardAgentPrPost } from "./pr-body.mjs";
 import { importOrReport } from "./lazy-import.mjs";
 import { declaredAgent, fileChangesOf } from "./agent-payload.mjs";
 import { closingQuoteIndex, maskLiteralHeredocBodies, maskQuotedTextForWriteScan, SHELL_RUNS_NEXT_WORD, withoutShellComments } from "./shell-commands.mjs";
@@ -553,13 +554,12 @@ async function guardSlackAgentMarker(payload, toolInput, cwd) {
   const messageTexts = slackMessageTexts(payload, toolInput, cwd).map((text) => text.trim()).filter((text) => text !== "");
   const isThreadReply = SLACK_SEND_TOOL.test(String(payload.tool_name)) && String(toolInput.thread_ts ?? "").trim() !== "";
   const textsNeedingApproval = isThreadReply ? messageTexts : messageTexts.filter((text) => !text.startsWith(AGENT_SLACK_MARKER));
-  if (textsNeedingApproval.length === 0) return;
+  if (textsNeedingApproval.length === 0) return guardAgentPrPost(messageTexts);
   const approvedTexts = await approvedSlackTexts(payload.transcript_path);
   const isApproved = isThreadReply
     ? (text) => isThreadReplyApproved(text, approvedTexts)
     : (text) => approvedTexts.some((approvedText) => approvedText.includes(text));
-  if (textsNeedingApproval.every(isApproved)) return;
-  denyPreToolUse(isThreadReply ? SLACK_THREAD_REPLY_REASON : SLACK_MARKER_REASON);
+  if (!textsNeedingApproval.every(isApproved)) denyPreToolUse(isThreadReply ? SLACK_THREAD_REPLY_REASON : SLACK_MARKER_REASON);
 }
 
 function isPushDryRun(argumentWords) {
