@@ -8,6 +8,8 @@ export const DEFAULT_PR_WORD_BUDGET = 150;
 const AGENT_REPLY_WORD_BUDGET = 60;
 const AGENT_FOOTER = /Not written by a human/;
 const AGENT_FOOTER_LINE = /<sub>[^<\n]{0,300}Not written by a human<\/sub>/gi;
+const AGENT_REPLY_OPENER = /^[\s*_#~]*(?:@[\w-]+(?:\/[\w.-]+)?[,:]?[\s*_]+)*(?:(?:yes|yep|yeah|ok|okay)[,.!]?\s+)?(thanks?\b(?!\s+to\b)|thank you|you(?:'re|\u2019re| are| were) (?:(?:absolutely|totally|completely|quite)\s+)?(?:right|correct)|agreed|(?:good|great|nice) (?:catch|call|point|find)|fair point|makes sense|absolutely(?=[\s*_]*(?:[.,!:;]|$)))/i;
+const GRAPHQL_REPLY_BODY = /\b(?:addPullRequestReviewThreadReply|addPullRequestReviewComment|addPullRequestReview|addComment|updateIssueComment|updatePullRequestReviewComment)\s*\(\s*input\s*:\s*\{[^}]*?\bbody\s*:\s*\\?"((?:\\.|[^"\\])*)/g;
 
 const PR_TEMPLATE_PATHS = [
   ".github/pull_request_template.md",
@@ -39,14 +41,17 @@ const OTHER_REPOSITORY_OPTION = /^(?:-R|--repo)(?:=|$)|^-R\S/;
 const PR_INLINE_BODY = /^(?:-b|--body)(=?)([\s\S]*)$/;
 const PR_BODY_FILE = /^(?:-F|--body-file)(=?)([\s\S]*)$/;
 const API_FIELD = /^(?:-[fF]|--field|--raw-field)(=?)([\s\S]*)$/;
-const PULLS_ENDPOINT = /^\/?repos\/[^/\s]+\/[^/\s]+\/pulls(?:\/\d+)?(\/comments(?:\/\d+\/replies)?|\/reviews)?\/?$/;
-const ISSUE_COMMENTS_ENDPOINT = /^\/?repos\/[^/\s]+\/[^/\s]+\/issues\/\d+\/comments\/?$/;
+const PULLS_ENDPOINT = /^\/?repos\/[^/\s]+\/[^/\s]+\/pulls(?:\/\d+)?(\/comments(?:\/\d+(?:\/replies)?)?|\/reviews)?\/?$/;
+const ISSUE_COMMENTS_ENDPOINT = /^\/?repos\/[^/\s]+\/[^/\s]+\/issues\/(?:\d+\/comments|comments\/\d+)\/?$/;
 const SHELL_SUBSTITUTION = /\$\(|`/;
 const UNRESOLVED_PATH = /[$`*?]/;
 
+function readerTextOf(body) {
+  return SPANS_A_REVIEWER_SKIPS.reduce((text, span) => text.replace(span, " "), String(body).slice(0, MAX_BODY_BYTES));
+}
+
 export function readerWordCount(body) {
-  const readerText = SPANS_A_REVIEWER_SKIPS.reduce((text, span) => text.replace(span, " "), String(body).slice(0, MAX_BODY_BYTES));
-  return (readerText.match(/\S+/g) ?? []).filter((word) => COUNTED_WORD.test(word)).length;
+  return (readerTextOf(body).match(/\S+/g) ?? []).filter((word) => COUNTED_WORD.test(word)).length;
 }
 
 export function prWordBudget(directory) {
@@ -119,10 +124,16 @@ function apiBodySources(ghWords) {
   });
 }
 
+function graphqlReplySources(ghWords) {
+  const queries = ghWords.map((word, index) => flagValue(word, ghWords[index + 1], API_FIELD)).filter((value) => value?.startsWith("query="));
+  return queries.flatMap((query) => [...query.matchAll(GRAPHQL_REPLY_BODY)].map((match) => ({ isFile: false, value: match[1].replace(/\\n/g, "\n"), isReply: true })));
+}
+
 function bodySourcesOf(ghWords) {
   const [command, action] = positionalWordsOf(ghWords);
   if (command === "pr" && PR_BODY_ACTIONS.has(action)) return prBodySources(ghWords).map((source) => ({ ...source, isReply: PR_REPLY_ACTIONS.has(action) }));
   if (command !== "api") return [];
+  if (ghWords.includes("graphql")) return graphqlReplySources(ghWords);
   const endpoints = ghWords.map((word) => word.split("?")[0]);
   const pullsEndpoint = endpoints.map((endpoint) => endpoint.match(PULLS_ENDPOINT)).find(Boolean);
   const isReply = endpoints.some((endpoint) => ISSUE_COMMENTS_ENDPOINT.test(endpoint)) || Boolean(pullsEndpoint?.[1]);
@@ -174,7 +185,14 @@ export function pullRequestBodies(command, directory) {
 }
 
 function guardAgentReplyLength(replies) {
-  const wordCount = Math.max(0, ...replies.filter(({ text }) => AGENT_FOOTER.test(text)).map(({ text }) => readerWordCount(text.replace(AGENT_FOOTER_LINE, " "))));
+  const readerTexts = replies.filter(({ text }) => AGENT_FOOTER.test(text)).map(({ text }) => readerTextOf(text.replace(AGENT_FOOTER_LINE, " ")));
+  const opener = readerTexts.map((text) => text.match(AGENT_REPLY_OPENER)?.[1]).find(Boolean);
+  if (opener) {
+    denyPreToolUse(
+      `This agent reply opens with "${opener}". Agreement, thanks or praise from the agent reads as the carbon unit conceding or praising. Open with what changed for the reader instead.`,
+    );
+  }
+  const wordCount = Math.max(0, ...readerTexts.map(readerWordCount));
   if (wordCount <= AGENT_REPLY_WORD_BUDGET) return;
   denyPreToolUse(
     `This agent reply is ${wordCount} reader words, over ${AGENT_REPLY_WORD_BUDGET}. A teammate reads a reply as part of a conversation: open with what the outcome means for them in plain words, then point at the one test or file that shows it. Put the mechanism and file list in a collapsed <details> block, which with code blocks, URLs and the footer does not count.`,

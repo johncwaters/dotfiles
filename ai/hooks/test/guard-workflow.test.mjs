@@ -1061,12 +1061,27 @@ test("an agent reply on a PR over 60 reader words is denied, and one with its me
     `gh pr review 7 --comment --body '${body}'`,
     `gh api repos/o/r/issues/7/comments -f body='${body}'`,
     `gh api repos/o/r/pulls/7/reviews -f event=COMMENT -f body='${body}'`,
+    `gh api -X PATCH repos/o/r/issues/comments/5 -f body='${body}'`,
+    `gh api -X PATCH repos/o/r/pulls/comments/5 -f body='${body}'`,
   ];
   for (const form of [...replyForms(reply(61)), ...replyForms(reply(0, `<sub>${"word ".repeat(70)}</sub>`))]) {
     const denial = decisionFor(bashCall(form, withAgentVoice, { cwd: replyRepository }));
     assert.equal(denial.decision, "deny", form);
     assert.match(denial.reason, /reader words, over 60/);
   }
+  for (const opener of ["@rnegron you were right, and this PR now holds only the fix.", "Agreed, the cache is gone.", "Good catch. The cache is gone.", "Thanks! The cache is gone.", "You’re absolutely right, the cache is gone.", "**Good catch.** The cache is gone.", "@posthog/team-x thanks, the cache is gone.", "Yes, you were right: the cache is gone."]) {
+    const threadReply = `gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "PRRT_1", body: "${opener} ${footer}"}) { comment { id } } }'`;
+    for (const form of [...replyForms(`${opener}\n\n${footer}`), threadReply]) {
+      const denial = decisionFor(bashCall(form, withAgentVoice, { cwd: replyRepository }));
+      assert.equal(denial.decision, "deny", form);
+      assert.match(denial.reason, /opens with/);
+    }
+  }
+  for (const body of ["Thanks to the new index, the page no longer times out.", "Absolutely no rows are dropped now.", "> Good catch\n\nThe cache is gone.", "`agreed` is the state name now."]) {
+    assert.equal(decisionFor(bashCall(`gh pr comment 7 --body-file - <<'EOF'\n${body}\n\n${footer}\nEOF`, withAgentVoice, { cwd: replyRepository })).decision, "allow", body);
+  }
+  const unquotedOpener = decisionFor(bashCall(`gh pr comment 7 --body-file - <<'EOF'\nAgreed, the \`cache\` is gone.\n\n${footer}\nEOF`, withAgentVoice, { cwd: replyRepository }));
+  assert.match(unquotedOpener.reason, /opens with "Agreed"/, "a heredoc body reaches the opener check");
   const foldedMechanism = reply(40, `\n<details><summary>How</summary>\n\n${"detail ".repeat(200)}\n</details>`);
   for (const form of [...replyForms(reply(60)), ...replyForms(foldedMechanism)]) {
     assert.equal(decisionFor(bashCall(form, withAgentVoice, { cwd: replyRepository })).decision, "allow", form);
