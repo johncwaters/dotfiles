@@ -1079,6 +1079,8 @@ test("an agent reply on a PR over 60 reader words is denied, and one with its me
       assert.match(denial.reason, /opens with/);
     }
   }
+  const variablePathReply = decisionFor(bashCall("B3=reply.md; gh api -X POST repos/o/r/pulls/7/comments/99/replies -F body=@$B3", withAgentVoice, { cwd: replyRepository }));
+  assert.match(variablePathReply.reason, /from \$B3, a path holding a shell variable/);
   for (const body of ["Thanks to the new index, the page no longer times out.", "Absolutely no rows are dropped now.", "> Good catch\n\nThe cache is gone.", "`agreed` is the state name now."]) {
     assert.equal(decisionFor(bashCall(`gh pr comment 7 --body-file - <<'EOF'\n${body}\n\n${footer}\nEOF`, withAgentVoice, { cwd: replyRepository })).decision, "allow", body);
   }
@@ -1108,8 +1110,15 @@ test("a PR body over the reader word budget is denied, and folded or unreadable 
   assert.equal(decisionFor(bashCall("gh pr edit 7 --body-file long.md", withVoice, atRepository)).decision, "deny");
   assert.equal(decisionFor(bashCall("gh -R o/r pr edit 7 -F=long.md", withVoice, atRepository)).decision, "deny");
   assert.equal(decisionFor(bashCall(`gh pr create --title t --body-file - <<'BODY'\n${longBody}\nBODY`, withVoice, atRepository)).decision, "deny");
-  for (const unreadableBody of ["gh pr edit 7 --body-file missing.md", 'gh pr edit 7 --body-file "$BODY_FILE"', "gh pr edit 7 --title t", "printf x | gh pr edit 7 --body-file -"]) {
+  for (const unreadableBody of ["gh pr edit 7 --body-file missing.md", "gh pr edit 7 --title t", "printf x | gh pr edit 7 --body-file -"]) {
     assert.equal(decisionFor(bashCall(unreadableBody, withVoice, atRepository)).decision, "allow", unreadableBody);
+  }
+  for (const inlineBody of ["gh pr edit 7 --body 'Fixed: `n<10` now holds'", "gh pr edit 7 --body 'The `count` check now rejects any value < `MAX`.'", 'cat notes.md | gh pr edit 7 --body-file - ; while read l; do echo $l; done < "$LIST"']) {
+    const inlineDecision = decisionFor(bashCall(inlineBody, withVoice, atRepository));
+    assert.equal(inlineDecision.decision, "allow", `${inlineBody}: ${inlineDecision.reason}`);
+  }
+  for (const unresolvedBody of ['gh pr edit 7 --body-file "$BODY_FILE"', "B=long.md; gh pr edit 7 --body-file $B", "gh pr create --title t --body-file - < $B", "gh pr edit 7 --body-file *.md", "gh pr edit 7 --body-file lon[g].md", "gh pr edit 7 --body-file {long,nothere}.md", `f=short.md\ncat > "$f" <<'B'\nok short\nB\nf=long.md\ngh pr edit 7 --body-file "$f"`]) {
+    assert.match(decisionFor(bashCall(unresolvedBody, withVoice, atRepository)).reason, /cannot read it\. Write the file path literally/, unresolvedBody);
   }
   const shortBodyLines = "short body\n";
   for (const overBudgetForm of [
@@ -1131,6 +1140,7 @@ test("a PR body over the reader word budget is denied, and folded or unreadable 
   for (const withinBudgetForm of [
     `git commit -F - <<'MSG'\n${longBody}\nMSG\ngh pr create --title t --body-file - <<'BODY'\n${shortBodyLines}BODY`,
     `cat > long.md <<'B'\n${shortBodyLines}B\ngh pr edit 7 --body-file long.md`,
+    `f=fresh.md\ncat > "$f" <<'B'\n${shortBodyLines}B\ngh pr edit 7 --body-file "$f"`,
   ]) {
     const withinBudget = decisionFor(bashCall(withinBudgetForm, withVoice, { ...atRepository, agent_id: "subagent" }));
     assert.equal(withinBudget.decision, "allow", `${withinBudgetForm}: ${withinBudget.reason}`);

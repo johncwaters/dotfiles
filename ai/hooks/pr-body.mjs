@@ -45,7 +45,7 @@ const API_FIELD = /^(?:-[fF]|--field|--raw-field)(=?)([\s\S]*)$/;
 const PULLS_ENDPOINT = /^\/?repos\/[^/\s]+\/[^/\s]+\/pulls(?:\/\d+)?(\/comments(?:\/\d+(?:\/replies)?)?|\/reviews)?\/?$/;
 const ISSUE_COMMENTS_ENDPOINT = /^\/?repos\/[^/\s]+\/[^/\s]+\/issues\/(?:\d+\/comments|comments\/\d+)\/?$/;
 const SHELL_SUBSTITUTION = /\$\(|`/;
-const UNRESOLVED_PATH = /[$`*?]/;
+const UNRESOLVED_PATH = /[$`*?[{]/;
 
 function readerTextOf(body) {
   return SPANS_A_REVIEWER_SKIPS.reduce((text, span) => text.replace(span, " "), String(body).slice(0, MAX_BODY_BYTES));
@@ -165,25 +165,37 @@ function stdinText(call) {
   return stdinFile && !UNRESOLVED_PATH.test(stdinFile[2]) ? readBodyFile(path.resolve(call.directory, stdinFile[2])) : "";
 }
 
+function variableNamesIn(filePath) {
+  return [...filePath.matchAll(/\$\{?([A-Za-z_]\w*)/g)].map(([, name]) => name);
+}
+
+function rebindsVariable(name) {
+  return new RegExp(String.raw`(?:^|[\s;&|(])(?:(?:export|declare|typeset|local|readonly)\s+(?:-\w+\s+)*)?${name}=|\b(?:read|mapfile|readarray|for)\b[^\n;&|]*?\b${name}\b`);
+}
+
 function namedFileText(filePath, call) {
-  if (UNRESOLVED_PATH.test(filePath)) return "";
   const writesFile = new RegExp(String.raw`(?:>|\btee(?:\s+-a)?)\s*['"]?${escapedForPattern(filePath)}['"]?(?=[\s;&|)]|$)`);
   const writingHeredoc = call.heredocs.filter(({ operatorIndex }) => operatorIndex < call.start).findLast(({ linePrefix }) => writesFile.test(linePrefix));
-  if (writingHeredoc) return writingHeredoc.body;
+  const isRebound = (heredoc) => variableNamesIn(filePath).some((name) => rebindsVariable(name).test(call.blanked.slice(heredoc.operatorIndex, call.start)));
+  if (writingHeredoc && !isRebound(writingHeredoc)) return writingHeredoc.body;
+  if (UNRESOLVED_PATH.test(filePath)) return { unresolvedPath: filePath };
   return writesFile.test(call.blanked.slice(0, call.start)) ? "" : readBodyFile(path.resolve(call.directory, filePath));
 }
 
 function bodyTextOf({ isFile, value }, call) {
   if (!isFile) return SHELL_SUBSTITUTION.test(value) ? stdinText(call) : value;
-  return value === "-" ? stdinText(call) : namedFileText(value, call);
+  if (value !== "-") return namedFileText(value, call);
+  const unresolvedStdinPath = call.readPaths.find((readPath) => UNRESOLVED_PATH.test(readPath));
+  const text = stdinText(call);
+  return text === "" && unresolvedStdinPath !== undefined ? { unresolvedPath: unresolvedStdinPath } : text;
 }
 
-function ghCallWords(commandFromGh) {
-  for (const { words } of simpleCommandsIn(commandFromGh)) {
+function ghCallOf(commandFromGh) {
+  for (const { words, readPaths } of simpleCommandsIn(commandFromGh)) {
     const ghIndex = words.findIndex((word) => path.basename(word) === "gh");
-    if (ghIndex !== -1) return words.slice(ghIndex);
+    if (ghIndex !== -1) return { ghWords: words.slice(ghIndex), readPaths };
   }
-  return [];
+  return { ghWords: [], readPaths: [] };
 }
 
 export function pullRequestBodies(command, directory) {
@@ -192,8 +204,8 @@ export function pullRequestBodies(command, directory) {
   return [...blanked.matchAll(GH_INVOCATION)].flatMap((invocation) => {
     const start = invocation.index + invocation[0].search(GH_WORD_AT_END);
     const lineEnd = blanked.indexOf("\n", start);
-    const call = { start, end: lineEnd === -1 ? blanked.length : lineEnd, heredocs, blanked, directory };
-    const ghWords = ghCallWords(command.slice(start));
+    const { ghWords, readPaths } = ghCallOf(command.slice(start));
+    const call = { start, end: lineEnd === -1 ? blanked.length : lineEnd, heredocs, blanked, directory, readPaths };
     const targetsOtherRepository = positionalWordsOf(ghWords)[0] === "api" || ghWords.some((word) => OTHER_REPOSITORY_OPTION.test(word));
     return bodySourcesOf(ghWords).map((source) => ({ text: bodyTextOf(source, call), targetsOtherRepository, isReply: source.isReply }));
   });
@@ -216,6 +228,12 @@ function guardAgentReplyLength(replies) {
 
 export function guardPullRequestBodyLength(command, commandDirectory) {
   const sentBodies = pullRequestBodies(command, commandDirectory);
+  const unresolvedPath = sentBodies.find(({ text }) => typeof text !== "string")?.text.unresolvedPath;
+  if (unresolvedPath !== undefined) {
+    denyPreToolUse(
+      `This gh command sends a PR body or reply from ${unresolvedPath}, a path holding a shell variable, glob or command substitution, so the length and opener checks cannot read it. Write the file path literally.`,
+    );
+  }
   guardAgentReplyLength(sentBodies.filter(({ isReply }) => isReply));
   const bodies = sentBodies.filter(({ isReply }) => !isReply);
   if (bodies.length === 0) return;
