@@ -13,6 +13,13 @@ const AGENT_REPLY_OPENER = /^[\s*_#~]*(?:@[\w-]+(?:\/[\w.-]+)?[,:]?[\s*_]+)*(?:(
 const GRAPHQL_REPLY_BODY = /\b(?:addPullRequestReviewThreadReply|addPullRequestReviewComment|addPullRequestReview|addComment|updateIssueComment|updatePullRequestReviewComment)\s*\(\s*input\s*:\s*(?:\{[^}]*?\bbody\s*:\s*(?:\\?"((?:\\.|[^"\\])*)|\$(\w+))|\$(\w+))/g;
 const FILE_READING_FIELD = /^(?:-F|--field)(?:=|$)|^-F\S/;
 const REVIEW_COMMENT_REPLY_ENDPOINT = /^\/?repos\/([^/\s]+\/[^/\s]+)\/pulls\/(?:\d+\/)?comments\/(\d+)\/replies\/?$/;
+const REVIEW_COMMENT_EDIT_ENDPOINT = /^\/?repos\/([^/\s]+\/[^/\s]+)\/pulls\/comments\/(\d+)\/?$/;
+const MENTION = /(?<![A-Za-z0-9@/.])@([A-Za-z0-9][A-Za-z0-9-]{0,38})(?![A-Za-z0-9/-])/g;
+const INLINE_CODE = /`[^`\n]*`/g;
+const QUOTED_LINE = /^[ \t]*>/m;
+const COMMENT_ANCHOR = /#(?:issuecomment-|discussion_r|pullrequestreview-)\d+/;
+const DISPLAY_TOOL = /(?:^|__)display$/;
+const CONTEXT_CHARACTERS = 60;
 const PULL_COMMENTS_ENDPOINT = /^\/?repos\/([^/\s]+\/[^/\s]+)\/pulls\/\d+\/comments\/?$/;
 const API_HOST_PREFIX = /^https?:\/\/[^/\s]+\/(?:api\/v3\/)?/;
 const GRAPHQL_THREAD_ID = /\bpullRequestReviewThreadId\s*:\s*(?:\\?"([^"\\]+)|\$(\w+))/;
@@ -160,6 +167,7 @@ function graphqlThreadTarget(mutationText, query, inputVariable, fieldValue) {
     const repliesInThread = GRAPHQL_IN_REPLY_TO.test(inputText) || fieldValue(`${inputVariable}[inReplyTo]`) !== undefined;
     return repliesInThread ? { unresolved: "replies through addPullRequestReviewComment inReplyTo, whose thread the hook does not look up; reply with addPullRequestReviewThreadReply or the REST replies endpoint" } : null;
   }
+  if (mutationText.startsWith("updatePullRequestReviewComment")) return { unresolved: "edits a review comment through GraphQL, whose thread the hook does not look up; edit it with gh api -X PATCH repos/<owner>/<repo>/pulls/comments/<id>" };
   if (!mutationText.startsWith("addPullRequestReviewThreadReply")) return null;
   const threadMatch = query.slice(mutationStart).match(GRAPHQL_THREAD_ID);
   const threadVariable = inputVariable === undefined ? threadMatch?.[2] : `${inputVariable}[pullRequestReviewThreadId]`;
@@ -185,7 +193,7 @@ function graphqlReplySources(ghWords) {
 }
 
 function restRepliedComment(ghWords, endpoints) {
-  const replyEndpoint = endpoints.map((endpoint) => endpoint.match(REVIEW_COMMENT_REPLY_ENDPOINT)).find(Boolean);
+  const replyEndpoint = endpoints.map((endpoint) => endpoint.match(REVIEW_COMMENT_REPLY_ENDPOINT) ?? endpoint.match(REVIEW_COMMENT_EDIT_ENDPOINT)).find(Boolean);
   if (replyEndpoint) return { repo: replyEndpoint[1], commentId: replyEndpoint[2] };
   const inReplyTo = apiFieldsOf(ghWords).find(({ name }) => name === "in_reply_to")?.value;
   if (inReplyTo === undefined) return null;
@@ -203,6 +211,7 @@ function restThreadTarget(ghWords, endpoints) {
 
 function bodySourcesOf(ghWords) {
   const [command, action] = positionalWordsOf(ghWords);
+  if (command === "issue" && action === "comment") return prBodySources(ghWords).map((source) => ({ ...source, isReply: true }));
   if (command === "pr" && PR_BODY_ACTIONS.has(action)) return prBodySources(ghWords).map((source) => ({ ...source, isReply: PR_REPLY_ACTIONS.has(action) }));
   if (command !== "api") return [];
   if (ghWords.includes("graphql")) return graphqlReplySources(ghWords);
@@ -265,7 +274,7 @@ export function pullRequestBodies(command, directory) {
     const { ghWords, readPaths } = ghCallOf(command.slice(start));
     const call = { start, end: lineEnd === -1 ? blanked.length : lineEnd, heredocs, blanked, directory, readPaths };
     const targetsOtherRepository = positionalWordsOf(ghWords)[0] === "api" || ghWords.some((word) => OTHER_REPOSITORY_OPTION.test(word));
-    return bodySourcesOf(ghWords).map((source) => ({ text: bodyTextOf(source, call), targetsOtherRepository, isReply: source.isReply, target: source.target ? { ...source.target, hostname: hostnameOf(ghWords) } : null }));
+    return bodySourcesOf(ghWords).map((source) => ({ text: bodyTextOf(source, call), targetsOtherRepository, isReply: source.isReply, hostname: hostnameOf(ghWords), target: source.target ? { ...source.target, hostname: hostnameOf(ghWords) } : null }));
   });
 }
 
@@ -314,6 +323,25 @@ export function guardAgentPrPost(messageTexts) {
   );
 }
 
+function isDisplayShow(event) {
+  return event.kind === "toolUse" && DISPLAY_TOOL.test(event.name) && event.input?.action === "show";
+}
+
+function stringsIn(root) {
+  const strings = [];
+  const waiting = [root];
+  while (waiting.length > 0) {
+    const value = waiting.pop();
+    if (typeof value === "string") strings.push(value);
+    if (value !== null && typeof value === "object") waiting.push(...Object.values(value));
+  }
+  return strings;
+}
+
+function collapsedText(text) {
+  return String(text).replace(/^[ \t]*>[ \t]?/gm, "").replace(/\s+/g, " ").trim();
+}
+
 export async function approvedTexts(transcriptPath) {
   if (typeof transcriptPath !== "string" || !fs.existsSync(transcriptPath)) return [];
   const { sessionEvents } = await import("./session-transcript.mjs");
@@ -322,6 +350,7 @@ export async function approvedTexts(transcriptPath) {
   let repliesSinceLatestPrompt = [];
   for await (const event of sessionEvents(transcriptPath)) {
     if (event.kind === "reply") repliesSinceLatestPrompt.push(event.text);
+    if (isDisplayShow(event)) repliesSinceLatestPrompt.push(stringsIn(event.input).join("\n"));
     if (event.kind !== "prompt" || INTERRUPTED_PROMPT.test(String(event.text ?? ""))) continue;
     latestPromptText = String(event.text ?? "");
     repliesBeforeLatestPrompt = repliesSinceLatestPrompt;
@@ -343,10 +372,11 @@ function holdsWholeSpan(approvedText, messageText) {
   return false;
 }
 
-export function isTextApproved(messageText, [latestPromptText = "", ...shownReplies]) {
+export function isTextApproved(messageText, [latestPromptText = "", ...shownReplies], requiredContext = "") {
   if (APPROVAL_HOLD_BACK.test(latestPromptText.split(messageText).join(" "))) return false;
   if (holdsWholeSpan(latestPromptText, messageText)) return true;
-  return APPROVAL_GO_AHEAD.test(latestPromptText) && shownReplies.some((replyText) => holdsWholeSpan(replyText, messageText));
+  const showsContext = (replyText) => requiredContext === "" || collapsedText(replyText).includes(requiredContext);
+  return APPROVAL_GO_AHEAD.test(latestPromptText) && shownReplies.some((replyText) => holdsWholeSpan(replyText, messageText) && showsContext(replyText));
 }
 
 function ghJson(apiArguments, { hostname }, commandDirectory) {
@@ -372,30 +402,71 @@ function threadComments(target, commandDirectory) {
   return { viewerLogin, comments: thread.map((entry) => ({ login: entry.user?.login ?? "ghost", isBot: entry.user?.type === "Bot", body: String(entry.body ?? "") })) };
 }
 
+function readThread(target, commandDirectory) {
+  if (target.unresolved) denyPreToolUse(`This reply goes into a review thread, but the command ${target.unresolved}, so whether it answers feedback a carbon unit wrote, which needs their approval first, is unknown.`);
+  try {
+    return threadComments(target, commandDirectory);
+  } catch (error) {
+    denyLookupFailure("review thread", error);
+  }
+}
+
+function denyLookupFailure(subject, error) {
+  const cause = String(error.stderr || error.message).trim().split("\n")[0].slice(0, 200);
+  denyPreToolUse(`This post's ${subject} could not be read (${cause}), so whether it answers feedback a carbon unit wrote, which needs their approval first, is unknown. Fix what gh names, or retry if GitHub was unreachable.`);
+}
+
+function threadFeedback(target, commandDirectory) {
+  const thread = readThread(target, commandDirectory);
+  const isAgentPost = (comment) => comment.login === thread.viewerLogin && ENDS_WITH_AGENT_FOOTER.test(comment.body);
+  const feedback = thread.comments.filter((comment) => !comment.isBot && !isAgentPost(comment));
+  const latest = feedback.at(-1);
+  const context = latest ? collapsedText(latest.body).slice(0, CONTEXT_CHARACTERS) : "";
+  return { addressees: feedback.map(({ login }) => `@${login}`), context, contextAuthor: latest && `@${latest.login}` };
+}
+
+function accountType(login, hostname, commandDirectory) {
+  try {
+    return ghJson([`users/${login}`], { hostname }, commandDirectory).type;
+  } catch (error) {
+    if (/HTTP 404/.test(String(error.stderr || error.message))) return "None";
+    denyLookupFailure("mentioned accounts", error);
+  }
+}
+
+function mentionedTeammates(readerText, hostname, commandDirectory) {
+  const logins = [...new Set([...readerText.replace(INLINE_CODE, " ").matchAll(MENTION)].map(([, login]) => login))];
+  if (logins.length === 0) return [];
+  let viewerLogin;
+  try {
+    viewerLogin = String(ghJson(["user"], { hostname }, commandDirectory).login).toLowerCase();
+  } catch (error) {
+    denyLookupFailure("viewer account", error);
+  }
+  return logins.filter((login) => login.toLowerCase() !== viewerLogin && accountType(login, hostname, commandDirectory) === "User").map((login) => `@${login}`);
+}
+
+function postedFeedback({ target, text, hostname }, commandDirectory) {
+  if (target) return threadFeedback(target, commandDirectory);
+  const readerText = readerTextOf(text);
+  const marks = [QUOTED_LINE.test(readerText) && "a quoted line", COMMENT_ANCHOR.test(text) && "a link to a comment"].filter(Boolean);
+  return { addressees: [...mentionedTeammates(readerText, hostname, commandDirectory), ...marks], context: "" };
+}
+
 export async function guardHumanFeedbackReply(toolName, toolInput, commandDirectory, transcriptPath) {
   const command = String(toolInput.command || "");
   if (toolName !== "Bash" || !/\bgh\b/.test(command)) return;
-  const replies = pullRequestBodies(command, commandDirectory).filter(({ isReply, target, text }) => isReply && target && typeof text === "string");
+  const replies = pullRequestBodies(command, commandDirectory).filter(({ isReply, text }) => isReply && typeof text === "string");
   let approvals;
-  for (const { target, text } of replies) {
-    if (target.unresolved) denyPreToolUse(`This reply goes into a review thread, but the command ${target.unresolved}, so whether it answers feedback a carbon unit wrote, which needs their approval first, is unknown.`);
-    let thread;
-    try {
-      thread = threadComments(target, commandDirectory);
-    } catch (error) {
-      const cause = String(error.stderr || error.message).trim().split("\n")[0].slice(0, 200);
-      denyPreToolUse(`This reply's review thread could not be read (${cause}), so whether it answers feedback a carbon unit wrote, which needs their approval first, is unknown. Fix what gh names, or retry if GitHub was unreachable.`);
-    }
-    const isAgentPost = (comment) => comment.login === thread.viewerLogin && ENDS_WITH_AGENT_FOOTER.test(comment.body);
-    const feedbackAuthors = [...new Set(thread.comments.filter((comment) => !comment.isBot && !isAgentPost(comment)).map(({ login }) => `@${login}`))];
-    if (feedbackAuthors.length === 0) continue;
+  for (const reply of replies) {
+    const { addressees, context, contextAuthor } = postedFeedback(reply, commandDirectory);
+    if (addressees.length === 0) continue;
     approvals ??= await approvedTexts(transcriptPath);
-    const readerText = text.replace(AGENT_FOOTER_LINE, " ").trim();
-    if (isTextApproved(readerText, approvals)) continue;
+    if (isTextApproved(reply.text.replace(AGENT_FOOTER_LINE, " ").trim(), approvals, context)) continue;
     denyPreToolUse(
-      `This reply answers review feedback ${feedbackAuthors.join(", ")} wrote, so it posts only once the carbon unit approves its exact text: a reply to a teammate is the human touch point of the review. ` +
-        "Show the reply without its footer on its own lines in your reply, then post it once their next prompt says to (send, post, reply, go ahead, yes, approved, lgtm) and holds no word that holds it back (no, not, wait, but, instead); text they dictate in their latest prompt passes verbatim. " +
-        "Replies on threads holding only bot comments and footered agent posts go out without approval.",
+      `This post answers ${[...new Set(addressees)].join(", ")}, so it goes out only once the carbon unit approves its exact text: a reply to a teammate is the human touch point of the review. ` +
+        `Show the post without its footer on its own lines, in your reply or a Display pane view${context ? `, under the comment it answers, quoted verbatim with its author and link (the view must hold the first ${CONTEXT_CHARACTERS} characters of ${contextAuthor}'s latest comment in the thread)` : ""}, then post it once their next prompt says to (send, post, reply, go ahead, yes, approved, lgtm) and holds no word that holds it back (no, not, wait, but, instead); text they dictate in their latest prompt passes verbatim. ` +
+        "Posts that answer only bots, and the agent's own comments that mention, quote or link no one, go out without approval.",
     );
   }
 }

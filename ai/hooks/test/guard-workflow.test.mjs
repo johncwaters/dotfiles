@@ -19,7 +19,9 @@ fs.writeFileSync(
     'if (process.env.GH_STUB_THREAD === "offline") { process.stderr.write("error connecting to api.github.com\\n"); process.exit(1); }',
     'const thread = JSON.parse(process.env.GH_STUB_THREAD ?? \'[["greptile-apps[bot]","Bot","Finding."]]\').map(([login, type, body], index) => ({ id: 99 + index, in_reply_to_id: index === 0 ? null : 99, pull_request_url: "https://api.github.com/repos/o/r/pulls/7", user: { login, type }, body }));',
     'const words = process.argv.slice(2);',
-    'const reply = words.includes("graphql") ? { data: { viewer: { login: "me" }, node: { comments: { nodes: thread.map(({ user, body }) => ({ body, author: { __typename: user.type, login: user.login } })) } } } } : words.includes("user") ? { login: "me" } : words.includes("--slurp") ? [thread, []] : thread[0];',
+    'const named = words.find((word) => word.startsWith("users/"))?.slice("users/".length);',
+    'if (named === "copilot") { process.stderr.write("gh: Not Found (HTTP 404)\\n"); process.exit(1); }',
+    'const reply = named ? { login: named, type: named.endsWith("[bot]") ? "Bot" : /greptile|types/.test(named) ? "Organization" : "User" } : words.includes("graphql") ? { data: { viewer: { login: "me" }, node: { comments: { nodes: thread.map(({ user, body }) => ({ body, author: { __typename: user.type, login: user.login } })) } } } } : words.includes("user") ? { login: "me" } : words.includes("--slurp") ? [thread, []] : thread[0];',
     "process.stdout.write(JSON.stringify(reply));",
   ].join("\n"),
   { mode: 0o755 },
@@ -1096,7 +1098,7 @@ test("an agent reply on a PR over 60 reader words is denied, and one with its me
   const variablePathReply = decisionFor(bashCall("B3=reply.md; gh api -X POST repos/o/r/pulls/7/comments/99/replies -F body=@$B3", withAgentVoice, { cwd: replyRepository }));
   assert.match(variablePathReply.reason, /from \$B3, a path holding a shell variable/);
   for (const body of ["Thanks to the new index, the page no longer times out.", "Absolutely no rows are dropped now.", "> Good catch\n\nThe cache is gone.", "`agreed` is the state name now."]) {
-    assert.equal(decisionFor(bashCall(`gh pr comment 7 --body-file - <<'EOF'\n${body}\n\n${footer}\nEOF`, withAgentVoice, { cwd: replyRepository })).decision, "allow", body);
+    assert.doesNotMatch(decisionFor(bashCall(`gh pr comment 7 --body-file - <<'EOF'\n${body}\n\n${footer}\nEOF`, withAgentVoice, { cwd: replyRepository })).reason, /opens with/, body);
   }
   const unquotedOpener = decisionFor(bashCall(`gh pr comment 7 --body-file - <<'EOF'\nAgreed, the \`cache\` is gone.\n\n${footer}\nEOF`, withAgentVoice, { cwd: replyRepository }));
   assert.match(unquotedOpener.reason, /opens with "Agreed"/, "a heredoc body reaches the opener check");
@@ -1108,14 +1110,14 @@ test("an agent reply on a PR over 60 reader words is denied, and one with its me
   ];
   fs.writeFileSync(path.join(replyRepository, "human-reply.md"), humanReply, "utf8");
   const withBothVoices = writeTranscript([prompt("answer the review"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent")]);
-  const shownThenApproved = writeTranscript([prompt("answer Sarah"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent"), assistantText("Draft for Sarah:\nMoved the switch above the video, so it stays visible."), prompt("looks good, post it")]);
+  const shownThenApproved = writeTranscript([prompt("answer Sarah"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent"), assistantText("@sarah wrote:\n> Please move the switch.\n\nDraft:\nMoved the switch above the video, so it stays visible."), prompt("looks good, post it")]);
   const shownThenHeld = writeTranscript([prompt("answer Sarah"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent"), assistantText("Draft for Sarah:\nMoved the switch above the video, so it stays visible."), prompt("wait, not yet")]);
   const threadEnv = (thread) => ({ ...ATTENDED, GH_STUB_THREAD: JSON.stringify(thread) });
   const sarahThread = threadEnv([["sarah", "User", "Please move the switch."]]);
   for (const form of humanReplyForms) {
     const unapproved = decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), sarahThread);
     assert.equal(unapproved.decision, "deny", form);
-    assert.match(unapproved.reason, /answers review feedback @sarah wrote/, form);
+    assert.match(unapproved.reason, /answers @sarah/, form);
     assert.equal(decisionFor(bashCall(form, shownThenHeld, { cwd: replyRepository }), sarahThread).decision, "deny", form);
     const approved = decisionFor(bashCall(form, shownThenApproved, { cwd: replyRepository }), sarahThread);
     assert.equal(approved.decision, "allow", `${form}: ${approved.reason}`);
@@ -1125,6 +1127,36 @@ test("an agent reply on a PR over 60 reader words is denied, and one with its me
     assert.equal(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository })).decision, "allow", form);
     assert.match(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), { ...ATTENDED, GH_STUB_THREAD: "offline" }).reason, /could not be read \(error connecting/, form);
   }
+  const draftLine = "Moved the switch above the video, so it stays visible.";
+  const shownWithoutComment = writeTranscript([prompt("answer Sarah"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent"), assistantText(`Draft:\n${draftLine}`), prompt("post it")]);
+  const shownInDisplay = writeTranscript([prompt("answer Sarah"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent"), toolUse("mcp__glimmervoid__display", { action: "show", elements: { quote: { type: "text", text: "@sarah: Please move the switch." }, draft: { type: "text", text: draftLine } } }), prompt("post it")]);
+  const restReply = humanReplyForms[0];
+  assert.match(decisionFor(bashCall(restReply, shownWithoutComment, { cwd: replyRepository }), sarahThread).reason, /first 60 characters of @sarah's latest comment/);
+  assert.equal(decisionFor(bashCall(restReply, shownInDisplay, { cwd: replyRepository }), sarahThread).decision, "allow");
+  const editForm = `gh api -X PATCH repos/o/r/pulls/comments/101 -F body=@${path.join(replyRepository, "human-reply.md")}`;
+  assert.match(decisionFor(bashCall(editForm, withBothVoices, { cwd: replyRepository }), sarahThread).reason, /answers @sarah/);
+  assert.equal(decisionFor(bashCall(editForm, withBothVoices, { cwd: replyRepository })).decision, "allow");
+  const topLevel = (name, body) => {
+    const bodyPath = path.join(replyRepository, `${name}.md`);
+    fs.writeFileSync(bodyPath, `${body}\n\n${footer}\n`, "utf8");
+    return `gh pr comment 7 --body-file ${bodyPath}`;
+  };
+  for (const [name, body, expected] of [
+    ["mention", "@sarah the switch now sits above the video.", /answers @sarah/],
+    ["italic-mention", "_@sarah_ the switch now sits above the video.", /answers @sarah/],
+    ["quote", "> Please move the switch.\n\nIt sits above the video now.", /answers a quoted line/],
+    ["anchor", "Covers https://github.com/o/r/pull/7#issuecomment-55: the switch moved.", /answers a link to a comment/],
+  ]) {
+    assert.match(decisionFor(bashCall(topLevel(name, body), withBothVoices, { cwd: replyRepository })).reason, expected, name);
+  }
+  for (const [name, body] of [
+    ["info", "Screenshots of the new switch placement, light and dark, are in the PR body."],
+    ["bot-mention", "@greptileai the finding is fixed in the latest push."],
+    ["code-mention", "The `npm i @types/node` and `@sarah` handles in the fixture stay."],
+    ["unknown-mention", "@copilot the finding is fixed in the latest push."],
+  ]) {
+    assert.equal(decisionFor(bashCall(topLevel(name, body), withBothVoices, { cwd: replyRepository })).decision, "allow", name);
+  }
   const plainReply = path.join(replyRepository, "plain-reply.md");
   fs.writeFileSync(plainReply, "Moved the switch above the video.\n", "utf8");
   assert.equal(decisionFor({ ...bashCall(`gh api -X POST repos/o/r/pulls/7/comments/99/replies -F body=@${plainReply}`, withBothVoices, { cwd: replyRepository }), agent_id: "sub-1" }, sarahThread).decision, "deny");
@@ -1132,9 +1164,15 @@ test("an agent reply on a PR over 60 reader words is denied, and one with its me
     `gh api -X POST https://api.github.com/repos/o/r/pulls/7/comments/99/replies -F body=@${path.join(replyRepository, "human-reply.md")}`,
     `gh api -X POST repos/o/r/pulls/7/comments -F in_reply_to=99 -F body=@${path.join(replyRepository, "human-reply.md")}`,
   ]) {
-    assert.match(decisionFor(bashCall(variant, withBothVoices, { cwd: replyRepository }), sarahThread).reason, /answers review feedback @sarah wrote/, variant);
+    assert.match(decisionFor(bashCall(variant, withBothVoices, { cwd: replyRepository }), sarahThread).reason, /answers @sarah/, variant);
   }
+  const issueComment = `gh issue comment 7 --body-file ${path.join(replyRepository, "mention.md")}`;
+  assert.match(decisionFor(bashCall(issueComment, withBothVoices, { cwd: replyRepository })).reason, /answers @sarah/);
+  const suggestionThread = threadEnv([["sarah", "User", "```suggestion\nconst placement = 'top';\n```"]]);
+  const bareDraftApproved = writeTranscript([prompt("answer Sarah"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent"), assistantText(`Draft:\n${draftLine}`), prompt("post it")]);
+  assert.equal(decisionFor(bashCall(restReply, bareDraftApproved, { cwd: replyRepository }), suggestionThread).decision, "deny");
   for (const [unresolvable, cause] of [
+    [`gh api graphql -f query='mutation($b:String!){updatePullRequestReviewComment(input:{pullRequestReviewCommentId:"PRRC_101",body:$b}){pullRequestReviewComment{id}}}' -F b=@${path.join(replyRepository, "human-reply.md")}`, /edits a review comment through GraphQL/],
     [`gh api graphql -f query='mutation($b:String!){addPullRequestReviewComment(input:{pullRequestReviewId:"PRR_1",inReplyTo:"PRRC_99",body:$b}){comment{id}}}' -F b=@${path.join(replyRepository, "human-reply.md")}`, /addPullRequestReviewComment inReplyTo/],
     [`gh api -X POST 'repos/{owner}/{repo}/pulls/7/comments/99/replies' -F body=@${path.join(replyRepository, "human-reply.md")}`, /placeholder/],
   ]) {
