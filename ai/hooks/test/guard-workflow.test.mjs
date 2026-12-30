@@ -10,7 +10,21 @@ import { agyStep, codexPatchCall, codexRolloutLines, makeRepository, plantRepoCo
 const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), "guard-workflow-home-"));
 const repository = makeRepository();
 const BACKGROUND_TASKS_ENABLED = { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "", CLAUDE_CODE_SIMPLE: "" };
-const ATTENDED = { CLAUDE_CODE_SESSION_ATTENDED: "1", HOME: sandboxHome, ...BACKGROUND_TASKS_ENABLED };
+const stubBinDirectory = path.join(sandboxHome, "stub-bin");
+fs.mkdirSync(stubBinDirectory);
+fs.writeFileSync(
+  path.join(stubBinDirectory, "gh"),
+  [
+    "#!/usr/bin/env node",
+    'if (process.env.GH_STUB_THREAD === "offline") { process.stderr.write("error connecting to api.github.com\\n"); process.exit(1); }',
+    'const thread = JSON.parse(process.env.GH_STUB_THREAD ?? \'[["greptile-apps[bot]","Bot","Finding."]]\').map(([login, type, body], index) => ({ id: 99 + index, in_reply_to_id: index === 0 ? null : 99, pull_request_url: "https://api.github.com/repos/o/r/pulls/7", user: { login, type }, body }));',
+    'const words = process.argv.slice(2);',
+    'const reply = words.includes("graphql") ? { data: { viewer: { login: "me" }, node: { comments: { nodes: thread.map(({ user, body }) => ({ body, author: { __typename: user.type, login: user.login } })) } } } } : words.includes("user") ? { login: "me" } : words.includes("--slurp") ? [thread, []] : thread[0];',
+    "process.stdout.write(JSON.stringify(reply));",
+  ].join("\n"),
+  { mode: 0o755 },
+);
+const ATTENDED = { CLAUDE_CODE_SESSION_ATTENDED: "1", HOME: sandboxHome, PATH: `${stubBinDirectory}${path.delimiter}${process.env.PATH}`, ...BACKGROUND_TASKS_ENABLED };
 
 after(() => removeAll(sandboxHome, repository));
 
@@ -1086,6 +1100,46 @@ test("an agent reply on a PR over 60 reader words is denied, and one with its me
   }
   const unquotedOpener = decisionFor(bashCall(`gh pr comment 7 --body-file - <<'EOF'\nAgreed, the \`cache\` is gone.\n\n${footer}\nEOF`, withAgentVoice, { cwd: replyRepository }));
   assert.match(unquotedOpener.reason, /opens with "Agreed"/, "a heredoc body reaches the opener check");
+  const humanReply = `Moved the switch above the video, so it stays visible.\n\n${footer}`;
+  const humanReplyForms = [
+    `gh api -X POST repos/o/r/pulls/7/comments/99/replies -F body=@- <<'EOF'\n${humanReply}\nEOF`,
+    `gh api graphql -f query='mutation($t:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:$b}){comment{databaseId}}}' -f t=PRRT_1 -F b=@${path.join(replyRepository, "human-reply.md")}`,
+    `gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "PRRT_1", body: "Moved the switch above the video, so it stays visible. ${footer}"}) { comment { id } } }'`,
+  ];
+  fs.writeFileSync(path.join(replyRepository, "human-reply.md"), humanReply, "utf8");
+  const withBothVoices = writeTranscript([prompt("answer the review"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent")]);
+  const shownThenApproved = writeTranscript([prompt("answer Sarah"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent"), assistantText("Draft for Sarah:\nMoved the switch above the video, so it stays visible."), prompt("looks good, post it")]);
+  const shownThenHeld = writeTranscript([prompt("answer Sarah"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent"), assistantText("Draft for Sarah:\nMoved the switch above the video, so it stays visible."), prompt("wait, not yet")]);
+  const threadEnv = (thread) => ({ ...ATTENDED, GH_STUB_THREAD: JSON.stringify(thread) });
+  const sarahThread = threadEnv([["sarah", "User", "Please move the switch."]]);
+  for (const form of humanReplyForms) {
+    const unapproved = decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), sarahThread);
+    assert.equal(unapproved.decision, "deny", form);
+    assert.match(unapproved.reason, /answers review feedback @sarah wrote/, form);
+    assert.equal(decisionFor(bashCall(form, shownThenHeld, { cwd: replyRepository }), sarahThread).decision, "deny", form);
+    const approved = decisionFor(bashCall(form, shownThenApproved, { cwd: replyRepository }), sarahThread);
+    assert.equal(approved.decision, "allow", `${form}: ${approved.reason}`);
+    assert.equal(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), threadEnv([["me", "User", `Finding.\n\n${footer}`]])).decision, "allow", form);
+    assert.equal(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), threadEnv([["sarah", "User", `I disagree. ${footer}`]])).decision, "deny", form);
+    assert.equal(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), threadEnv([["greptile-apps[bot]", "Bot", "Finding."], ["sarah", "User", "This is intended."]])).decision, "deny", form);
+    assert.equal(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository })).decision, "allow", form);
+    assert.match(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), { ...ATTENDED, GH_STUB_THREAD: "offline" }).reason, /could not be read \(error connecting/, form);
+  }
+  const plainReply = path.join(replyRepository, "plain-reply.md");
+  fs.writeFileSync(plainReply, "Moved the switch above the video.\n", "utf8");
+  assert.equal(decisionFor({ ...bashCall(`gh api -X POST repos/o/r/pulls/7/comments/99/replies -F body=@${plainReply}`, withBothVoices, { cwd: replyRepository }), agent_id: "sub-1" }, sarahThread).decision, "deny");
+  for (const variant of [
+    `gh api -X POST https://api.github.com/repos/o/r/pulls/7/comments/99/replies -F body=@${path.join(replyRepository, "human-reply.md")}`,
+    `gh api -X POST repos/o/r/pulls/7/comments -F in_reply_to=99 -F body=@${path.join(replyRepository, "human-reply.md")}`,
+  ]) {
+    assert.match(decisionFor(bashCall(variant, withBothVoices, { cwd: replyRepository }), sarahThread).reason, /answers review feedback @sarah wrote/, variant);
+  }
+  for (const [unresolvable, cause] of [
+    [`gh api graphql -f query='mutation($b:String!){addPullRequestReviewComment(input:{pullRequestReviewId:"PRR_1",inReplyTo:"PRRC_99",body:$b}){comment{id}}}' -F b=@${path.join(replyRepository, "human-reply.md")}`, /addPullRequestReviewComment inReplyTo/],
+    [`gh api -X POST 'repos/{owner}/{repo}/pulls/7/comments/99/replies' -F body=@${path.join(replyRepository, "human-reply.md")}`, /placeholder/],
+  ]) {
+    assert.match(decisionFor(bashCall(unresolvable, withBothVoices, { cwd: replyRepository })).reason, cause, unresolvable);
+  }
   const foldedMechanism = reply(40, `\n<details><summary>How</summary>\n\n${"detail ".repeat(200)}\n</details>`);
   for (const form of [...replyForms(reply(60)), ...replyForms(foldedMechanism)]) {
     assert.equal(decisionFor(bashCall(form, withAgentVoice, { cwd: replyRepository })).decision, "allow", form);

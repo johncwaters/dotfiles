@@ -6,7 +6,7 @@ import v8 from "node:v8";
 import { hasMergeInProgress, isGitIgnored, isInsideGitWorktree } from "./git-probes.mjs";
 import { allow, COMMAND_START, COMMAND_WRAPPERS, denyPreToolUse, isAttendedMainLoopCall, RAW_COMMIT_DENIAL_OPENING, readPayload } from "./hook-io.mjs";
 import { guardIrreversibleActions } from "./irreversible-actions.mjs";
-import { guardAgentPrPost } from "./pr-body.mjs";
+import { approvedTexts, guardAgentPrPost, guardHumanFeedbackReply, isTextApproved } from "./pr-body.mjs";
 import { importOrReport } from "./lazy-import.mjs";
 import { declaredAgent, fileChangesOf } from "./agent-payload.mjs";
 import { closingQuoteIndex, maskLiteralHeredocBodies, maskQuotedTextForWriteScan, SHELL_RUNS_NEXT_WORD, withoutShellComments } from "./shell-commands.mjs";
@@ -158,13 +158,8 @@ const SLACK_THREAD_REPLY_REASON =
   "A Slack reply inside a thread posts only with the carbon unit's approval of its exact text, since a reply from their token answers a teammate in their name. " +
   "Show the draft on its own lines in your reply and send it once their next prompt says to (send, post, reply, respond, go ahead, yes, approved, lgtm) and holds no word that holds it back (no, not, wait, but, instead); " +
   `text they dictated in their latest prompt as a whole line or quoted span passes verbatim. The \`${AGENT_SLACK_MARKER}\` opener does not stand in for that approval.`;
-const SLACK_GO_AHEAD = /\b(?:send|post|reply|respond|go ahead|yes|approved?|lgtm|looks good|ship it)\b/i;
-const SLACK_HOLD_BACK = /\b(?:no|not|never|wait|hold|stop|but|instead)\b|n['’]t\b/i;
-const SPAN_OPENING_DELIMITER = /[\n:>"'`“‘*_]/;
-const SPAN_CLOSING_DELIMITER = /[\n"'`”’*_]/;
 const TEAM_REVIEW_POST_SHAPE_REASON =
   `The ${AGENT_SLACK_MARKER} check reads a team-review post's message file before the post runs, so the post runs alone in its Bash call, with no cd, redirect, or variable, after the message file was written in an earlier call: \`node <checkout>/team-review/cli.ts post [<channel-id>] <message file>\`.`;
-const INTERRUPTED_PROMPT = /^\[Request interrupted by user/;
 const MERGE_CONCLUSION_FLAGS = new Set(["--no-edit", "-q", "--quiet"]);
 
 const RAW_COMMIT_REASON =
@@ -515,50 +510,13 @@ function slackMessageTexts(payload, toolInput, cwd) {
   return teamReviewPostTexts(String(toolInput.command || ""), cwd);
 }
 
-async function approvedSlackTexts(transcriptPath) {
-  const approvedTexts = [];
-  if (typeof transcriptPath !== "string" || !fs.existsSync(transcriptPath)) return approvedTexts;
-  let latestPromptText = "";
-  let repliesBeforeLatestPrompt = [];
-  let repliesSinceLatestPrompt = [];
-  for await (const event of sessionEvents(transcriptPath)) {
-    if (event.kind === "reply") repliesSinceLatestPrompt.push(event.text);
-    if (event.kind !== "prompt" || INTERRUPTED_PROMPT.test(String(event.text ?? ""))) continue;
-    latestPromptText = String(event.text ?? "");
-    repliesBeforeLatestPrompt = repliesSinceLatestPrompt;
-    repliesSinceLatestPrompt = [];
-  }
-  return [latestPromptText, ...repliesBeforeLatestPrompt];
-}
-
-function holdsWholeSpan(approvedText, messageText) {
-  for (let spanStart = approvedText.indexOf(messageText); spanStart !== -1; spanStart = approvedText.indexOf(messageText, spanStart + 1)) {
-    let indexBefore = spanStart - 1;
-    while (indexBefore >= 0 && (approvedText[indexBefore] === " " || approvedText[indexBefore] === "\t")) indexBefore -= 1;
-    let indexAfter = spanStart + messageText.length;
-    while (indexAfter < approvedText.length && (approvedText[indexAfter] === " " || approvedText[indexAfter] === "\t")) indexAfter += 1;
-    const opensSpan = indexBefore < 0 || SPAN_OPENING_DELIMITER.test(approvedText[indexBefore]);
-    const closesSpan = indexAfter >= approvedText.length || SPAN_CLOSING_DELIMITER.test(approvedText[indexAfter]);
-    if (opensSpan && closesSpan) return true;
-  }
-  return false;
-}
-
-function isThreadReplyApproved(messageText, [latestPromptText = "", ...shownReplies]) {
-  if (SLACK_HOLD_BACK.test(latestPromptText.split(messageText).join(" "))) return false;
-  if (holdsWholeSpan(latestPromptText, messageText)) return true;
-  return SLACK_GO_AHEAD.test(latestPromptText) && shownReplies.some((replyText) => holdsWholeSpan(replyText, messageText));
-}
-
 async function guardSlackAgentMarker(payload, toolInput, cwd) {
   const messageTexts = slackMessageTexts(payload, toolInput, cwd).map((text) => text.trim()).filter((text) => text !== "");
   const isThreadReply = SLACK_SEND_TOOL.test(String(payload.tool_name)) && String(toolInput.thread_ts ?? "").trim() !== "";
   const textsNeedingApproval = isThreadReply ? messageTexts : messageTexts.filter((text) => !text.startsWith(AGENT_SLACK_MARKER));
   if (textsNeedingApproval.length === 0) return guardAgentPrPost(messageTexts);
-  const approvedTexts = await approvedSlackTexts(payload.transcript_path);
-  const isApproved = isThreadReply
-    ? (text) => isThreadReplyApproved(text, approvedTexts)
-    : (text) => approvedTexts.some((approvedText) => approvedText.includes(text));
+  const approvals = await approvedTexts(payload.transcript_path);
+  const isApproved = isThreadReply ? (text) => isTextApproved(text, approvals) : (text) => approvals.some((approvedText) => approvedText.includes(text));
   if (!textsNeedingApproval.every(isApproved)) denyPreToolUse(isThreadReply ? SLACK_THREAD_REPLY_REASON : SLACK_MARKER_REASON);
 }
 
@@ -1114,6 +1072,7 @@ async function main() {
   const commandDirectory = typeof toolInput.cwd === "string" && path.isAbsolute(toolInput.cwd) ? toolInput.cwd : sessionDirectory;
   guardIrreversibleActions(payload.tool_name, toolInput, { sessionDirectory, commandDirectory });
   await guardSlackAgentMarker(payload, toolInput, commandDirectory);
+  await guardHumanFeedbackReply(payload.tool_name, toolInput, commandDirectory, payload.transcript_path);
   if (payload.agent_id) allow();
   if (typeof payload.transcript_path !== "string") allow();
   if (payload.tool_name === "Bash") await guardRawCommit(String(toolInput.command || ""), payload.transcript_path, commandDirectory);
