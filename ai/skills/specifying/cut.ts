@@ -1,6 +1,9 @@
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { buildPlan, listPathWithAncestors } from "./lib/build-plan.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { listPathWithAncestors, machineText, oneLine, unitTicketCriteria } from "./lib/graph.ts";
+import { machineText, oneLine, unitTicketCriteria } from "./lib/graph.ts";
 import type { DesignSpec } from "./lib/graph.ts";
 import { readSpec } from "./lib/read-spec.ts";
 import { unitsInDependencyOrder } from "./lib/unit-order.ts";
@@ -15,7 +18,23 @@ function removeContainedScopes(scopes: string[]): string[] {
     !listPathWithAncestors(scope).slice(1).some((ancestorScope) => distinctScopes.has(ancestorScope)));
 }
 
-function renderIntent(spec: DesignSpec, specPath: string) {
+export function clearGitSelection(): void {
+  for (const key of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_GRAFT_FILE", "GIT_PREFIX", "GIT_SHALLOW_FILE",
+    "GIT_REPLACE_REF_BASE", "GIT_NAMESPACE"]) delete process.env[key];
+}
+
+function cutBase(root: string): string | null {
+  const head = spawnSync("git", ["rev-parse", "--verify", "HEAD"], { cwd: root, encoding: "utf8" });
+  if (head.error) throw head.error;
+  if (head.status === 0) return head.stdout.trim();
+  const refs = spawnSync("git", ["show-ref", "--head"], { cwd: root, encoding: "utf8" });
+  if (refs.status === 1) return null;
+  if (!fs.existsSync(path.join(root, ".git"))) return "unavailable";
+  throw new Error(head.stderr);
+}
+
+export function renderIntent(spec: DesignSpec, specPath: string, now = Date.now()) {
   const goal = spec.nodes.find((node) => node.kind === "goal")!;
   const nodesById = new Map(spec.nodes.map((node) => [node.id, node]));
   const nonGoals = spec.nodes.flatMap((node) => node.kind === "nonGoal" ? [node.text] : []);
@@ -50,9 +69,10 @@ function renderIntent(spec: DesignSpec, specPath: string) {
       + (unit.bet ? ` Bet: ${unit.bet.assumption} Signal: ${unit.bet.signal} Rollback: ${unit.bet.rollback}` : "");
     return {
       id: unit.id,
+      checks: unit.checks,
       objective: oneLine(objective) + (designBlock === "" ? "" : `\nDesign:\n${designBlock}`),
       criteria: unitTicketCriteria(unit, goal.criteria ?? []),
-      dependsOn: outgoingEdges.filter((edge) => edge.kind === "dependsOn").map((edge) => edge.to),
+      dependsOn: outgoingEdges.filter((edge) => edge.kind === "dependsOn").map((edge) => edge.to as typeof unit.id),
       writeScopes: [...new Set(unit.changes.map(normalizeScope))],
     };
   });
@@ -60,6 +80,7 @@ function renderIntent(spec: DesignSpec, specPath: string) {
     + (nonGoals.length > 0 ? ` Non-goals: ${nonGoals.join(" ")}` : "")
     + (constraints.length > 0 ? ` Constraints: ${constraints.join(" ")}` : "");
   return {
+    build: buildPlan(spec, now),
     name: oneLine(path.basename(specPath, ".json")),
     objective: oneLine(goal.text),
     criteria: (goal.criteria ?? []).map(oneLine),
@@ -71,7 +92,7 @@ function renderIntent(spec: DesignSpec, specPath: string) {
   };
 }
 
-function collectRefusalErrors(spec: DesignSpec): string[] {
+export function collectRefusalErrors(spec: DesignSpec): string[] {
   const errors: string[] = [];
   if (spec.status !== "challenged") errors.push(`intent: change status from ${spec.status} to challenged`);
   const nodesById = new Map(spec.nodes.map((node) => [node.id, node]));
@@ -122,10 +143,11 @@ function cutSpec(specArgument: string | undefined): number {
     process.stdout.write(`${JSON.stringify({ outcome: "REFUSED", errors })}\n`);
     return 1;
   }
-  const intent = renderIntent(spec, specPath);
+  clearGitSelection();
+  const intent = { version: 1, base: cutBase(spec.repoRoot), ...renderIntent(spec, specPath) };
   fs.writeFileSync(intentPath, `${JSON.stringify(intent, null, 2)}\n`, "utf8");
   process.stdout.write(`${JSON.stringify({ outcome: "CUT", intentPath, tickets: intent.tickets.length })}\n`);
   return 0;
 }
 
-process.exitCode = cutSpec(process.argv[2]);
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) process.exitCode = cutSpec(process.argv[2]);

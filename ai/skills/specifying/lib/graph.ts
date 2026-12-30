@@ -1,3 +1,4 @@
+import { isMissingPathError, listPathWithAncestors, resolveExistingPath, validateItemIds, validateOwners } from "./build-plan.ts";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,6 +10,7 @@ export type Goal = {
   text: string;
   risk?: "low" | "medium" | "high" | "critical";
   criteria?: string[];
+  inventory?: string[];
   upstream?: string;
   problem?: string;
 };
@@ -36,6 +38,7 @@ export type Unit = {
   checks: { run: string }[];
   checksWaiver?: string;
   serves?: number[];
+  covers?: string[];
   budgetWaiver?: string;
   splits?: string;
   bet?: UnitBet;
@@ -108,12 +111,12 @@ export function unitTicketCriteria(unit: Unit, goalCriteria: string[]): string[]
 const UI_FILE_EXTENSIONS = new Set(["tsx", "jsx", "vue", "svelte", "astro", "html", "htm", "css", "scss", "sass", "less", "mdx", "erb", "hbs", "ejs", "pug", "njk", "liquid", "twig", "jinja"]);
 const SKIPPED_DIRECTORIES = new Set(["node_modules", ".git"]);
 const NODE_FIELDS = {
-  goal: ["id", "kind", "text", "risk", "criteria", "upstream", "problem"],
+  goal: ["id", "kind", "text", "risk", "criteria", "inventory", "upstream", "problem"],
   nonGoal: ["id", "kind", "text"],
   branch: ["id", "kind", "question", "leaning", "upstream"],
   decision: ["id", "kind", "question", "answer", "why", "source", "evidence", "isConstraint", "lifecycle", "mockup"],
   openQuestion: ["id", "kind", "question", "settledBy"],
-  unit: ["id", "kind", "title", "reads", "changes", "checks", "checksWaiver", "serves", "budgetWaiver", "splits", "bet"],
+  unit: ["id", "kind", "title", "reads", "changes", "checks", "checksWaiver", "serves", "covers", "budgetWaiver", "splits", "bet"],
   design: ["id", "kind", "layer", "title", "code", "at", "states", "transitions", "mockups"],
 } satisfies Record<Node["kind"], string[]>;
 const NODE_ID_PATTERNS = {
@@ -252,9 +255,9 @@ function isUiFileName(fileName: string): boolean {
 
 function directoryHoldsUiFile(directory: string): boolean {
   const pendingDirectories = [directory];
-  for (let index = 0; index < pendingDirectories.length; index++) {
-    for (const entry of fs.readdirSync(pendingDirectories[index], { withFileTypes: true })) {
-      if (entry.isDirectory() && !SKIPPED_DIRECTORIES.has(entry.name)) pendingDirectories.push(path.join(pendingDirectories[index], entry.name));
+  for (const directoryPath of pendingDirectories) {
+    for (const entry of fs.readdirSync(directoryPath, { withFileTypes: true })) {
+      if (entry.isDirectory() && !SKIPPED_DIRECTORIES.has(entry.name)) pendingDirectories.push(path.join(directoryPath, entry.name));
       if (entry.isFile() && isUiFileName(entry.name)) return true;
     }
   }
@@ -314,6 +317,14 @@ export function machineText(design: Design): string {
   return [`owner: ${design.at ?? ""}`, `states: ${(design.states ?? []).join(", ")}`, ...transitionLines, ...(design.code ? [design.code] : [])].join("\n");
 }
 
+function validateNodeFields(value: Record<string, unknown>, nodeKind: Node["kind"], subject: string, errors: string[]): void {
+  for (const field of NODE_FIELDS[nodeKind]) {
+    if (["id", "kind", "reads", "changes", "checks", "checksWaiver", "serves", "evidence", "isConstraint", "budgetWaiver", "splits", "bet", "risk", "criteria", "inventory", "covers", "layer", "at", "upstream", "problem", "lifecycle", "mockup", "code", "states", "transitions", "mockups"].includes(field)) continue;
+    requireString(value[field], `${subject}.${field}`, errors);
+  }
+  validateItemIds(value, subject, errors);
+}
+
 function validateNodeShape(value: unknown, index: number, errors: string[], commitsCited: Set<string> | undefined): void {
   const subject = isRecord(value) && typeof value.id === "string" ? `node ${value.id}` : `node[${index}]`;
   if (!isRecord(value)) {
@@ -330,10 +341,7 @@ function validateNodeShape(value: unknown, index: number, errors: string[], comm
   if (typeof value.id !== "string" || !NODE_ID_PATTERNS[nodeKind].test(value.id)) {
     addError(errors, 2, subject, `use ${nodeKind === "goal" ? "G1" : `${NODE_ID_PATTERNS[nodeKind].source[1]}<positive integer>`} for a ${nodeKind} id`);
   }
-  for (const field of NODE_FIELDS[nodeKind]) {
-    if (["id", "kind", "reads", "changes", "checks", "checksWaiver", "serves", "evidence", "isConstraint", "budgetWaiver", "splits", "bet", "risk", "criteria", "layer", "at", "upstream", "problem", "lifecycle", "mockup", "code", "states", "transitions", "mockups"].includes(field)) continue;
-    requireString(value[field], `${subject}.${field}`, errors);
-  }
+  validateNodeFields(value, nodeKind, subject, errors);
   if (nodeKind === "goal") {
     if (Object.hasOwn(value, "risk") && !["low", "medium", "high", "critical"].includes(value.risk as string)) {
       addError(errors, 1, `${subject}.risk`, "set risk to low, medium, high, or critical, or omit it");
@@ -555,24 +563,9 @@ function isRelativeRepoPath(repoRoot: string, candidate: string): boolean {
   return staysInside(repoRoot, path.resolve(repoRoot, normalizedCandidate));
 }
 
-function isMissingPathError(error: unknown): boolean {
-  return isRecord(error) && ["ENOENT", "ENOTDIR"].includes(String(error.code));
-}
-
 function failureCodeOf(error: unknown): string {
   if (isRecord(error) && typeof error.code === "string") return error.code;
   return String(error);
-}
-
-function resolveExistingPath(target: string): string {
-  try {
-    return fs.realpathSync(target);
-  } catch (error) {
-    if (!isMissingPathError(error)) throw error;
-    const parentPath = path.dirname(target);
-    if (parentPath === target) return target;
-    return path.join(resolveExistingPath(parentPath), path.basename(target));
-  }
 }
 
 function resolveExistingDirectory(target: string): string | undefined {
@@ -598,12 +591,6 @@ function listedPathProblem(repoRoot: string, resolvedRoot: string | undefined, c
   if (!isRead || fs.existsSync(resolvedPath)) return undefined;
   if (pathsOtherUnitsChange.some((changedPath) => staysInside(changedPath, listedPath))) return undefined;
   return `reads path ${candidate} is missing under repoRoot; correct it, or list it under the changes of another unit that creates it`;
-}
-
-export function listPathWithAncestors(targetPath: string): string[] {
-  const parentPath = path.dirname(targetPath);
-  if (parentPath === targetPath) return [targetPath];
-  return [targetPath, ...listPathWithAncestors(parentPath)];
 }
 
 function unitPairKey(unitId: string, otherUnitId: string): string {
@@ -699,7 +686,7 @@ function validateLedgerAgainstStamp(spec: DesignSpec, errors: string[]): void {
   }
   const challengedUnitIds = new Set(spec.challengedUnitIds ?? []);
   const ledgerUnitIds = new Set(ledger.steps.flatMap((ledgerStep) => ledgerStep.unitIds));
-  const unitIdsInGraph = new Set(spec.nodes.filter((node) => node.kind === "unit").map((node) => node.id));
+  const unitIdsInGraph = new Set<string>(spec.nodes.filter((node) => node.kind === "unit").map((node) => node.id));
   const unjudgedUnitIds = [...challengedUnitIds].filter((unitId) => !ledgerUnitIds.has(unitId));
   const strayUnitIds = [...ledgerUnitIds].filter((unitId) => unitIdsInGraph.has(unitId) && !challengedUnitIds.has(unitId));
   if (unjudgedUnitIds.length > 0 || strayUnitIds.length > 0) addError(errors, 7, "spec.challengeLedger", `the ledger's unitIds must cover exactly challengedUnitIds; missing ${unjudgedUnitIds.join(", ") || "none"}, extra ${strayUnitIds.join(", ") || "none"}`);
@@ -753,6 +740,23 @@ function isSplitWellFormed(splitPath: string, readPaths: string[], changedPaths:
   if (changedPaths.some((changedPath) => changedPath !== splitPath)) return true;
   addError(errors, 13, subject, `add the file the split moves blocks into to changes, or remove splits`);
   return false;
+}
+
+function validateCoverage(goal: Goal | undefined, units: Unit[], isSliced: boolean, errors: string[]): void {
+  validateOwners(goal?.inventory, units, isSliced, errors);
+  const goalCriteria = goal?.criteria ?? [];
+  const isGoalMissingCriteria = isSliced && goal !== undefined && goalCriteria.length === 0;
+  const servedCriterionNumbers = new Set(units.flatMap((unit) => unit.serves ?? []));
+  for (const unit of units) {
+    for (const criterionNumber of unit.serves ?? []) {
+      if (isGoalMissingCriteria || criterionNumber <= goalCriteria.length) continue;
+      addError(errors, 17, `node ${unit.id}`, `remove serves ${criterionNumber}; the goal has ${goalCriteria.length} criteria`);
+    }
+  }
+  for (const [criterionIndex, criterion] of goalCriteria.entries()) {
+    if (!isSliced || servedCriterionNumbers.has(criterionIndex + 1)) continue;
+    addError(errors, 17, "node G1", `add ${criterionIndex + 1} to the serves of each unit that makes criterion ${criterionIndex + 1} true: ${criterion}`);
+  }
 }
 
 export function validateGraph(value: unknown): string[] {
@@ -849,17 +853,7 @@ export function validateGraph(value: unknown): string[] {
     if (!implementingIds.has(unit.id)) addError(errors, 11, `node ${unit.id}`, "add an implements edge to a decision");
     if (!isGoalMissingCriteria && (unit.serves ?? []).length === 0) addError(errors, 17, `node ${unit.id}`, "add serves naming the goal criteria this unit makes true; a unit serving none is a horizontal layer, so fold it into the vertical slice that needs it");
   }
-  const servedCriterionNumbers = new Set(units.flatMap((unit) => unit.serves ?? []));
-  for (const unit of units) {
-    for (const criterionNumber of unit.serves ?? []) {
-      if (isGoalMissingCriteria || criterionNumber <= goalCriteria.length) continue;
-      addError(errors, 17, `node ${unit.id}`, `remove serves ${criterionNumber}; the goal has ${goalCriteria.length} criteria`);
-    }
-  }
-  for (const [criterionIndex, criterion] of goalCriteria.entries()) {
-    if (!isSliced || servedCriterionNumbers.has(criterionIndex + 1)) continue;
-    addError(errors, 17, "node G1", `add ${criterionIndex + 1} to the serves of each unit that makes criterion ${criterionIndex + 1} true: ${criterion}`);
-  }
+  validateCoverage(goal, units, isSliced, errors);
   for (const node of spec.nodes) {
     if (!isSliced) continue;
     if (node.kind === "design" && !implementedIds.has(node.id)) addError(errors, 12, `node ${node.id}`, "add an implements edge from the unit that builds this design");
@@ -902,8 +896,8 @@ export function validateGraph(value: unknown): string[] {
     for (const unit of units) {
       const reachableDependents = new Set<string>();
       const pendingIds: string[] = [unit.id];
-      for (let index = 0; index < pendingIds.length; index++) {
-        for (const dependentId of dependentsById.get(pendingIds[index]) ?? []) {
+      for (const pendingId of pendingIds) {
+        for (const dependentId of dependentsById.get(pendingId) ?? []) {
           if (reachableDependents.has(dependentId)) continue;
           reachableDependents.add(dependentId);
           pendingIds.push(dependentId);

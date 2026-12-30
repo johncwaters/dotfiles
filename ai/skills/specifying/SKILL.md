@@ -61,7 +61,7 @@ These rules, with the `design` fields in `design.md` and the `unit` fields in `s
 
 | Kind | Id | Fields beside `id` and `kind` |
 |------|----|-------------------------------|
-| `goal` | `G1`, exactly one | `text`, `problem` and `upstream` (both required at `sketch`), `risk?` (`low`, `medium`, `high`, `critical`), `criteria?` (1 to 12 strings) |
+| `goal` | `G1`, exactly one | `text`, `problem` and `upstream` (both required at `sketch`), `risk?` (`low`, `medium`, `high`, `critical`), `criteria?` (1 to 12 strings), `inventory?` (unique item IDs, see `slice.md`) |
 | `nonGoal` | `N1` | `text` |
 | `branch` | `B1` | `question`, `leaning`, `upstream` |
 | `decision` | `D1` | `question`, `answer`, `why`, `source` (`decided` by the carbon unit, `read` from a source, `assumed` on your recommendation), `evidence` (required for `read` and `assumed`), `isConstraint?` (boolean), `lifecycle?: "none"`, `mockup?: "none"` |
@@ -83,5 +83,6 @@ Whether the run stops early or reaches the hand off, show the `tree` rendering, 
 - `render.ts`: `node <skill-dir>/render.ts <spec.json> tree|design` validates, then draws the graph; `tree` also reads an archive's structure.
 - `validate.ts`: `node <skill-dir>/validate.ts <spec.json>` runs the checks alone.
 - `cut.ts`: writes the intent file, as `hand-off.md` shows.
+- `coverage.ts`: run after integration to check inventory against the parent tree, as `build.md` shows.
 - `archive.ts`: `node <skill-dir>/archive.ts <spec.json> built|abandoned` archives a design spec and its intent file.
 - `report.ts`: lists archived specs with landed tickets and sweeps specs idle 14 days as abandoned; with `--challenge`, prints per archive month each challenge lane's applied rate, the rebuttal rate, and overturns restored, and sweeps nothing.

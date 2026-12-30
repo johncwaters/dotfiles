@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { buildPlan, coverage } from "../lib/build-plan.ts";
+import { validateGraph } from "../lib/graph.ts";
+import type { DesignSpec, Unit } from "../lib/graph.ts";
+
+const trial = Date.parse("2027-01-01T00:00Z");
+function fixture(repoRoot = process.cwd()) {
+  const spec = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "sliced-example.json"), "utf8")) as DesignSpec;
+  spec.repoRoot = repoRoot;
+  spec.nodes = spec.nodes.filter(node => node.kind !== "openQuestion");
+  spec.edges = spec.edges.filter(edge => edge.kind !== "deferredBy");
+  const units = spec.nodes.filter(node => node.kind === "unit");
+  const goal = spec.nodes.find(node => node.kind === "goal");
+  if (!goal) throw new Error("Fixture needs a goal");
+  goal.inventory = ["CSV", "prices"];
+  for (const unit of units) {
+    unit.reads = [];
+    unit.covers = unit.id === "U1" ? ["CSV"] : ["prices"];
+    unit.checks = [{ run: "node --version" }];
+  }
+  const second = units[1];
+  if (!second) throw new Error("Fixture needs a second unit");
+  return { spec, units, goal, second };
+}
+
+test("the trial runs separate scopes together and respects dependencies, reads and expiry", () => {
+  const { spec, second, goal } = fixture();
+  const plan = () => buildPlan(spec, trial).strategy;
+  assert.equal(plan().mode, "serial");
+  spec.edges = spec.edges.filter(edge => edge.kind !== "dependsOn");
+  second.changes = ["other"];
+  assert.deepEqual(plan(), { mode: "swarm", waves: [["U1", "U2"]], expires: "2027-01-14T00:00:00Z" });
+  assert.equal(buildPlan(spec, Date.parse("2027-01-14T00:00Z")).strategy.mode, "serial");
+  second.reads = ["src/"];
+  assert.equal(plan().mode, "serial");
+  second.reads = [];
+  goal.risk = "critical";
+  assert.equal(plan().mode, "serial");
+});
+
+test("a shared inventory item needs every owner, and gaps cannot pass validation", () => {
+  const { spec, goal, second } = fixture();
+  second.covers = ["CSV"];
+  const proof = new Map<Unit["id"], "verified">([["U1", "verified"]]);
+  assert.equal(coverage(spec, proof).verified, 0);
+  assert.ok(validateGraph(spec).some(error => error.includes("unassigned inventory ID prices")));
+  proof.set("U2", "verified");
+  assert.equal(coverage(spec, proof).verified, 1);
+  for (const inventory of [[], ["CSV", "CSV"], [" "], [42], null]) {
+    Object.assign(goal, { inventory });
+    assert.ok(validateGraph(spec).some(error => error.includes("single-line IDs")));
+  }
+});
+
+test("cut and verify require integrated ticket trailers and fresh checks", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "build-plan-"));
+  try {
+    const { spec, units, second } = fixture(root);
+    spec.status = "challenged";
+    spec.challengeStamp = "CHALLENGE: 2 kept, 0 shrunk, 0 cut";
+    spec.challengedUnitIds = ["U1", "U2"];
+    spec.challengeLedger = { lanes: ["simplify"], steps: units.map((unit, index) => ({
+      step: index + 1, unitIds: [unit.id], outcome: "kept",
+      verdicts: [{ lane: "simplify", verdict: "KEEP", because: "required", evidence: "src/export/index.ts:14" }],
+    })) };
+    const run = (cmd: string, ...args: string[]) => spawnSync(cmd, args, { cwd: root, encoding: "utf8" });
+    const git = (...args: string[]) => {
+      const gitProcess = run("git", "-c", "user.name=t", "-c", "user.email=t@t", ...args);
+      assert.equal(gitProcess.status, 0, gitProcess.stderr);
+    };
+    git("init", "-q");
+    git("commit", "--allow-empty", "-m", "Old generation", "-m", "Ticket: export/U2");
+    const file = path.join(root, "export.json");
+    const verify = () => run("node", path.resolve(import.meta.dirname, "../coverage.ts"), file, "--verify");
+    second.checks = [{ run: "node check.mjs" }];
+    fs.writeFileSync(file, JSON.stringify(spec), "utf8");
+    const cut = run("node", path.resolve(import.meta.dirname, "../cut.ts"), file);
+    assert.equal(cut.status, 0, cut.stderr || cut.stdout);
+    git("commit", "--allow-empty", "-m", "CSV", "-m", "Ticket: export/U1");
+    const pending = verify();
+    assert.equal(pending.status, 1, pending.stderr);
+    assert.equal((JSON.parse(pending.stdout) as { verified: number; tickets: Record<string, string> }).verified, 1);
+    git("commit", "--allow-empty", "-m", "Prices", "-m", "Ticket: export/U2");
+    fs.writeFileSync(path.join(root, "check.mjs"), "process.exit(1)", "utf8");
+    assert.equal((JSON.parse(verify().stdout) as { verified: number; tickets: Record<string, string> }).tickets.U2, "failed");
+    fs.writeFileSync(path.join(root, "check.mjs"), "import fs from 'node:fs'; fs.writeFileSync('changed','1')", "utf8");
+    assert.equal((JSON.parse(verify().stdout) as { verified: number; tickets: Record<string, string> }).tickets.U1, "stale");
+    fs.writeFileSync(path.join(root, "check.mjs"), "", "utf8");
+    second.changes.push("test/extra.test.ts");
+    fs.writeFileSync(file, JSON.stringify(spec), "utf8");
+    const savedPath = path.join(root, "export.intent.json");
+    const saved = JSON.parse(fs.readFileSync(savedPath, "utf8")) as { build: { strategy: unknown } };
+    saved.build.strategy = { mode: "serial", reason: "expired" };
+    fs.writeFileSync(savedPath, JSON.stringify(saved), "utf8");
+    const passed = verify();
+    assert.equal(passed.status, 0, passed.stderr);
+    assert.equal((JSON.parse(passed.stdout) as { verified: number; tickets: Record<string, string> }).verified, 2);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

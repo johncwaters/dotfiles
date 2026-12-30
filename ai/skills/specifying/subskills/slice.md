@@ -9,7 +9,8 @@ Cut the work into units, each sized for a ticket agent that starts with only the
 5. Give each unit that carbon units outside the repo see a `bet`: the `assumption` it tests, the `signal` from real use that proves it, and the `rollback`, turning the flag off when one guards it. The ticket objective carries it.
 6. Join each unit to every decision it enacts and every design node it builds with an `implements` edge; the ticket carries those decisions and that code once the design spec is deleted. Mark a decision that binds every unit `isConstraint`.
 7. Give a unit that waits on an open question a `deferredBy` edge to it, and the same edge to every unit that depends on that unit.
-8. Set status `sliced`.
+8. For a finite set such as adapters or routes, list the source IDs in the goal's `inventory` before assigning tickets. Give each responsible unit a `covers` array of those IDs. Use a committed check against the source to catch additions and removals. A missing item must stay visible even if every ticket passes. Without an inventory, coverage counts criteria. Keep independent units separate when they can ship separately.
+9. Set status `sliced`.
 
 ## Unit fields
 
