@@ -19,13 +19,15 @@ killedRunFolder="$runsDirectory/run-killed"
 git init --quiet --bare --initial-branch=master "$originRepository"
 git init --quiet --initial-branch=master "$seedCheckout"
 printf 'tracked\n' > "$seedCheckout/tracked.txt"
-git -C "$seedCheckout" add tracked.txt
+printf 'EXAMPLE_SETTING="from the tested tree"\n' > "$seedCheckout/.env.example"
+git -C "$seedCheckout" add tracked.txt .env.example
 git -C "$seedCheckout" -c commit.gpgsign=false commit --quiet -m seed
 git -C "$seedCheckout" push --quiet "$originRepository" master
 for checkoutName in posthog first-worktree second-worktree; do
   git clone --quiet "$originRepository" "$sandbox/$checkoutName"
 done
 printf 'local change\n' > "$sandbox/first-worktree/untracked.txt"
+printf 'MAIN_CHECKOUT_KEY=fake-main-checkout-value\n' > "$sandbox/posthog/.env"
 
 writeProgram() {
   cat > "$stubBin/$1"
@@ -65,20 +67,55 @@ STUB
 chmod +x "$sandbox/.local/bin/coder"
 writeProgram flox <<'STUB'
 #!/usr/bin/env bash
-printf 'flox ran in %s\n' "$PWD"
 if [[ -e "$HOME/other-pytest" ]]; then printf 'two pytest runs at once\n'; fi
 if [[ -e "$HOME/deadline-passes" ]]; then
   touch "$HOME/flox-started"
   exec sleep 20
 fi
-ls
 env
-exit "$(cat "$HOME/flox-status")"
+activationStatus="$(cat "$HOME/flox-status")"
+((activationStatus == 0)) || exit "$activationStatus"
+export UV_PROJECT_ENVIRONMENT="$3/.flox/cache/venv"
+uv sync
+if [[ "${POSTHOG_SKIP_DOTENV:-}" != 1 ]]; then
+  set -o allexport
+  source ./.env
+  set +o allexport
+fi
+shift 4
+exec "$@"
+STUB
+writeProgram uv <<'STUB'
+#!/usr/bin/env bash
+uvCommand="$1"
+shift
+while [[ "${1:-}" == --* ]]; do
+  if [[ "$1" == --directory ]]; then
+    cd -- "$2"
+    shift
+  fi
+  shift
+done
+printf '%s from %s\n' "$UV_PROJECT_ENVIRONMENT" "$PWD" >> "$HOME/installs"
+if [[ -e "$HOME/install-fails" && "$PWD" == */run-* ]]; then exit 5; fi
+mkdir -p "$UV_PROJECT_ENVIRONMENT/bin"
+cat > "$UV_PROJECT_ENVIRONMENT/bin/python" <<'PYTHON'
+#!/usr/bin/env bash
+printf 'tests ran in %s\n' "$PWD"
+printf 'tests ran with %s\n' "$0"
+printf 'tests received %s\n' "$@"
+env
+ls
+PYTHON
+chmod +x "$UV_PROJECT_ENVIRONMENT/bin/python"
+[[ "$uvCommand" == run ]] || exit 0
+shift
+exec "$UV_PROJECT_ENVIRONMENT/bin/python" "$@"
 STUB
 
 runFromCheckout() {
   printf '%s\n' "$2" > "$sandbox/flox-status"
-  rm -f -- "$sandbox/box-deadline"
+  rm -f -- "$sandbox/box-deadline" "$sandbox/installs"
   (
     cd -- "$sandbox/$1"
     env HOME="$sandbox" PATH="$stubBin:$PATH" CODER_WORKSPACE_NAME="${3-devbox-fixture}" \
@@ -92,10 +129,21 @@ runFromCheckout() {
 passingStatus=0
 passingOutput="$(runFromCheckout first-worktree 0)" || passingStatus=$?
 check "a passing run exits 0" test "$passingStatus" -eq 0
-check "a run uses a folder of its own" outputHas "$passingOutput" "flox ran in $runsDirectory/run-"
+check "a run uses a folder of its own" outputHas "$passingOutput" "tests ran in $runsDirectory/run-"
 check "a run holds the checkout's untracked file" outputHas "$passingOutput" untracked.txt
+check "a run hands pytest its arguments" outputHas "$passingOutput" "tests received some/test.py"
+mainEnvironment="$sandbox/posthog/.flox/cache/venv"
+testEnvironment="$runsDirectory/venv"
+mainInstalls="$(grep -F "$mainEnvironment from " "$sandbox/installs")"
+check "the main checkout's environment installs only from the main checkout" \
+  test "$mainInstalls" = "$mainEnvironment from $sandbox/posthog"
+check "the tests' environment installs from the run folder" \
+  grep -qF "$testEnvironment from $runsDirectory/run-" "$sandbox/installs"
+check "tests run with their own environment's python" outputHas "$passingOutput" "tests ran with $testEnvironment/bin/python"
+check "the tests' environment outlives the run" test -x "$testEnvironment/bin/python"
 check "a finished run leaves no run folder" test -z "$(find "$runsDirectory" -name 'run-*')"
 check "the build receives no variable the script does not name" outputLacks "$passingOutput" fake-
+check "tests get the tested tree's example settings" outputHas "$passingOutput" "EXAMPLE_SETTING=from the tested tree"
 check "the build keeps its home folder" outputHas "$passingOutput" "HOME=$sandbox"
 check "commits made by tests stay unsigned" outputHas "$passingOutput" GIT_CONFIG_KEY_0=commit.gpgsign
 
@@ -112,6 +160,12 @@ failingStatus=0
 failingOutput="$(runFromCheckout first-worktree 7)" || failingStatus=$?
 check "a failed activation keeps its exit status" test "$failingStatus" -eq 7
 check "a failed activation that prints its environment shows no credential" outputLacks "$failingOutput" fake-
+
+touch "$sandbox/install-fails"
+installStatus=0
+runFromCheckout first-worktree 0 > /dev/null || installStatus=$?
+rm -- "$sandbox/install-fails"
+check "a failed install keeps its exit status" test "$installStatus" -eq 5
 
 realGit="$(command -v git)"
 realRemove="$(command -v rm)"

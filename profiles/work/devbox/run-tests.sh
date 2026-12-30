@@ -42,6 +42,7 @@ boxCheckout="$HOME/posthog"
 mkdir -p "$HOME/.cache/devbox-test-runs"
 runsDirectory="$(cd -- "$HOME/.cache/devbox-test-runs" && pwd -P)"
 runFolder="$runsDirectory/run-$$"
+testEnvironment="$runsDirectory/venv"
 otherPytestRunPattern='^[^ ]*[Pp]ython[^ ]* (.* )?(-m pytest|[^ ]*/pytest)( |$)'
 
 clearEveryRunFolder() {
@@ -71,7 +72,6 @@ clearEveryRunFolder
 git -C "$boxCheckout" cat-file -e "$baseCommit^{commit}" 2> /dev/null || git -C "$boxCheckout" fetch --quiet origin
 git -c core.hooksPath=/dev/null -C "$boxCheckout" worktree add --quiet --detach "$runFolder" "$baseCommit"
 git -C "$runFolder" apply --whitespace=nowarn --allow-empty -
-cd -- "$runFolder"
 credentialFreeEnvironment=(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false)
 for variableName in HOME USER LOGNAME SHELL PATH LANG TERM TMPDIR; do
   if [[ -n "${!variableName:-}" ]]; then
@@ -79,8 +79,24 @@ for variableName in HOME USER LOGNAME SHELL PATH LANG TERM TMPDIR; do
   fi
 done
 waitForOtherPytestRuns
-env -i "${credentialFreeEnvironment[@]}" \
-  flox activate -d "$boxCheckout" -- bash -c 'exec python -m pytest -n 1 -p no:cacheprovider "$@"' run-tests "$@" < /dev/null 9>&-
+# Activation installs the current folder's packages into the main checkout's venv, so activating
+# from the run folder leaves that venv pointing at a folder this script deletes. Activation also
+# resets UV_PROJECT_ENVIRONMENT, so only a command inside it can choose another venv.
+# It also loads the current folder's .env, and the main checkout's can hold real keys, so tests
+# load the tested tree's example settings instead.
+cd -- "$boxCheckout"
+env -i "${credentialFreeEnvironment[@]}" POSTHOG_SKIP_DOTENV=1 \
+  flox activate -d "$boxCheckout" -- bash -c '
+    set -euo pipefail
+    export UV_PROJECT_ENVIRONMENT="$1"
+    cd -- "$2"
+    shift 2
+    cp .env.example .env
+    set -o allexport
+    source ./.env
+    set +o allexport
+    exec uv run --exact --quiet python -m pytest -n 1 -p no:cacheprovider "$@"
+  ' run-tests "$testEnvironment" "$runFolder" "$@" < /dev/null 9>&-
 BOX_SCRIPT
 )"
 deadlineSeconds="${DEVBOX_SSH_DEADLINE_SECONDS:-1200}"
