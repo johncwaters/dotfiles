@@ -23,9 +23,9 @@ Applies once every check on the head has reported and no automated route can app
 
 Applies when the missing approval belongs to a named team outside the carbon unit's own: a gated verdict naming the team, or a ruleset reviewer the route cannot satisfy. It takes the place of the first ask above. The carbon unit allows a post in that team's channel for this case alone and wants to hear of each one.
 
-1. Find the team's channel with the Slack MCP's `slack_search_channels` on the team's slug, and read its purpose. A purpose that sends review asks elsewhere: send nothing and say so in the status line.
+1. Find the team's channel with the Slack MCP's `slack_search_channels` on the team's slug, and read its purpose. A purpose that sends review asks elsewhere: send nothing and report that once.
 2. Search the channel for the PR's URL. No message: send the first ask as Sending below says. A message already there means the ask was made, by this run or before it: send nothing, since a second post in another team's channel is the carbon unit's call.
-3. Name the team beside the channel in the pass's status line, whether the ask went out this pass or earlier, so the coordinator's checklist tells the carbon unit. Then keep the PR and wait as on any reviewer.
+3. Report the team and the channel once, in the pass that sent the ask or first found it: a child sends them to the coordinator, which keeps them beside the PR in every checklist so the carbon unit hears of it. Then keep the PR and wait as on any reviewer.
 4. No channel that takes review asks, or a send that failed: the hand-back the pass reference gives, naming the team and files, stands.
 
 ### answerThreads: re-review ask
@@ -34,4 +34,4 @@ In the pass that re-requests a reviewer whose points are all answered, search th
 
 ### Sending
 
-Draft, lint and send as `opening-prs-posthog` Step 7 says: its message shape through the Slack path of `writing-as-agent`, its `post` command, and its fallback. The session sends unasked, with `post` alone in its Bash call, which the `guard-workflow` hook requires. Where Step 7 prints a message for the carbon unit or asks them for a channel, a child puts the message and its `#channel`, or the fact that none was found, in the pass's status line, and the coordinator lists it under the checklist; the PR stays held. After a send, name the channel in the status line.
+Draft, lint and send as `opening-prs-posthog` Step 7 says: its message shape through the Slack path of `writing-as-agent`, its `post` command, and its fallback. The session sends unasked, with `post` alone in its Bash call, which the `guard-workflow` hook requires. Where Step 7 prints a message for the carbon unit or asks them for a channel, a child puts the message and its `#channel`, or the fact that none was found, in one message to the coordinator, which lists it under the checklist; the PR stays held. After a send, report the channel once.

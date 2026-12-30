@@ -27,7 +27,7 @@ The invoking chat is the coordinator. Decide who works each PR or stack once, wh
 
 With Glimmervoid present and two or more PRs or stacks held at that moment, spawn a child for each through its `session` tool (`spawn`, done line `<ref> merged`) with this prompt:
 
-`Run /shepherding-prs as the child for <ref>. You may merge <ref> when it is ready. Start with glimmervoid checkout <owner/repo>, gh pr checkout <n>, and glimmervoid link-pr <url> for every PR you hold (every layer of a stack). Send the coordinator one status line per pass, and end with "merged <sha>" or "handBack: <decision>".`
+`Run /shepherding-prs as the child for <ref>. You may merge <ref> when it is ready. Start with glimmervoid checkout <owner/repo>, gh pr checkout <n>, and glimmervoid link-pr <url> for every PR you hold (every layer of a stack). Each message wakes the coordinator, so send one only when the PR's next action changes or a pass leaves something the carbon unit must hear, never for a pass that only waited, and end with "merged <sha>" or "handBack: <decision>".`
 
 A child skips Steps 1, 2, and 4: it runs Step 3 and Step 5 for its own PR or stack and reports with `send` (linking its PR puts the status chip on the child's card). The coordinator runs Step 3 itself, one after another, for every PR given no child: one PR or stack held alone, or any PR without Glimmervoid; under Glimmervoid, check out each inline PR first (`glimmervoid checkout <owner/repo>`, `gh pr checkout <n>` when outside its checkout).
 
