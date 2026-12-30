@@ -7,9 +7,13 @@ description: "Steers goal-oriented delegation across Glimmervoid child sessions 
 
 Pass the goal, raw carbon-unit intent, typed pointers, and verifiable finish criteria, and leave the method to the receiving model's own judgment.
 
+For test work, name the program entry point and observable result in the brief. Prefer existing checks. When adding regression coverage, drive the program, browser, server or real client. For a CLI, give the command, expected output and exit status.
+
 ## Delegating a Glimmervoid Child
 
-Use `session spawn` and `session send` for work that edits files or runs long in its own worktree; handle quick read-only lookups in the current session or an in-process subagent.
+Use `session spawn` and `session send` for work that edits files or runs long in its own worktree. Handle quick read-only lookups in the current session or an in-process subagent.
+
+Glimmervoid accepts one launch at a time per parent. Wait for the spawn reply and record the child ID before the next launch. Let the children work in parallel.
 
 - **Forward raw intent**: pass `operatorMessages` (1-based root prompt indices or `"latest"`) so the child reads the carbon unit's verbatim words directly rather than a paraphrase or derived steering document.
 - **Attach typed pointers**: pass `refs` for GitHub PR/issue URLs, `owner/repo#n`, git commit/ref ranges, repo-relative file paths (`path:line`), or `skill:<name>` references.

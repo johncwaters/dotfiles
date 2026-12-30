@@ -4,9 +4,14 @@ import fs from "node:fs";
 import { unitsInDependencyOrder } from "./unit-order.ts";
 
 type Id = Unit["id"];
+const handoff = {
+  launch: "await-spawn-reply",
+  workerBrief: "Run the change and existing checks. For regression tests or contracts that could silently break, drive the program, browser, server or real client and assert observable results. For a CLI, invoke the command and check its output and exit status.",
+} as const;
+
 type Strategy =
   | { mode: "serial"; reason: "expired" | "dependent" | "critical" }
-  | { mode: "swarm"; expires: string; waves: Id[][] };
+  | { mode: "swarm"; expires: string; waves: Id[][]; handoff: typeof handoff };
 
 const expires = "2027-01-14T00:00:00Z";
 
@@ -65,7 +70,7 @@ function strategy(spec: DesignSpec, units: Unit[], now: number): Strategy {
     active.push(unit.id);
   }
   return waves.some(group => group.length > 1)
-    ? { mode: "swarm", waves, expires }
+    ? { mode: "swarm", waves, expires, handoff }
     : { mode: "serial", reason: "dependent" };
 }
 

@@ -2,7 +2,9 @@
 
 One parent integrates tickets in order and owns every gate. Use the generated `build.strategy` so each worker starts with its prerequisites in place.
 
-- For `swarm`, dispatch each wave before its first remaining ticket. Follow `delegating-work` and MODELS.md. Spawn one worker per remaining ticket concurrently in isolated worktrees at the parent HEAD, up to available slots. Pass the ticket, raw request, inventory IDs, scopes, checks and the first accepted example when available. Workers return a patch and check results without landing or delegating. Keep singletons local.
+- For `swarm`, dispatch each wave before its first remaining ticket. Follow `delegating-work` and MODELS.md. Keep singletons local. For larger waves, use one isolated worktree per remaining ticket at the parent HEAD.
+- Follow `build.strategy.handoff.launch`. For `await-spawn-reply`, start one worker, record its returned ID, then start the next while the first works. At capacity, wait for a free slot. On an uncertain launch, reconcile live children before resending that ticket.
+- Include `build.strategy.handoff.workerBrief` verbatim with each ticket, raw request, inventory IDs, scopes, checks and the first accepted example when available. For older waves missing `handoff`, use the same launch order and the verification guidance in `delegating-work`. Workers return a patch and check results without landing or delegating.
 - Wait for the wave. Apply each patch in ticket order at step 3. Reject changes outside its scope. On conflicts, changed prerequisites or missing isolation, finish affected tickets locally. Finish the wave through step 5 before starting another. Log the actual route and any fallback in the closeout so the trial measures use.
 - For `serial`, expired trials or older intents without a strategy, work locally.
 

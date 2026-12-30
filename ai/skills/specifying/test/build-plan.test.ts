@@ -34,7 +34,10 @@ test("the trial runs separate scopes together and respects dependencies, reads a
   assert.equal(plan().mode, "serial");
   spec.edges = spec.edges.filter(edge => edge.kind !== "dependsOn");
   second.changes = ["other"];
-  assert.deepEqual(plan(), { mode: "swarm", waves: [["U1", "U2"]], expires: "2027-01-14T00:00:00Z" });
+  const parallel = plan();
+  if (parallel.mode !== "swarm") throw new Error("Expected a swarm");
+  assert.deepEqual(parallel.waves, [["U1", "U2"]]);
+  assert.equal(parallel.expires, "2027-01-14T00:00:00Z");
   assert.equal(buildPlan(spec, Date.parse("2027-01-14T00:00Z")).strategy.mode, "serial");
   second.reads = ["src/"];
   assert.equal(plan().mode, "serial");
@@ -76,10 +79,27 @@ test("cut and verify require integrated ticket trailers and fresh checks", () =>
     git("init", "-q");
     git("commit", "--allow-empty", "-m", "Old generation", "-m", "Ticket: export/U2");
     const file = path.join(root, "export.json");
+    const cutScript = path.resolve(import.meta.dirname, "../cut.ts");
+    const parallel: DesignSpec = {
+      ...spec,
+      edges: spec.edges.filter(edge => edge.kind !== "dependsOn"),
+      nodes: spec.nodes.map(node => node.kind === "unit" ? { ...node, changes: [`test/${node.id}.test.ts`] } : node),
+    };
+    const wave = path.join(root, "wave.json");
+    fs.writeFileSync(wave, JSON.stringify(parallel), "utf8");
+    const duringTrial = "data:text/javascript," + encodeURIComponent(`Date.now = () => ${trial}`);
+    const planned = run("node", "--import", duringTrial, cutScript, wave);
+    assert.equal(planned.status, 0, planned.stderr || planned.stdout);
+    const intent = JSON.parse(fs.readFileSync(path.join(root, "wave.intent.json"), "utf8")) as { build: ReturnType<typeof buildPlan> };
+    const strategy = intent.build.strategy;
+    if (strategy.mode !== "swarm") throw new Error("Missing worker handoff");
+    assert.equal(strategy.handoff.launch, "await-spawn-reply");
+    assert.match(strategy.handoff.workerBrief, /drive the program/);
+    assert.match(strategy.handoff.workerBrief, /output and exit status/);
     const verify = () => run("node", path.resolve(import.meta.dirname, "../coverage.ts"), file, "--verify");
     second.checks = [{ run: "node check.mjs" }];
     fs.writeFileSync(file, JSON.stringify(spec), "utf8");
-    const cut = run("node", path.resolve(import.meta.dirname, "../cut.ts"), file);
+    const cut = run("node", cutScript, file);
     assert.equal(cut.status, 0, cut.stderr || cut.stdout);
     git("commit", "--allow-empty", "-m", "CSV", "-m", "Ticket: export/U1");
     const pending = verify();
