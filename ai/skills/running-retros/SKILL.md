@@ -34,7 +34,7 @@ gh api user --jq .login || printf 'no login\n'
 
 Any status but 0 is a failure to fix, and its empty output proves nothing. A digest over 12000 bytes is shown cut; the rest is in the file.
 
-1. `<session>` is the session id. With no argument, it is this session: in agy, this conversation's id; in Claude Code, the newest `*.jsonl` directly under `~/.claude/projects/<cwd with every / and . replaced by ->/`; in Codex, the newest top-level `rollout-*.jsonl` under `~/.codex/sessions/` whose `session_meta.payload.cwd` matches `<cwd>`. For a date it is `--since <YYYY-MM-DD>`, and `windowStart` is that date.
+1. `<session>` is the session id. With no argument, it is this session: in agy, this conversation's id; in Claude Code, the newest `*.jsonl` directly under `~/.claude/projects/<cwd with every / and . replaced by ->/`; in Codex, the newest top-level `rollout-*.jsonl` under `~/.codex/sessions/` whose `session_meta.payload.cwd` matches `<cwd>`; in pi, the newest `*.jsonl` under `~/.pi/agent/sessions/` whose first line's `cwd` matches `<cwd>`. For a date it is `--since <YYYY-MM-DD>`, and `windowStart` is that date.
 2. Use only the digest as the transcript view in context. Open a transcript line only to settle an ambiguous incident, by line number, with `sed -n '<line>p' <path> | cut -c1-2000`.
 3. Save the carbon unit's PR review comments on the session checkout's repository since the window start (the `--since` date, else the reviewed session transcript's first timestamp) into a second scratch file: `gh search prs --repo "$ghRepo" --reviewed-by=@me --updated=">=<window start>" --json repository,number`, then for each PR `gh api repos/<owner>/<repo>/pulls/<number>/comments --paginate --jq '.[] | select(.user.login == "<gh login>") | {repo: "<owner>/<repo>", path, body}'`. Comments on other repositories stay out, since a retro offers only fixes from the repository it runs in. The owned list (`~/.claude/owned-repos.txt`, else `~/.dotfiles/ai/owned-repos.txt`) decides which comments the judge may turn into checks.
 4. Zero incidents, zero `prompts`, zero `specPaths`, zero `editedFiles`, zero `slowCommands`, and zero review comments: record the session as reviewed with an empty run (`report.outcome` `nothing-durable`): `node start-run.ts <digest.json> --nothing-to-review > <run file> && node ledger.ts record-run <run file>`, only after the comment search and every fetch succeeded. Its one-line reply is the whole check. Tell the carbon unit there is nothing to review, and stop. Leave the transcript and the repo unread.
@@ -74,7 +74,7 @@ With any pick, follow [subskills/apply.md](subskills/apply.md).
 
 Run from `~/.claude/skills/running-retros/` with `node`, passing absolute paths.
 
-- `digest.ts`: summarizes Claude Code, Codex, and agy transcripts; also takes a transcript path, `--agy-dir`, `--codex-dir`, and `--no-git`.
+- `digest.ts`: summarizes Claude Code, Codex, agy, and pi transcripts; also takes a transcript path, `--agy-dir`, `--codex-dir`, `--pi-dir`, and `--no-git`.
 - `start-run.ts`: prints a run file with its session fields filled, for the judge or an empty run.
 - `ledger.ts`: `show`, `record-run`, and `set-status <proposal-id> applied|declined`.
 - `validate-report.ts`: checks a run file.

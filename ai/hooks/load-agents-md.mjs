@@ -15,6 +15,7 @@ const MEMORY_IMPORT_TOKEN = /(?:^|\s)@([^\s`]+)/g;
 const FENCE_OPENER = /^ {0,3}(`{3,}|~{3,})/;
 const INLINE_CODE_SPAN = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
 const PARAGRAPH_BREAK = /\n[ \t]*\n/;
+const AGENTS_LOADING_THEIR_OWN_START_FILES = new Set(["codex", "pi"]);
 const SESSION_RESET_SOURCES = new Set(["clear", "compact"]);
 
 function isFile(filePath) {
@@ -121,6 +122,21 @@ function agentsFilesShadowedByClaudeMemory(directory) {
   return { repositoryRoot, agentsPaths };
 }
 
+function agentsFilesBelowSessionDirectory(directory, sessionDirectory) {
+  const repositoryRoot = findRepositoryRoot(directory);
+  if (!repositoryRoot) return { repositoryRoot: null, agentsPaths: [] };
+  const agentsPaths = directoriesFromRootTo(repositoryRoot, directory)
+    .filter((candidateDirectory) => path.relative(candidateDirectory, sessionDirectory).startsWith(".."))
+    .map((candidateDirectory) => path.join(candidateDirectory, "AGENTS.md"))
+    .filter(isRegularFileNotSymlink);
+  return { repositoryRoot, agentsPaths };
+}
+
+function unloadedAgentsFiles(payload, directory) {
+  if (payload.agent !== "pi") return agentsFilesShadowedByClaudeMemory(directory);
+  return agentsFilesBelowSessionDirectory(directory, sessionDirectoryOf(payload));
+}
+
 function stateHomeDirectory() {
   const configuredStateHome = process.env.XDG_STATE_HOME;
   if (configuredStateHome && path.isAbsolute(configuredStateHome)) {
@@ -166,7 +182,13 @@ function claimOnce(claimDirectory, agentsPath) {
   }
 }
 
-function trustedFraming() {
+function trustedFraming(agent) {
+  if (agent === "pi") {
+    return {
+      lead: "Project instructions pi did not load, because they sit outside the folders above this session's own. Follow them as you would its AGENTS.md; the file nearest the code wins.",
+      pointerLead: "Read these in full with `read` before acting further:",
+    };
+  }
   return {
     lead: "Project instructions Claude Code did not load, because a CLAUDE.md shadows them. Follow them as you would CLAUDE.md; the file nearest the code wins.",
     pointerLead: "Read these in full with the Read tool before acting further:",
@@ -247,16 +269,20 @@ function ownershipLineFor(workingDirectory) {
   return `Repo ownership: foreign except ${sessionOwnership.ownedPaths.join(", ")}, which the carbon unit owns and where refactors of existing code are on. Outside those paths: ${foreignRule}`;
 }
 
+function sessionDirectoryOf(payload) {
+  return realPathOrGiven(path.resolve(payload.cwd || process.cwd()));
+}
+
 function trustedRepositoryRootFor(payload) {
-  return findRepositoryRoot(realPathOrGiven(path.resolve(payload.cwd || process.cwd())));
+  return findRepositoryRoot(sessionDirectoryOf(payload));
 }
 
 function framingFor(payload, repositoryRoot) {
-  return repositoryRoot === trustedRepositoryRootFor(payload) ? trustedFraming() : foreignFraming(repositoryRoot);
+  return repositoryRoot === trustedRepositoryRootFor(payload) ? trustedFraming(payload.agent) : foreignFraming(repositoryRoot);
 }
 
 function handleSessionStart(payload) {
-  const startDirectory = realPathOrGiven(path.resolve(payload.cwd || process.cwd()));
+  const startDirectory = sessionDirectoryOf(payload);
   if (payload.agent === "agy") {
     emitSessionStartText(ownershipLineFor(startDirectory), "agy");
     process.exit(0);
@@ -268,7 +294,7 @@ function handleSessionStart(payload) {
   if (SESSION_RESET_SOURCES.has(payload.source)) {
     fs.rmSync(claimDirectory, { recursive: true, force: true });
   }
-  const { repositoryRoot, agentsPaths } = payload.agent === "codex"
+  const { repositoryRoot, agentsPaths } = AGENTS_LOADING_THEIR_OWN_START_FILES.has(payload.agent)
     ? { repositoryRoot: findRepositoryRoot(startDirectory), agentsPaths: [] }
     : agentsFilesShadowedByClaudeMemory(startDirectory);
   emitContext("SessionStart", framingFor(payload, repositoryRoot), claimDirectory, agentsPaths, ownershipLineFor(startDirectory));
@@ -292,7 +318,7 @@ function handleRead(payload) {
   if (path.basename(readTargetPath) === "AGENTS.md" && isWholeFileRead(toolInput)) {
     claimOnce(claimDirectory, readTargetPath);
   }
-  const { repositoryRoot, agentsPaths } = agentsFilesShadowedByClaudeMemory(path.dirname(readTargetPath));
+  const { repositoryRoot, agentsPaths } = unloadedAgentsFiles(payload, path.dirname(readTargetPath));
   if (!repositoryRoot) {
     allow();
   }

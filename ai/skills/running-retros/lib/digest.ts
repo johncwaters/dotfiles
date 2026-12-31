@@ -5,9 +5,10 @@ import { basename, isAbsolute, join, resolve } from "node:path";
 import { specArchiveDirectory, specsDirectory } from "../../specifying/lib/spec-store.ts";
 import { agySessionIdFromPath, agyStepEvents, applyAgyDigestMetadata, createAgyStreamState, defaultAgyBrainDir, findAgyTranscript, isAgyCompaction, isAgyEntry, listAgyTranscriptsSince } from "./agy-transcript.mjs";
 import { codexStepEvents, createCodexStreamState, defaultCodexSessionsDir, findCodexTranscript, listCodexTranscriptsSince } from "./codex-rollout.mjs";
+import { createPiStreamState, defaultPiSessionsDir, findPiTranscript, isPiCompaction, isPiSessionHeader, listPiTranscriptsSince, piEntryEvents } from "./pi-transcript.mjs";
 import { asObject, asText, transcriptEntries, type JsonObject } from "./transcript-lines.ts";
 
-export { asObject, asText, defaultAgyBrainDir, defaultCodexSessionsDir, transcriptEntries };
+export { asObject, asText, defaultAgyBrainDir, defaultCodexSessionsDir, defaultPiSessionsDir, transcriptEntries };
 
 export type IncidentKind =
   | "correction" | "interrupt" | "permission-denial" | "hook-denial" | "tool-error"
@@ -106,7 +107,7 @@ export function defaultProjectsDir(): string {
   return join(homedir(), ".claude", "projects");
 }
 
-export function findTranscript(sessionIdOrPath: string, projectsDir: string, agyDir = "", codexDir = ""): string | null {
+export function findTranscript(sessionIdOrPath: string, projectsDir: string, agyDir = "", codexDir = "", piDir = ""): string | null {
   if (isSessionFile(sessionIdOrPath)) return sessionIdOrPath;
   if (!sessionIdOrPath || /[/\\]/.test(sessionIdOrPath)) return null;
   for (const directory of projectDirectories(projectsDir)) {
@@ -115,10 +116,11 @@ export function findTranscript(sessionIdOrPath: string, projectsDir: string, agy
   }
   const agyTranscript = agyDir ? findAgyTranscript(sessionIdOrPath, agyDir) : null;
   if (agyTranscript) return agyTranscript;
-  return codexDir ? findCodexTranscript(sessionIdOrPath, codexDir) : null;
+  const codexTranscript = codexDir ? findCodexTranscript(sessionIdOrPath, codexDir) : null;
+  return codexTranscript ?? (piDir ? findPiTranscript(sessionIdOrPath, piDir) : null);
 }
 
-export function listTranscriptsSince(projectsDir: string, sinceDate: Date | string, agyDir = "", codexDir = ""): string[] {
+export function listTranscriptsSince(projectsDir: string, sinceDate: Date | string, agyDir = "", codexDir = "", piDir = ""): string[] {
   const sinceMs = new Date(sinceDate).getTime();
   if (!Number.isFinite(sinceMs)) return [];
   const transcripts: { path: string; modifiedAtMs: number }[] = [];
@@ -132,6 +134,7 @@ export function listTranscriptsSince(projectsDir: string, sinceDate: Date | stri
   }
   if (agyDir) transcripts.push(...listAgyTranscriptsSince(agyDir, sinceMs));
   if (codexDir) transcripts.push(...listCodexTranscriptsSince(codexDir, sinceMs));
+  if (piDir) transcripts.push(...listPiTranscriptsSince(piDir, sinceMs));
   return transcripts.sort((first, second) =>
     first.modifiedAtMs - second.modifiedAtMs || first.path.localeCompare(second.path),
   ).map((transcript) => transcript.path);
@@ -216,12 +219,13 @@ function recordClaudeEntry(entry: JsonObject, lineNumber: number, recorder: Dige
   }
 }
 
-type TranscriptFormat = "claude" | "codex" | "agy";
+type TranscriptFormat = "claude" | "codex" | "agy" | "pi";
 type StreamEvent = { kind: string; line: number; timestamp?: string; text?: string; id?: string; name?: string; input?: JsonObject; toolUseId?: string; isError?: boolean };
 type ReadState = {
   format: TranscriptFormat | null;
   agyStream: ReturnType<typeof createAgyStreamState>;
   codexStream: ReturnType<typeof createCodexStreamState>;
+  piStream: ReturnType<typeof createPiStreamState>;
   streamTurn: { count: number };
 };
 
@@ -231,14 +235,14 @@ function codexResultBlock(toolUseId: string, text: string): JsonObject {
   return { tool_use_id: toolUseId, content, is_error: Boolean(hookBlock) || CODEX_FAILED_OUTPUT.test(text) };
 }
 
-function recordStreamEvent(event: StreamEvent, recorder: DigestRecorder, turnState: { count: number }, isCodex: boolean): void {
+function recordStreamEvent(event: StreamEvent, recorder: DigestRecorder, turnState: { count: number }, format: TranscriptFormat): void {
   const eventTimestampMs = event.timestamp ? Date.parse(event.timestamp) : Number.NaN;
-  const turnKey = isCodex ? `line-${event.line}` : `turn-${turnState.count}`;
+  const turnKey = format === "agy" ? `turn-${turnState.count}` : `line-${event.line}`;
   if (event.kind === "prompt") { turnState.count += 1; recorder.recordPrompt(asText(event.text), {}); }
   if (event.kind === "skillRun") recorder.recordSkillRun(asText(event.name));
   if (event.kind === "toolUse") recorder.recordToolUse({ id: event.id, name: event.name, input: event.input }, eventTimestampMs, turnKey);
   if (event.kind !== "toolResult") return;
-  const resultBlock = isCodex
+  const resultBlock = format === "codex"
     ? codexResultBlock(asText(event.toolUseId), asText(event.text))
     : { tool_use_id: event.toolUseId, content: event.text, is_error: event.isError === true };
   recorder.recordToolResult(resultBlock, null, eventTimestampMs);
@@ -246,10 +250,18 @@ function recordStreamEvent(event: StreamEvent, recorder: DigestRecorder, turnSta
 
 function detectEntryFormat(entry: JsonObject): TranscriptFormat | null {
   if (isAgyEntry(entry)) return "agy";
+  if (isPiSessionHeader(entry)) return "pi";
   const entryType = asText(entry.type);
   if (CODEX_LINE_TYPES.has(entryType)) return "codex";
   if (typeof entry.sessionId === "string" || CLAUDE_LINE_TYPES.has(entryType)) return "claude";
   return null;
+}
+
+function recordPiEntry(entry: JsonObject, digest: SessionDigest, recorder: DigestRecorder, readState: ReadState): void {
+  recordLineMetadata(entry, digest);
+  if (isPiSessionHeader(entry)) digest.sessionId = asText(entry.id);
+  if (isPiCompaction(entry)) recorder.addIncident("compaction", "compacted");
+  for (const event of piEntryEvents(entry, digest.lineCount, readState.piStream)) recordStreamEvent(event, recorder, readState.streamTurn, "pi");
 }
 
 function processTranscriptEntry(entry: JsonObject, digest: SessionDigest, recorder: DigestRecorder, readState: ReadState): void {
@@ -260,7 +272,7 @@ function processTranscriptEntry(entry: JsonObject, digest: SessionDigest, record
     if (typeof entry.step_index !== "number") return;
     recordLineMetadata(entry, digest);
     if (isAgyCompaction(entry)) { recorder.addIncident("compaction", "compacted"); return; }
-    for (const event of agyStepEvents(entry, digest.lineCount, readState.agyStream)) recordStreamEvent(event, recorder, readState.streamTurn, false);
+    for (const event of agyStepEvents(entry, digest.lineCount, readState.agyStream)) recordStreamEvent(event, recorder, readState.streamTurn, "agy");
     return;
   }
   if (readState.format === "codex") {
@@ -268,10 +280,11 @@ function processTranscriptEntry(entry: JsonObject, digest: SessionDigest, record
     recordLineMetadata(entry, digest);
     if (entryType === "compacted") { recorder.addIncident("compaction", "compacted"); return; }
     for (const event of codexStepEvents(entry, digest.lineCount, readState.codexStream)) {
-      recordStreamEvent(event, recorder, readState.streamTurn, true);
+      recordStreamEvent(event, recorder, readState.streamTurn, "codex");
     }
     return;
   }
+  if (readState.format === "pi") return recordPiEntry(entry, digest, recorder, readState);
   if (!CLAUDE_LINE_TYPES.has(entryType)) return;
   recordLineMetadata(entry, digest);
   recordClaudeEntry(entry, digest.lineCount, recorder);
@@ -282,6 +295,7 @@ async function readTranscriptLines(transcriptPath: string, digest: SessionDigest
     format: null,
     agyStream: createAgyStreamState(),
     codexStream: createCodexStreamState(),
+    piStream: createPiStreamState(),
     streamTurn: { count: 0 },
   };
   try {
@@ -295,7 +309,7 @@ async function readTranscriptLines(transcriptPath: string, digest: SessionDigest
   }
   if (readState.format) return readState.format;
   if (digest.lineCount > digest.malformedLineCount) {
-    throw new Error(`Cannot read transcript ${transcriptPath}: no line is a Claude Code, Codex, or Antigravity entry`);
+    throw new Error(`Cannot read transcript ${transcriptPath}: no line is a Claude Code, Codex, Antigravity, or pi entry`);
   }
   return "claude";
 }

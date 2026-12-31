@@ -2,6 +2,7 @@ import { asObject, asText, contentText, isSyntheticPrompt, transcriptEntries } f
 import { declaredAgent } from "./agent-payload.mjs";
 import { agyTranscriptEvents } from "../skills/running-retros/lib/agy-transcript.mjs";
 import { codexRolloutEvents } from "../skills/running-retros/lib/codex-rollout.mjs";
+import { piTranscriptEvents } from "../skills/running-retros/lib/pi-transcript.mjs";
 
 export { isSkillRun } from "./skill-run.mjs";
 
@@ -60,7 +61,7 @@ async function* claudeTranscriptEvents(transcriptPath) {
   }
 }
 
-const TRANSCRIPT_READERS = { claude: claudeTranscriptEvents, codex: codexRolloutEvents, agy: agyTranscriptEvents };
+const TRANSCRIPT_READERS = { claude: claudeTranscriptEvents, codex: codexRolloutEvents, agy: agyTranscriptEvents, pi: piTranscriptEvents };
 
 export async function* sessionEvents(transcriptPath, agent = declaredAgent()) {
   yield* (TRANSCRIPT_READERS[agent] ?? claudeTranscriptEvents)(transcriptPath);

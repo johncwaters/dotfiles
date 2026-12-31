@@ -607,9 +607,7 @@ piSettingsHoldEveryDefault() {
 fillMissingPiSettings() {
   local piSettingsPath="$piHome/settings.json"
   local savedSettingsPath=""
-  if [[ -s "$piSettingsPath" ]]; then
-    savedSettingsPath="$piSettingsPath"
-  fi
+  [[ ! -s "$piSettingsPath" ]] || savedSettingsPath="$piSettingsPath"
   if [[ -n "$savedSettingsPath" ]] && piSettingsHoldEveryDefault "$savedSettingsPath"; then
     notePresent "pi settings.json" "holds every default"
     return 0
@@ -790,6 +788,7 @@ renderCodexHooks
 renderAgyHooks
 renderAgySettings
 fillMissingPiSettings
+linkEntry "pi hook bridge" ai/pi/hook-bridge.mjs "$piHome/extensions/dotfiles-hooks.js"
 convergeBubblewrapUserNamespaces
 repairSyntaxEngine
 convergeMcpServers claude "MCP servers" ai-managed-mcp-servers

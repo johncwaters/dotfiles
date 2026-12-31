@@ -1,11 +1,14 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { withoutShellComments } from "./shell-commands.mjs";
 
 export const AGY_FOREGROUND_WAIT_LIMIT_MS = 10000;
 
 const FILE_TOOLS = new Set(["Write", "Edit", "MultiEdit"]);
 
-const DECLARED_AGENTS = new Set(["claude", "codex", "agy"]);
+const DECLARED_AGENTS = new Set(["claude", "codex", "agy", "pi"]);
 const HEREDOC_OPENERS = new Set(["<<EOF", "<<'EOF'", '<<"EOF"']);
 
 export function declaredAgent(argumentList = process.argv.slice(2)) {
@@ -255,6 +258,73 @@ function codexSpawnInput(toolInput) {
 function codexCommandInput(toolInput) {
   const input = toolInput && typeof toolInput === "object" ? toolInput : {};
   return { ...input, run_in_background: true };
+}
+
+const SHORT_COMMAND = /^(?:echo|disown|cd|export|mkdir|true|:)(?:\s|$)|^$/;
+const RUNS_ANOTHER_COMMAND = /\$\(|`|\|/;
+const STDOUT_REDIRECT = /(?<![2&])>(?!&)|&>|>&(?!\d)/;
+const STDERR_REDIRECT = /2>|&>|>&(?!\d)/;
+
+function commandSkeleton(command) {
+  return withoutShellComments(command)
+    .replace(/'[^']*'|"[^"`(]*"/g, "''")
+    .replace(/(?<!\$)\([^()]*\)/g, "()")
+    .replace(/&&|\|\|/g, " AND ");
+}
+
+function isShort(command) {
+  return SHORT_COMMAND.test(command.trim()) && !RUNS_ANOTHER_COMMAND.test(command);
+}
+
+function runsDetached(command) {
+  const statements = [...commandSkeleton(command).matchAll(/((?:[^;&\n]|(?<=>)&|&(?=>))+)([;&\n]?)/g)];
+  const longStatements = statements.filter(([, text]) => !text.split(" AND ").every(isShort));
+  return longStatements.length > 0 && longStatements.every(([, text, terminator]) => terminator === "&"
+    && text.split(" AND ").every((part) => isShort(part) || (STDOUT_REDIRECT.test(part) && STDERR_REDIRECT.test(part))));
+}
+
+function pathOfFileUrl(filePath) {
+  try {
+    return fileURLToPath(filePath);
+  } catch {
+    const pathPiAlsoRefuses = filePath;
+    return pathPiAlsoRefuses;
+  }
+}
+
+function piPath(filePath, workingDirectory) {
+  if (typeof filePath !== "string") return undefined;
+  const barePath = filePath.startsWith("file://") ? pathOfFileUrl(filePath) : filePath.replace(/^~(?=$|\/)/, os.homedir());
+  return path.resolve(workingDirectory, barePath);
+}
+
+function piEdits(input) {
+  return (Array.isArray(input.edits) ? input.edits : [])
+    .map((edit) => ({ old_string: textArgument(edit?.oldText), new_string: textArgument(edit?.newText) }));
+}
+
+const PI_TOOL_MAPPERS = {
+  bash: (input) => ({ tool_name: "Bash", tool_input: { command: textArgument(input.command), run_in_background: runsDetached(String(input.command)) } }),
+  grep: (input, searchPath) => ({ tool_name: "Grep", tool_input: { pattern: textArgument(input.pattern), path: searchPath, glob: input.glob } }),
+  find: (input, searchPath) => ({ tool_name: "Glob", tool_input: { pattern: textArgument(input.pattern), path: searchPath } }),
+  read: (input, file_path) => ({ tool_name: "Read", tool_input: { file_path, offset: input.offset, limit: input.limit } }),
+  write: (input, file_path) => ({ tool_name: "Write", tool_input: { file_path, content: textArgument(input.content) } }),
+  edit: (input, file_path) => ({ tool_name: "MultiEdit", tool_input: { file_path, edits: piEdits(input) } }),
+};
+
+export const PI_TOOL_ARGUMENTS = {
+  bash: ["command"],
+  read: ["path"],
+  write: ["path", "content"],
+  edit: ["path", "edits"],
+  grep: ["path", "pattern"],
+  find: ["path", "pattern"],
+};
+
+export function piToolCall(toolName, toolInput, workingDirectory) {
+  const input = toolInput && typeof toolInput === "object" ? toolInput : {};
+  const mapTool = Object.hasOwn(PI_TOOL_MAPPERS, toolName) ? PI_TOOL_MAPPERS[toolName] : null;
+  return mapTool ? mapTool(input, piPath(input.path, workingDirectory)) : { tool_name: toolName, tool_input: input };
 }
 
 export const AGENT_TOOL_NAMES = { codex: ["Bash", "apply_patch", "spawn_agent"], agy: Object.keys(AGY_TOOL_MAPPERS) };

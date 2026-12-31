@@ -31,3 +31,5 @@ runTopicInstall "$stagedTopicDir" personal > /dev/null || true
 check "personal pi mcp.json drops the work servers and keeps hand-added ones" piMcpServersMatch '{}'
 check "pi's rendered rules end with a tool map whose workflow runner is installed" \
   bash -c '[[ "$(tail -n 1 "$1")" == "</pi_tools>" ]] && grep -qF "~/.claude/workflows/agy/codex-workflow.mjs" "$1" && [[ -f "$2/codex-workflow.mjs" ]]' _ "$sandbox/.pi/agent/AGENTS.md" "$sandbox/.claude/workflows/agy"
+check "pi loads the hook bridge through a link to this repo" \
+  bash -c '[[ "$(readlink -- "$1")" == "$2" && -f "$3" ]]' _ "$sandbox/.pi/agent/extensions/dotfiles-hooks.js" "$sandbox/.dotfiles/ai/pi/hook-bridge.mjs" "$stagedRepo/ai/pi/hook-bridge.mjs"

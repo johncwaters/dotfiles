@@ -205,7 +205,7 @@ function chosenAnswers(questionResultText) {
   return [...questionResultText.matchAll(CHOSEN_ANSWER)].map((match) => match[1]);
 }
 
-const AGENTS_WITH_REPLY_EVENTS = new Set(["claude", "agy"]);
+const AGENTS_WITH_REPLY_EVENTS = new Set(["claude", "agy", "pi"]);
 const UNRESOLVED_BASH_TARGET_RULE = "A Bash write whose target path or folder the gate cannot resolve counts as a repo edit wherever the session runs, so a write outside the repo spells its whole path out literally.";
 const BESIDE_RETRY_TIMING = "text sent beside a denied retry counts from the next attempt";
 const SPEC_GATE_REASON =
@@ -1048,7 +1048,7 @@ function guardForegroundBuild(toolInput) {
   if (!longCommand) return;
   denyPreToolUse(
     `This runs \`${longCommand[0].trim()}\` in the foreground, which blocks the loop for minutes. ` +
-    "<execution> requires builds, full suites, installs, and converges never to hold the loop past a short wait; rerun the same command in the background (run_in_background: true, or WaitMsBeforeAsync of 10000 or less) and wait for its completion notification.",
+    "<execution> requires builds, full suites, installs, and converges never to hold the loop past a short wait; rerun the same command in the background (run_in_background: true, WaitMsBeforeAsync of 10000 or less, or in pi `<command> > <log> 2>&1 & echo $!`) and wait for it to complete.",
   );
 }
 

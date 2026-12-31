@@ -307,7 +307,7 @@ test("CLI refuses a transcript in no format it reads", (context) => {
   writeFileSync(transcriptPath, `${JSON.stringify({ kind: "note", text: "hello" })}\n`);
   const digestProcess = spawnSync(process.execPath, [scriptPath, transcriptPath, "--no-git"], { encoding: "utf8", timeout: 5000 });
   equal(digestProcess.status, 2);
-  ok(digestProcess.stderr.includes("no line is a Claude Code, Codex, or Antigravity entry"));
+  ok(digestProcess.stderr.includes("no line is a Claude Code, Codex, Antigravity, or pi entry"));
 });
 
 test("CLI agy edge cases: step_index correlation across missing steps and ERROR_MESSAGE/EPHEMERAL_MESSAGE, CANCELED tool steps, background task completions, persisted-output marker, non-hook ERROR, truncated CRLF CommandLine, transcript_full.jsonl preference, relative --agy-dir, empty agy files, and locked Codex format", (context) => {
