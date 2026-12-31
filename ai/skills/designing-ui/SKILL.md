@@ -98,7 +98,8 @@ Follow the `animating` skill's [in-app](../animating/subskills/in-app.md) rules 
 Finish when each step has walked the whole flow in scope and every gap has a fix or a named reason to leave it, then:
 
 1. Where a browser can run, read [layout-shift](references/layout-shift.md), then serve the flow and run `layout-shift.mjs` through every state in scope, step 6's failures included, until it exits 0 with zero shifts. Reserve space for late content, keep controls a fixed size, and set `scrollbar-gutter: stable` on expanding containers so appearing scrollbars keep content aligned and rounded corners clean, browser or not; with no browser, report the run as not done.
-2. Template check: swap in a competitor's product name. A screen that still fits gets pushed further in its copy, its moments, and its signature detail.
+2. In each kind of repeated item (a card, a row, a list entry), count the distinct left edges its text starts on and the actions always visible. Keep one of each; remove every extra or name the reason it stays.
+3. Template check: swap in a competitor's product name. A screen that still fits gets pushed further in its copy, its moments, and its signature detail.
 
 ## Scripts
 
