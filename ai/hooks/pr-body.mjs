@@ -31,6 +31,7 @@ const APPROVAL_HOLD_BACK = /\b(?:no|not|never|wait|hold|stop|but|instead)\b|n['�
 const SPAN_OPENING_DELIMITER = /[\n:>"'`“‘*_]/;
 const SPAN_CLOSING_DELIMITER = /[\n"'`”’*_]/;
 const INTERRUPTED_PROMPT = /^\[Request interrupted by user/;
+const LINE_GLIMMERVOID_TYPED_NOT_THE_OPERATOR = /^Glimmervoid(?:: [^\n]*\bRun glimmervoid read\b| wake \S+ \()/;
 const THREAD_LOOKUP_TIMEOUT_MS = 15000;
 
 const PR_TEMPLATE_PATHS = [
@@ -352,6 +353,10 @@ export async function approvedTexts(transcriptPath) {
     if (event.kind === "reply") repliesSinceLatestPrompt.push(event.text);
     if (isDisplayShow(event)) repliesSinceLatestPrompt.push(stringsIn(event.input).join("\n"));
     if (event.kind !== "prompt" || INTERRUPTED_PROMPT.test(String(event.text ?? ""))) continue;
+    if (LINE_GLIMMERVOID_TYPED_NOT_THE_OPERATOR.test(String(event.text ?? ""))) {
+      latestPromptText = "";
+      continue;
+    }
     latestPromptText = String(event.text ?? "");
     repliesBeforeLatestPrompt = repliesSinceLatestPrompt;
     repliesSinceLatestPrompt = [];

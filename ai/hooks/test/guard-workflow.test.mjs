@@ -1141,6 +1141,13 @@ test("an agent reply on a PR over 60 reader words is denied, and one with its me
   const restReply = humanReplyForms[0];
   assert.match(decisionFor(bashCall(restReply, shownWithoutComment, { cwd: replyRepository }), sarahThread).reason, /first 60 characters of @sarah's latest comment/);
   assert.equal(decisionFor(bashCall(restReply, shownInDisplay, { cwd: replyRepository }), sarahThread).decision, "allow");
+  const peerNudge = "Glimmervoid: the session that spawned you, or a sibling it spawned, sent a message. Run glimmervoid read and act on it.";
+  const shownThenNudged = writeTranscript([prompt("answer Sarah"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent"), toolUse("mcp__glimmervoid__display", { action: "show", elements: { quote: { type: "text", text: "@sarah: Please move the switch." }, draft: { type: "text", text: draftLine } } }), prompt(peerNudge), prompt("post it")]);
+  assert.equal(decisionFor(bashCall(restReply, shownThenNudged, { cwd: replyRepository }), sarahThread).decision, "allow", "a Glimmervoid peer nudge is not the carbon unit's prompt");
+  const shownThenWoken = writeTranscript([prompt("answer Sarah"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent"), toolUse("mcp__glimmervoid__display", { action: "show", elements: { quote: { type: "text", text: "@sarah: Please move the switch." }, draft: { type: "text", text: draftLine } } }), prompt("Glimmervoid wake w1 (you set it at 09:00): check the PR"), prompt("post it")]);
+  assert.equal(decisionFor(bashCall(restReply, shownThenWoken, { cwd: replyRepository }), sarahThread).decision, "allow", "a Glimmervoid wake is not the carbon unit's prompt");
+  const approvedThenNudged = writeTranscript([prompt("answer Sarah"), ...skillRun("writing-in-voice"), ...skillRun("writing-as-agent"), toolUse("mcp__glimmervoid__display", { action: "show", elements: { quote: { type: "text", text: "@sarah: Please move the switch." }, draft: { type: "text", text: draftLine } } }), prompt("post it"), prompt(peerNudge)]);
+  assert.match(decisionFor(bashCall(restReply, approvedThenNudged, { cwd: replyRepository }), sarahThread).reason, /answers @sarah/, "a go-ahead does not carry into a turn a Glimmervoid line started");
   const editForm = `gh api -X PATCH repos/o/r/pulls/comments/101 -F body=@${path.join(replyRepository, "human-reply.md")}`;
   assert.match(decisionFor(bashCall(editForm, withBothVoices, { cwd: replyRepository }), sarahThread).reason, /answers @sarah/);
   assert.equal(decisionFor(bashCall(editForm, withBothVoices, { cwd: replyRepository })).decision, "allow");
