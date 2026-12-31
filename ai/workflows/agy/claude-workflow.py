@@ -4,7 +4,7 @@ import os
 
 HOST_PATH = os.path.expanduser("~/.claude/workflows/agy/host.mjs")
 HOST_LINE_LIMIT_BYTES = 64 * 1024 * 1024
-LANE_TIMEOUT_SECONDS = 15 * 60
+LANE_TIMEOUT_SECONDS = 30 * 60
 _WORKFLOW_GLOBALS = globals()
 AGY_MODEL_BY_CLAUDE_TIER = {
     "haiku": "flash_lite",

@@ -147,13 +147,13 @@ print(json.dumps({"budget_seconds": budget_seconds, "logs": logs}))
   assert.equal(withBudgetRun.code, 0, withBudgetRun.stderr)
   const withBudgetSummary = JSON.parse(withBudgetRun.stdout.trim().split('\n').at(-1))
   assert.ok(withBudgetSummary.budget_seconds.length >= 2)
-  assert.ok(withBudgetSummary.budget_seconds.every((seconds) => seconds === 900))
-  assert.ok(withBudgetSummary.logs.some((line) => /timed out after 900s/.test(line)))
+  assert.ok(withBudgetSummary.budget_seconds.every((seconds) => seconds === 1800))
+  assert.ok(withBudgetSummary.logs.some((line) => /timed out after 1800s/.test(line)))
 
   const fallbackRun = await runMode('fallback-timeout')
   assert.equal(fallbackRun.code, 0, fallbackRun.stderr)
   const fallbackSummary = JSON.parse(fallbackRun.stdout.trim().split('\n').at(-1))
-  assert.ok(fallbackSummary.logs.some((line) => /timed out after 900s/.test(line)))
+  assert.ok(fallbackSummary.logs.some((line) => /timed out after 1800s/.test(line)))
 })
 
 test('qa-swarm working-tree prompt requires timeout-wrapped commands and forbids untimed tail pipes', async () => {
