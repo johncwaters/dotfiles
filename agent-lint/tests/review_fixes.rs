@@ -275,6 +275,41 @@ fn endless_loops_and_ui_slop_handle_destructuring_nested_css_and_font_sizes() {
         ("ClsxSizes.mdx", "# Demo\n\n<div className={clsx(`text-xs text-sm text-base text-lg text-xl`)}>Hi</div>\n", "ui-font-sizes"),
     ];
     assert_cases(&passing, &refused);
+    assert_svg_chart_and_style_tells();
+}
+
+fn assert_svg_chart_and_style_tells() {
+    let passing = [
+        ("svg-chart-block.css", ".chart svg { display: block; margin-top: 8px; }\n"),
+        ("svg-chart-width.css", "svg.sparkline { width: 100%; margin-top: 12px; }\n"),
+        ("svg-chart-nested.scss", ".chart svg {\n  display: block;\n  &.tall {\n    margin-top: 8px;\n  }\n}\n"),
+        ("svg-chart-attr.css", "svg[aria-label=\"a .icon, b\"] { display: block; margin-top: 8px; }\n"),
+    ];
+    let refused = [
+        ("inline-svg-nudge.css", "svg { margin-top: 2px; }\n", "ui-slop-styles"),
+        ("svg-class-nudge.css", ".svg { display: block; margin-top: 2px; }\n", "ui-slop-styles"),
+        ("svg-max-width-nudge.css", "svg { max-width: 100%; margin-top: 2px; }\n", "ui-slop-styles"),
+        ("icon-block-nudge.css", ".row-icon { display: block; margin-top: 2px; }\n", "ui-slop-styles"),
+        ("mixed-svg-icon.css", ".chart svg, .row-icon { display: block; margin-top: 8px; }\n", "ui-slop-styles"),
+        ("icon-nested-svg.scss", ".row-icon { &, svg { display: block; margin-top: 2px; } }\n", "ui-slop-styles"),
+        ("icon-active-svg.scss", ".row-icon { display: block; &.active, svg { margin-top: 2px; } }\n", "ui-slop-styles"),
+        ("svg-class-nested.scss", ".svg { &, svg { display: block; margin-top: 2px; } }\n", "ui-slop-styles"),
+        ("card-nested-svg.scss", ".card { display: block; &.compact, svg { margin-top: 2px; } }\n", "ui-slop-styles"),
+        ("svg-supports-child.css", "svg { margin-top: 2px; @supports not (display: block) { color: currentColor; } }\n", "ui-slop-styles"),
+        ("svg-attr-child.css", "svg { margin-top: 2px; &[style*=\"display: block\"] { margin-top: 0; } }\n", "ui-slop-styles"),
+        ("svg-container-child.css", "svg { margin-top: 2px; @container (width: 100%) { color: currentColor; } }\n", "ui-slop-styles"),
+        ("svg-string-block.css", "svg { content: \"display: block\"; margin-top: 2px; }\n", "ui-slop-styles"),
+        ("svg-url-block.css", "svg { background: url(data:image/svg+xml,display:block); margin-top: 2px; }\n", "ui-slop-styles"),
+        ("svg-custom-prop.css", "svg { --note: display: block; margin-top: 2px; }\n", "ui-slop-styles"),
+    ];
+    assert_cases(&passing, &refused);
+    for (file_name, content, expected_tell) in [("inline-svg.css", "svg { margin-top: 2px; }\n", "pixel-nudged icon:"), ("all-trans.css", ".card { transition: all 200ms ease; }\n", "transition-all:")]
+    {
+        let output = hook_output("claude", &write_payload(file_name, content));
+        let reply: Value = serde_json::from_slice(&output.stdout).expect("refused with JSON");
+        let reason = reply["hookSpecificOutput"]["permissionDecisionReason"].as_str().expect("refusal text");
+        assert!(reason.contains(expected_tell), "{file_name} expected tell {expected_tell} in: {reason}");
+    }
 }
 
 #[test]

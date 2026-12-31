@@ -4,7 +4,6 @@ use crate::language::Language;
 use crate::pattern::Pattern;
 use crate::source::masked::MaskedText;
 use crate::text::ranges_contain_offset;
-use std::borrow::Cow;
 use std::ops::Range;
 
 const CHANNEL_TOLERANCE: f64 = 1e-6;
@@ -36,7 +35,10 @@ static INFINITE_WORD: Pattern = Pattern::new(r"\binfinite\b");
 static ICON_NAME: Pattern = Pattern::new(r"^(?:[Ii]con|svg)$|[-_]icon$|[a-z0-9]Icon$");
 static OUT_OF_FLOW_POSITION: Pattern = Pattern::new(r#"position\s*:\s*["'`]?(?:absolute|fixed)\b"#);
 static CSS_ICON_NUDGE: Pattern = Pattern::new(r"(?:margin-top|(?<![\w-])top)\s*:\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px|translateY\(\s*-?(?:0?\.\d+|[1-9]\d*(?:\.\d+)?)px");
-static CSS_COMMENT: Pattern = Pattern::new(r"/\*[\s\S]*?\*/");
+pub(crate) struct StyleHit {
+    pub offset: usize,
+    pub tell: &'static str,
+}
 
 pub(crate) fn is_in_comment(masked: &MaskedText, range: &Range<usize>) -> bool {
     masked.code[range.clone()].bytes().all(|byte| byte.is_ascii_whitespace())
@@ -46,53 +48,45 @@ fn contains_skeleton(text: &str) -> bool {
     text.as_bytes().windows(8).any(|window| window.eq_ignore_ascii_case(b"skeleton"))
 }
 
+fn color_parts(arguments: &str) -> impl Iterator<Item = &str> {
+    arguments.split([' ', '\t', ',', '/']).filter(|part| !part.is_empty())
+}
+
 fn parse_rgb_channel(token: &str) -> Option<f64> {
     if token.eq_ignore_ascii_case("none") {
         return Some(0.0);
     }
-    if let Some(percent) = token.strip_suffix('%') {
-        return percent.parse::<f64>().ok().map(|value| value * 2.55);
-    }
-    token.parse::<f64>().ok()
+    token.strip_suffix('%').map_or_else(|| token.parse::<f64>().ok(), |percent| percent.parse::<f64>().ok().map(|value| value * 2.55))
 }
 
 fn is_neutral_rgb(arguments: &str) -> bool {
-    let numbers: Vec<f64> = arguments.split([' ', '\t', ',', '/']).filter(|part| !part.is_empty()).filter_map(parse_rgb_channel).collect();
+    let numbers: Vec<f64> = color_parts(arguments).filter_map(parse_rgb_channel).collect();
     numbers.len() >= 3 && (numbers[0] - numbers[1]).abs() < CHANNEL_TOLERANCE && (numbers[1] - numbers[2]).abs() < CHANNEL_TOLERANCE
 }
 
 fn is_neutral_hex(hex: &str) -> bool {
     let bytes = hex.as_bytes();
-    if bytes.len() <= 4 && bytes.len() >= 3 {
-        return bytes[0].eq_ignore_ascii_case(&bytes[1]) && bytes[1].eq_ignore_ascii_case(&bytes[2]);
+    match bytes.len() {
+        3 | 4 => bytes[0].eq_ignore_ascii_case(&bytes[1]) && bytes[1].eq_ignore_ascii_case(&bytes[2]),
+        6.. => bytes[0..2].eq_ignore_ascii_case(&bytes[2..4]) && bytes[2..4].eq_ignore_ascii_case(&bytes[4..6]),
+        _ => true,
     }
-    if bytes.len() >= 6 {
-        return bytes[0..2].eq_ignore_ascii_case(&bytes[2..4]) && bytes[2..4].eq_ignore_ascii_case(&bytes[4..6]);
-    }
-    true
-}
-
-fn is_neutral_hsl(arguments: &str) -> bool {
-    let mut parts = arguments.split([' ', '\t', ',', '/']).filter(|part| !part.is_empty());
-    let _hue = parts.next();
-    parts.next().and_then(parse_css_component).is_some_and(|saturation| saturation.abs() < CHANNEL_TOLERANCE)
 }
 
 fn parse_css_component(token: &str) -> Option<f64> {
-    if token.eq_ignore_ascii_case("none") {
-        return Some(0.0);
-    }
-    token.trim_end_matches('%').parse::<f64>().ok()
+    if token.eq_ignore_ascii_case("none") { Some(0.0) } else { token.trim_end_matches('%').parse::<f64>().ok() }
+}
+
+fn is_neutral_hsl(arguments: &str) -> bool {
+    color_parts(arguments).nth(1).and_then(parse_css_component).is_some_and(|saturation| saturation.abs() < CHANNEL_TOLERANCE)
 }
 
 fn is_neutral_lch(arguments: &str) -> bool {
-    let mut parts = arguments.split([' ', '\t', ',', '/']).filter(|part| !part.is_empty());
-    let _lightness = parts.next();
-    parts.next().and_then(parse_css_component).is_some_and(|chroma| chroma.abs() < f64::EPSILON)
+    color_parts(arguments).nth(1).and_then(parse_css_component).is_some_and(|chroma| chroma.abs() < f64::EPSILON)
 }
 
 fn is_neutral_lab(arguments: &str) -> bool {
-    let numbers: Vec<f64> = arguments.split([' ', '\t', ',', '/']).filter(|part| !part.is_empty()).filter_map(parse_css_component).collect();
+    let numbers: Vec<f64> = color_parts(arguments).filter_map(parse_css_component).collect();
     numbers.len() >= 3 && numbers[1].abs() < f64::EPSILON && numbers[2].abs() < f64::EPSILON
 }
 
@@ -253,33 +247,22 @@ fn off_grid_pixel_offsets(masked: &MaskedText) -> Vec<usize> {
     offsets
 }
 
-fn strip_pattern<'text>(text: Cow<'text, str>, pattern: &Pattern, needle: &str) -> Cow<'text, str> {
-    if !text.contains(needle) {
-        return text;
-    }
-    let mut output = String::with_capacity(text.len());
-    let mut cursor = 0;
-    for range in pattern.ranges_in(&text) {
-        output.push_str(&text[cursor..range.start]);
-        output.push(' ');
-        cursor = range.end;
-    }
-    output.push_str(&text[cursor..]);
-    Cow::Owned(output)
+fn static_subjects(selector: &str) -> impl Iterator<Item = &str> {
+    selector.split(',').filter(|complex| !INTERACTIVE_PSEUDO.matches(complex)).map(|complex| complex.trim().split(|ch: char| ch.is_whitespace() || ">+~".contains(ch)).next_back().unwrap_or(""))
 }
 
-fn selector_subject_names_static_icon(selector: &str) -> bool {
-    let cleaned = strip_pattern(Cow::Borrowed(selector), &CSS_COMMENT, "/*");
-    cleaned.split(',').any(|complex| {
-        if INTERACTIVE_PSEUDO.matches(complex) {
-            return false;
-        }
-        let subject = complex.trim().split(|ch: char| ch.is_whitespace() || ">+~".contains(ch)).next_back().unwrap_or("");
-        subject.split(['.', '#']).filter(|part| !part.is_empty()).any(|part| {
-            let ident = part.split([':', '[']).next().unwrap_or("");
-            ICON_NAME.matches(ident)
-        })
-    })
+fn icon_subject_flags(selector: &str) -> (bool, bool) {
+    let parts = static_subjects(selector)
+        .flat_map(|subject| subject.split(['.', '#']).enumerate())
+        .filter(|(_, part)| !part.is_empty())
+        .map(|(index, part)| (index, part.split([':', '[']).next().unwrap_or("")))
+        .filter(|(_, ident)| ICON_NAME.matches(ident));
+    let (mut has_icon, mut has_non_svg) = (false, false);
+    for (index, ident) in parts {
+        has_icon = true;
+        has_non_svg |= !(index == 0 && ident.eq_ignore_ascii_case("svg"));
+    }
+    (has_icon, has_icon && !has_non_svg)
 }
 
 fn uncommented_offsets(masked: &MaskedText, pattern: &Pattern, body: &str, body_offset: usize) -> Vec<usize> {
@@ -304,18 +287,11 @@ fn is_keyframes_rule(selector: &str) -> bool {
 }
 
 fn selector_extends_parent_subject(selector: &str) -> bool {
-    let cleaned = strip_pattern(Cow::Borrowed(selector), &CSS_COMMENT, "/*");
-    cleaned.split(',').any(|complex| {
-        if INTERACTIVE_PSEUDO.matches(complex) {
-            return false;
-        }
-        let subject = complex.trim().split(|ch: char| ch.is_whitespace() || ">+~".contains(ch)).next_back().unwrap_or("");
-        subject.strip_prefix('&').is_some_and(|after| after.is_empty() || after.starts_with(['.', ':', '[', '#']) || after.starts_with("--"))
-    })
+    static_subjects(selector).any(|subject| subject.strip_prefix('&').is_some_and(|after| after.is_empty() || after.starts_with(['.', ':', '[', '#']) || after.starts_with("--")))
 }
 
-fn css_icon_nudge_offsets(masked: &MaskedText, is_static_icon: bool, is_out_of_flow: bool, own_ranges: &[Range<usize>]) -> Vec<usize> {
-    if !is_static_icon {
+fn css_icon_nudge_offsets(masked: &MaskedText, state: &BlockState, own_ranges: &[Range<usize>]) -> Vec<usize> {
+    if !state.is_static_icon || (state.is_svg_only_icon && state.is_svg_chart_box) {
         return Vec::new();
     }
     let mut offsets = Vec::new();
@@ -326,7 +302,7 @@ fn css_icon_nudge_offsets(masked: &MaskedText, is_static_icon: bool, is_out_of_f
                 .ranges_in(body)
                 .into_iter()
                 .filter(|nudge| !is_in_comment(masked, &(slice.start + nudge.start..slice.start + nudge.end)))
-                .filter(|nudge| !(is_out_of_flow && body[nudge.clone()].starts_with("top")))
+                .filter(|nudge| !(state.is_out_of_flow && body[nudge.clone()].starts_with("top")))
                 .map(|nudge| slice.start + nudge.start),
         );
     }
@@ -336,6 +312,9 @@ fn css_icon_nudge_offsets(masked: &MaskedText, is_static_icon: bool, is_out_of_f
 struct BlockState {
     is_hover: bool,
     is_static_icon: bool,
+    is_svg_only_icon: bool,
+    is_svg_chart_box: bool,
+    inherits_svg_chart_box: bool,
     is_out_of_flow: bool,
     is_skeleton: bool,
     has_infinite: bool,
@@ -346,70 +325,98 @@ struct BlockState {
 
 fn propagate_block_states(blocks: &[super::css_blocks::CssBlock], states: &mut [BlockState]) {
     for index in (0..blocks.len()).rev() {
-        let Some(parent_index) = blocks[index].parent else {
-            continue;
-        };
+        let Some(parent_index) = blocks[index].parent else { continue };
         if !states[index].is_transparent_at_rule || !states[parent_index].has_rule_ancestor {
             continue;
         }
-        if states[index].has_infinite {
-            states[parent_index].has_infinite = true;
-        }
-        if states[index].is_out_of_flow {
-            states[parent_index].is_out_of_flow = true;
-        }
+        states[parent_index].has_infinite |= states[index].has_infinite;
+        states[parent_index].is_out_of_flow |= states[index].is_out_of_flow;
+        states[parent_index].is_svg_chart_box |= states[index].is_svg_chart_box;
     }
     for index in 0..blocks.len() {
-        let Some(parent_index) = blocks[index].parent else {
-            continue;
-        };
-        if (states[index].is_transparent_at_rule || states[index].extends_parent) && states[parent_index].is_out_of_flow {
-            states[index].is_out_of_flow = true;
+        let Some(parent_index) = blocks[index].parent else { continue };
+        if states[index].is_transparent_at_rule || states[index].extends_parent {
+            states[index].is_out_of_flow |= states[parent_index].is_out_of_flow;
+        }
+        if states[index].inherits_svg_chart_box {
+            states[index].is_svg_chart_box |= states[parent_index].is_svg_chart_box;
         }
     }
+}
+
+fn has_uncommented(masked: &MaskedText, own_ranges: &[Range<usize>], pattern: &Pattern) -> bool {
+    own_ranges.iter().any(|slice| pattern.ranges_in(&masked.text[slice.clone()]).into_iter().any(|hit| !is_in_comment(masked, &(slice.start + hit.start..slice.start + hit.end))))
+}
+
+fn is_svg_chart_decl(declaration: &str) -> bool {
+    let Some((property, raw_value)) = declaration.split_once(':') else { return false };
+    let (property, value) = (property.trim(), raw_value.split('!').next().unwrap_or("").trim());
+    (property.eq_ignore_ascii_case("display") && value.split_whitespace().next().is_some_and(|first| first.eq_ignore_ascii_case("block")))
+        || (property.eq_ignore_ascii_case("width") && value == "100%")
+}
+
+fn has_svg_chart_declaration(masked: &MaskedText, decl_ranges: &[Range<usize>]) -> bool {
+    decl_ranges.iter().any(|slice| strip_parenthesized(&masked.code[slice.clone()]).split(';').any(is_svg_chart_decl))
 }
 
 fn build_block_states(masked: &MaskedText, blocks: &[super::css_blocks::CssBlock], own_bodies: &[Vec<Range<usize>>]) -> Vec<BlockState> {
     let mut states: Vec<BlockState> = Vec::with_capacity(blocks.len());
     for (index, block) in blocks.iter().enumerate() {
-        let selector = &masked.text[block.selector.clone()];
-        let is_keyframes = is_keyframes_rule(selector);
-        let is_transparent = is_transparent_at_rule(selector);
-        let extends_parent = !is_keyframes && !is_transparent && selector_extends_parent_subject(selector);
+        let (selector, code_selector) = (&masked.text[block.selector.clone()], &masked.code[block.selector.clone()]);
+        let is_keyframes = is_keyframes_rule(code_selector);
+        let is_transparent = is_transparent_at_rule(code_selector);
+        let extends_parent = !is_keyframes && !is_transparent && selector_extends_parent_subject(code_selector);
         let parent = block.parent.map(|parent_index| &states[parent_index]);
         let own_ranges = &own_bodies[index];
         let decl_ranges = own_declaration_ranges(block);
-        let has_own_out_of_flow = own_ranges.iter().any(|slice| {
-            let body = &masked.text[slice.clone()];
-            OUT_OF_FLOW_POSITION.ranges_in(body).into_iter().any(|pos| !is_in_comment(masked, &(slice.start + pos.start..slice.start + pos.end)))
-        });
+        let has_own_out_of_flow = has_uncommented(masked, own_ranges, &OUT_OF_FLOW_POSITION);
+        let has_own_svg_chart = has_svg_chart_declaration(masked, &decl_ranges);
         let has_own_infinite = own_ranges.iter().any(|slice| INFINITE_WORD.matches(&masked.text[slice.clone()]));
         let has_own_skeleton = contains_skeleton(selector) || decl_ranges.iter().any(|slice| contains_skeleton(&masked.text[slice.clone()]));
-        let is_hover = !is_keyframes && (parent.is_some_and(|outer| outer.is_hover) || HOVER_SELECTOR.matches(selector));
-        let is_static_icon = !is_keyframes
-            && (if is_transparent {
-                parent.is_some_and(|outer| outer.is_static_icon)
-            } else {
-                selector_subject_names_static_icon(selector) || (parent.is_some_and(|outer| outer.is_static_icon) && extends_parent)
-            });
+        let is_hover = !is_keyframes && (parent.is_some_and(|outer| outer.is_hover) || HOVER_SELECTOR.matches(code_selector));
+        let (own_icon, own_svg_only) = icon_subject_flags(code_selector);
+        let inherited_icon = parent.is_some_and(|outer| outer.is_static_icon);
+        let inherited_svg_only = parent.is_some_and(|outer| outer.is_svg_only_icon);
+        let is_static_icon = !is_keyframes && ((is_transparent && inherited_icon) || (!is_transparent && (own_icon || (inherited_icon && extends_parent))));
+        let extends_non_svg_icon = extends_parent && inherited_icon && !inherited_svg_only;
+        let is_svg_only_icon =
+            !is_keyframes && !extends_non_svg_icon && ((is_transparent && inherited_svg_only) || (!is_transparent && (own_svg_only || (!own_icon && inherited_svg_only && extends_parent))));
+        let inherits_svg_chart_box = is_transparent || (extends_parent && !own_icon);
         let is_out_of_flow = has_own_out_of_flow || ((is_transparent || extends_parent) && parent.is_some_and(|outer| outer.is_out_of_flow));
+        let is_svg_chart_box = has_own_svg_chart || (inherits_svg_chart_box && parent.is_some_and(|outer| outer.is_svg_chart_box));
         let is_skeleton = !is_keyframes && (has_own_skeleton || parent.is_some_and(|outer| outer.is_skeleton));
         let has_infinite = has_own_infinite || (is_transparent && parent.is_some_and(|outer| outer.has_infinite));
         let has_rule_ancestor = (!is_transparent && !is_keyframes) || parent.is_some_and(|outer| outer.has_rule_ancestor);
-        states.push(BlockState { is_hover, is_static_icon, is_out_of_flow, is_skeleton, has_infinite, is_transparent_at_rule: is_transparent, extends_parent, has_rule_ancestor });
+        states.push(BlockState {
+            is_hover,
+            is_static_icon,
+            is_svg_only_icon,
+            is_svg_chart_box,
+            inherits_svg_chart_box,
+            is_out_of_flow,
+            is_skeleton,
+            has_infinite,
+            is_transparent_at_rule: is_transparent,
+            extends_parent,
+            has_rule_ancestor,
+        });
     }
     propagate_block_states(blocks, &mut states);
     states
 }
 
-fn css_block_slop_in(masked: &MaskedText) -> Vec<usize> {
+fn push_hits(hits: &mut Vec<StyleHit>, offsets: impl IntoIterator<Item = usize>, tell: &'static str) {
+    hits.extend(offsets.into_iter().map(|offset| StyleHit { offset, tell }));
+}
+
+fn css_block_slop_in(masked: &MaskedText) -> Vec<StyleHit> {
     if !matches!(masked.language, Language::Css | Language::NestedCss) {
         return Vec::new();
     }
     let blocks = css_blocks_in(&masked.code);
     let own_bodies: Vec<Vec<Range<usize>>> = blocks.iter().map(own_body_ranges).collect();
     let states = build_block_states(masked, &blocks, &own_bodies);
-    let mut offsets = Vec::new();
+    let mut hits = Vec::new();
     for (index, state) in states.iter().enumerate() {
         let own_ranges = &own_bodies[index];
         if own_ranges.is_empty() {
@@ -418,38 +425,28 @@ fn css_block_slop_in(masked: &MaskedText) -> Vec<usize> {
         for slice in own_ranges {
             let body = &masked.text[slice.clone()];
             if state.is_hover {
-                offsets.extend(uncommented_offsets(masked, &HOVER_SCALE_DECL, body, slice.start));
+                push_hits(&mut hits, uncommented_offsets(masked, &HOVER_SCALE_DECL, body, slice.start), "hover scale");
             }
             if state.has_infinite && !state.is_skeleton {
-                offsets.extend(uncommented_offsets(masked, &PULSE_ANIMATION_DECL, body, slice.start));
+                push_hits(&mut hits, uncommented_offsets(masked, &PULSE_ANIMATION_DECL, body, slice.start), "looping pulse");
             }
         }
-        offsets.extend(css_icon_nudge_offsets(masked, state.is_static_icon, state.is_out_of_flow, own_ranges));
+        push_hits(&mut hits, css_icon_nudge_offsets(masked, state, own_ranges), "pixel-nudged icon");
     }
-    offsets
+    hits
 }
 
 fn looping_pulse_class_offsets(masked: &MaskedText, skeletons: &SkeletonTags<'_>) -> Vec<usize> {
-    let matches = LOOPING_PULSE_CLASS.ranges_in(masked.text);
-    if matches.is_empty() {
-        return Vec::new();
-    }
-    let mut offsets = Vec::new();
-    for range in matches {
-        if is_in_comment(masked, &range) {
-            continue;
-        }
-        let is_pulse = masked.text[range.clone()].contains("pulse");
-        if is_pulse && skeletons.is_skeleton_pulse(&range) {
-            continue;
-        }
-        let window_start = masked.text.floor_char_boundary(range.start.saturating_sub(256));
-        let window_end = masked.text.ceil_char_boundary((range.end + 256).min(masked.text.len()));
-        if !contains_skeleton(&masked.text[window_start..window_end]) {
-            offsets.push(range.start);
-        }
-    }
-    offsets
+    LOOPING_PULSE_CLASS
+        .ranges_in(masked.text)
+        .into_iter()
+        .filter(|range| {
+            let window_start = masked.text.floor_char_boundary(range.start.saturating_sub(256));
+            let window_end = masked.text.ceil_char_boundary((range.end + 256).min(masked.text.len()));
+            !is_in_comment(masked, range) && !(masked.text[range.clone()].contains("pulse") && skeletons.is_skeleton_pulse(range)) && !contains_skeleton(&masked.text[window_start..window_end])
+        })
+        .map(|range| range.start)
+        .collect()
 }
 
 fn inline_pulse_decl_offsets(masked: &MaskedText, skeletons: &SkeletonTags) -> Vec<usize> {
@@ -468,25 +465,29 @@ fn inline_pulse_decl_offsets(masked: &MaskedText, skeletons: &SkeletonTags) -> V
         .collect()
 }
 
-pub fn style_slop_in(masked: &MaskedText) -> Vec<usize> {
-    let mut offsets = Vec::new();
+fn push_filtered(hits: &mut Vec<StyleHit>, masked: &MaskedText, pattern: &Pattern, tell: &'static str, keep: impl Fn(&Range<usize>) -> bool) {
+    push_hits(hits, pattern.ranges_in(masked.text).into_iter().filter(|range| !is_in_comment(masked, range) && keep(range)).map(|range| range.start), tell);
+}
+
+pub(crate) fn style_slop_hits(masked: &MaskedText) -> Vec<StyleHit> {
+    let mut hits = Vec::new();
     let transition_pattern = if masked.language == Language::TypeScript { &TIMED_TRANSITION_ALL } else { &CSS_TRANSITION_ALL };
-    for pattern in [&TAILWIND_TRANSITION_ALL, transition_pattern, &TAILWIND_COLORED_SHADOW] {
-        offsets.extend(pattern.ranges_in(masked.text).into_iter().filter(|range| !is_in_comment(masked, range)).map(|range| range.start));
+    for (pattern, tell) in [(&TAILWIND_TRANSITION_ALL, "transition-all"), (transition_pattern, "transition-all"), (&TAILWIND_COLORED_SHADOW, "colored glow")] {
+        push_filtered(&mut hits, masked, pattern, tell, |_| true);
     }
-    offsets.extend(HOVER_SCALE_CLASS.ranges_in(masked.text).into_iter().filter(|range| !is_in_comment(masked, range) && is_hover_scale_up(&masked.text[range.clone()])).map(|range| range.start));
+    push_filtered(&mut hits, masked, &HOVER_SCALE_CLASS, "hover scale", |range| is_hover_scale_up(&masked.text[range.clone()]));
     let supports_headers = supports_header_ranges(masked);
-    offsets.extend(GRADIENT_TEXT.ranges_in(masked.text).into_iter().filter(|range| !is_in_comment(masked, range) && !ranges_contain_offset(&supports_headers, range.start)).map(|range| range.start));
+    push_filtered(&mut hits, masked, &GRADIENT_TEXT, "gradient text", |range| !ranges_contain_offset(&supports_headers, range.start));
     let font_faces = font_face_ranges(masked);
-    offsets.extend(HEAVY_WEIGHT.ranges_in(masked.text).into_iter().filter(|range| !is_in_comment(masked, range) && !ranges_contain_offset(&font_faces, range.start)).map(|range| range.start));
+    push_filtered(&mut hits, masked, &HEAVY_WEIGHT, "heavy font weight", |range| !ranges_contain_offset(&font_faces, range.start));
     let has_pulse_text = masked.text.contains("pulse") || masked.text.contains("PULSE") || masked.text.contains("ping") || masked.text.contains("bounce");
     let skeletons = if has_pulse_text && !matches!(masked.language, Language::Css | Language::NestedCss | Language::TypeScript) { SkeletonTags::of(masked.text) } else { SkeletonTags::empty() };
-    offsets.extend(looping_pulse_class_offsets(masked, &skeletons));
-    offsets.extend(inline_pulse_decl_offsets(masked, &skeletons));
-    offsets.extend(colored_glow_offsets(masked));
-    offsets.extend(off_grid_pixel_offsets(masked));
-    offsets.extend(css_block_slop_in(masked));
-    offsets.sort_unstable();
-    offsets.dedup();
-    offsets
+    push_hits(&mut hits, looping_pulse_class_offsets(masked, &skeletons), "looping pulse");
+    push_hits(&mut hits, inline_pulse_decl_offsets(masked, &skeletons), "looping pulse");
+    push_hits(&mut hits, colored_glow_offsets(masked), "colored glow");
+    push_hits(&mut hits, off_grid_pixel_offsets(masked), "off-grid pixel spacing");
+    hits.extend(css_block_slop_in(masked));
+    hits.sort_unstable_by_key(|hit| (hit.offset, hit.tell));
+    hits.dedup_by_key(|hit| hit.offset);
+    hits
 }

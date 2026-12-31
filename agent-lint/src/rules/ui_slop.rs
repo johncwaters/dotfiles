@@ -7,11 +7,24 @@ pub(crate) use font_sizes::is_token_stylesheet_path;
 
 use crate::file_kind::FileKind;
 use crate::language::Language::{Astro, Css, Markup, Mdx, NestedCss, Php, Tsx, TypeScript};
-use crate::rule::{Check, Counted, Counting, Passing, Rewrite, Rule, Stage};
+use crate::rule::{Check, Counted, Counting, Passing, Report, Rewrite, Rule, Stage};
+use crate::source::masked::MaskedText;
+use crate::text::Lines;
 
 const STYLE_LANGUAGES: &[crate::language::Language] = &[Css, NestedCss, TypeScript, Tsx, Markup, Astro, Mdx, Php];
 const MARKUP_LANGUAGES: &[crate::language::Language] = &[Css, NestedCss, TypeScript, Tsx, Markup, Astro, Mdx, Php];
 const FONT_SIZE_LANGUAGES: &[crate::language::Language] = &[Css, NestedCss, Tsx, Markup, Astro, Mdx];
+
+fn style_slop_reports(masked: &MaskedText) -> Vec<Report> {
+    let hits = css::style_slop_hits(masked);
+    if hits.is_empty() {
+        return Vec::new();
+    }
+    let lines = Lines::of(masked.text);
+    let mut keyed: Vec<(usize, &'static str)> = hits.into_iter().map(|hit| (lines.number_of(hit.offset), hit.tell)).collect();
+    keyed.sort_unstable();
+    keyed.chunk_by(|earlier, later| earlier == later).map(|chunk| Report { count: chunk.len(), shown: format!("{}: {}", chunk[0].1, lines.trimmed(chunk[0].0)) }).collect()
+}
 
 pub const UI_SLOP_STYLES: Rule = Rule {
     id: "ui-slop-styles",
@@ -21,7 +34,7 @@ pub const UI_SLOP_STYLES: Rule = Rule {
     counted: Counted { one: "UI template style tell", many: "UI template style tells" },
     why: "AI-template style tells (transition-all, hover scale, pulsing dots, gradient text, heavy weights, colored glows, off-grid pixel spacing, and pixel-nudged icons) make interfaces look generic and jittery",
     instead: "transition specific properties, drop hover scaling and colored glows, reserve pulse animations for skeleton loaders, use 4px grid spacing, and align icons with align-items: start and calc((1lh - size) / 2)",
-    checks: &[Check::Text { languages: STYLE_LANGUAGES, offsets: css::style_slop_in }],
+    checks: &[Check::TextReports { languages: STYLE_LANGUAGES, reports: style_slop_reports }],
     rewrites: &[
         Rewrite { languages: &[Css, NestedCss], refused: ".card { transition: all 200ms ease; }", write: ".card { transition: border-color 200ms ease; }" },
         Rewrite {
@@ -44,6 +57,7 @@ pub const UI_SLOP_STYLES: Rule = Rule {
         Passing { languages: &[Tsx, Markup, Astro], code: "<div className=\"p-[12px] p-[2px] font-semibold tracking-wider uppercase\">Label</div>" },
         Passing { languages: &[Css], code: ".badge-icon { position: absolute; top: 4px; }" },
         Passing { languages: &[Css], code: "@font-face { font-family: Brand; font-weight: 800; }" },
+        Passing { languages: &[Css], code: ".chart svg { display: block; width: 100%; margin-top: 8px; }" },
     ],
 };
 
