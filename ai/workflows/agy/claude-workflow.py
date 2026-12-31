@@ -4,6 +4,8 @@ import os
 
 HOST_PATH = os.path.expanduser("~/.claude/workflows/agy/host.mjs")
 HOST_LINE_LIMIT_BYTES = 64 * 1024 * 1024
+LANE_TIMEOUT_SECONDS = 15 * 60
+_WORKFLOW_GLOBALS = globals()
 AGY_MODEL_BY_CLAUDE_TIER = {
     "haiku": "flash_lite",
     "sonnet": "flash",
@@ -31,18 +33,34 @@ async def send_to_host(host, message):
     await host.stdin.drain()
 
 
+async def run_lane_with_timeout(request: dict[str, object], lane_type: str, lane_model: str) -> object:
+    run_agent = _WORKFLOW_GLOBALS["agent"]
+    run_with_budget = _WORKFLOW_GLOBALS.get("with_budget")
+    schema = request.get("schema") or {"type": "string"}
+    if run_with_budget is not None:
+        return await run_with_budget(
+            lambda: run_agent(request["prompt"], schema=schema, type_name=lane_type, model=lane_model),
+            max_seconds=LANE_TIMEOUT_SECONDS,
+        )
+    return await asyncio.wait_for(
+        run_agent(request["prompt"], schema=schema, type_name=lane_type, model=lane_model),
+        timeout=LANE_TIMEOUT_SECONDS,
+    )
+
+
 async def answer_agent_request(host, request):
     lane_type = request.get("agentType") or "self"
     lane_model = resolve_lane_model(request.get("model"))
+    write_log = _WORKFLOW_GLOBALS["log"]
     try:
-        lane_result = await agent(
-            request["prompt"],
-            schema=request.get("schema") or {"type": "string"},
-            type_name=lane_type,
-            model=lane_model,
-        )
+        budget_exceeded_error = _WORKFLOW_GLOBALS.get("BudgetExceeded") or asyncio.TimeoutError
+        lane_result = await run_lane_with_timeout(request, lane_type, lane_model)
+    except (budget_exceeded_error, asyncio.TimeoutError):
+        write_log(f"{lane_type} agent timed out after {LANE_TIMEOUT_SECONDS}s")
+        await send_to_host(host, {"id": request["id"], "ok": False})
+        return
     except Exception as lane_failure:
-        log(f"{lane_type} agent failed: {lane_failure}")
+        write_log(f"{lane_type} agent failed: {lane_failure}")
         await send_to_host(host, {"id": request["id"], "ok": False})
         return
     await send_to_host(host, {"id": request["id"], "ok": True, "value": lane_result})

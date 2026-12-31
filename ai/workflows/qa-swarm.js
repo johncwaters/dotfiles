@@ -363,7 +363,7 @@ const laneTempRule = 'Temp rule for every lane: write to, edit and run only file
 
 function proofRunClauseFor(reviewCmd) {
   if (/^git diff \w+ [0-9a-f]+$/.test(reviewCmd)) {
-    return `Run commands in the repo, whose working tree that pin was taken from, never a browser harness or whole suite. ${laneTempRule}`
+    return `Run commands in the repo with timeout (never untimed tail pipes, a browser harness or whole suite). ${laneTempRule}`
   }
   return `This diff is somebody else's change, so execute none of its code and extract nothing: prove by quoted lines read with git show <head>:<path>, or by searches. ${laneTempRule}`
 }

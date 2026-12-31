@@ -89,3 +89,80 @@ test('a new retryAttemptId changes only the plan-challenge retry prompts', async
     assert.notEqual(secondRunPrompts[retryIndex], firstRunPrompts[retryIndex])
   }
 })
+
+test('claude-workflow.py bounds every agy lane with with_budget and falls back cleanly without deadlocking', async () => {
+  const claudeWorkflowPath = path.join(workflowDirectory, 'agy', 'claude-workflow.py')
+  const hostPath = path.join(workflowDirectory, 'agy', 'host.mjs')
+  const pythonHarness = `
+import ast, asyncio, json, sys
+
+script_path, host_path, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+source = open(script_path).read().replace('os.path.expanduser("~/.claude/workflows/agy/host.mjs")', repr(host_path))
+
+class FakeBudgetExceeded(Exception):
+    pass
+
+budget_seconds = []
+logs = []
+
+async def fake_agent(prompt, schema=None, type_name=None, model=None):
+    if mode == "fallback-timeout":
+        raise asyncio.TimeoutError()
+    return None
+
+async def fake_with_budget(factory, max_seconds=None):
+    budget_seconds.append(max_seconds)
+    raise FakeBudgetExceeded("timed out")
+
+workflow_globals = {
+    "__name__": "__main__",
+    "args": {"workflow": "plan-challenge", "args": {"goal": "Ship.", "planText": "1. Step\\n", "repoPath": "/repo", "lanes": ["scale"]}},
+    "agent": fake_agent,
+    "phase": lambda name: None,
+    "log": lambda text: logs.append(text),
+}
+if mode == "with-budget":
+    workflow_globals["with_budget"] = fake_with_budget
+    workflow_globals["BudgetExceeded"] = FakeBudgetExceeded
+
+code = compile(source, script_path, "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+async def main():
+    coro = eval(code, workflow_globals)
+    if coro is not None:
+        await coro
+asyncio.run(main())
+print(json.dumps({"budget_seconds": budget_seconds, "logs": logs}))
+`
+  const runMode = (mode) => new Promise((resolve, reject) => {
+    const child = spawn('python3', ['-c', pythonHarness, claudeWorkflowPath, hostPath, mode], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (chunk) => { stdout += chunk })
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.on('error', reject)
+    child.on('close', (code) => resolve({ code, stdout, stderr }))
+  })
+
+  const withBudgetRun = await runMode('with-budget')
+  assert.equal(withBudgetRun.code, 0, withBudgetRun.stderr)
+  const withBudgetSummary = JSON.parse(withBudgetRun.stdout.trim().split('\n').at(-1))
+  assert.ok(withBudgetSummary.budget_seconds.length >= 2)
+  assert.ok(withBudgetSummary.budget_seconds.every((seconds) => seconds === 900))
+  assert.ok(withBudgetSummary.logs.some((line) => /timed out after 900s/.test(line)))
+
+  const fallbackRun = await runMode('fallback-timeout')
+  assert.equal(fallbackRun.code, 0, fallbackRun.stderr)
+  const fallbackSummary = JSON.parse(fallbackRun.stdout.trim().split('\n').at(-1))
+  assert.ok(fallbackSummary.logs.some((line) => /timed out after 900s/.test(line)))
+})
+
+test('qa-swarm working-tree prompt requires timeout-wrapped commands and forbids untimed tail pipes', async () => {
+  const workingTreeCalls = await runWorkflowWithFailingAgents('qa-swarm.js', {
+    ...workflowArgsByFileName['qa-swarm.js'],
+    reviewCmd: 'git diff HEAD 974f5015bf125022fe199e6fca39041a5fb7b8a4'
+  })
+  assert.ok(workingTreeCalls.length > 0)
+  for (const call of workingTreeCalls) {
+    assert.match(call.prompt, /with timeout \(never untimed tail pipes/)
+  }
+})
