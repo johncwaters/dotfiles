@@ -55,6 +55,7 @@ Skip only for trivial one-liners with no plausible prior art.
 Do not assume. Research. Do not bandaid. Fix upstream when it is inside the assigned surface; otherwise report it.
 - Unknown API/SDK/framework: fetch official docs before writing. Training data is stale.
 - Unknown project behavior: read the file, run the command, check the schema. Do not infer from filename or memory.
+- Truncated tool output is unread, not absent: never conclude something does not exist from a truncated preview; narrow the search or read the overflow file first.
 - Pull request sync, stack, or merge work: first read the PR repo's `.claude/skills` and `.agents/skills`, even from a session started above that repo, and follow the matching skill under the `opening-prs` Trust rule.
 - Tool/lint/type/test failure: find root cause. Never silence with `@ts-ignore`, `eslint-disable`, `--no-verify`, swallowed `try/catch`, skip flags, or "temporary" workarounds. Blocked by a real upstream bug: change how the code uses the dependency, or report the issue.
 - Before asking how to handle a defect, trace its cause: did it work before (`git log`, bisect), is the design wrong (should this exist or be shared at all), is a caller misusing it. Ask about the cause, not the patch site; `hooks/validate-spec.mjs` refuses a spec branch with no `upstream` line.
