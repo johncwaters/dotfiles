@@ -49,6 +49,7 @@ const GH_PROSELESS_ACTIONS_BY_COMMAND = new Map([
 ]);
 const GH_PROSELESS_COMMANDS = new Set(["auth", "browse", "config", "extension", "help", "run", "search", "stack", "workflow", "--version", "--help"]);
 const GH_PR_CREATE_ACTIONS = new Set(["create", "new"]);
+const GH_PROSELESS_REPO_CREATE_FLAGS = new Set(["--private", "--public", "--internal", "--push", "--clone", "-c", "--disable-issues", "--disable-wiki", "--add-readme", "--include-all-branches", "--confirm", "-y", "--source", "-s", "--remote", "-r", "--gitignore", "-g", "--license", "-l", "--template", "-p", "--team", "-t", "-R", "--repo", "--hostname"]);
 const GH_PULLS_COLLECTION_PATH = /^\/?repos\/[^/\s]+\/[^/\s]+\/pulls\/?$/;
 const GH_API_WRITE_FLAG = /^(?:-[fF]|--field|--raw-field|--input)/;
 const GH_API_METHOD_FLAG = /^(?:-X|--method)(?:=?(.*))$/;
@@ -567,34 +568,28 @@ function ghApiMethodOf(words) {
   return (attachedMethod || words[methodFlagIndex + 1] || "").replace(/['"]/g, "").toUpperCase();
 }
 
+function isProselessRepoCreate(argumentText) {
+  return (argumentText.match(QUOTE_AWARE_WORD) ?? []).every((token) => /^[\w.:/@+=-]+$/.test(token) && (!token.startsWith("-") || GH_PROSELESS_REPO_CREATE_FLAGS.has(token.split("=")[0])));
+}
 function ghCallMayPostProse(argumentText) {
   const words = ghCallWords(argumentText);
   const positionalWords = [];
   for (let index = 0; index < words.length; index += 1) {
-    if (GH_GLOBAL_OPTION_TAKING_VALUE.test(words[index]) && positionalWords.length === 0) {
-      index += 1;
-      continue;
-    }
+    if (GH_GLOBAL_OPTION_TAKING_VALUE.test(words[index]) && positionalWords.length === 0) { index += 1; continue; }
     if (words[index].startsWith("-") && positionalWords.length === 0 && !GH_PROSELESS_COMMANDS.has(words[index])) continue;
     positionalWords.push(words[index]);
   }
   const [command = "", action = ""] = positionalWords;
   if (command === "" || GH_PROSELESS_COMMANDS.has(command)) return false;
+  if (command === "repo" && GH_PR_CREATE_ACTIONS.has(action)) return !isProselessRepoCreate(argumentText);
   if (command === "api") return ghApiMethodOf(words) !== "GET";
   return !GH_PROSELESS_ACTIONS_BY_COMMAND.get(command)?.has(action);
 }
-
-function ghCallWords(argumentText) {
-  return (argumentText.match(QUOTE_AWARE_WORD) ?? []).map((word) => word.replace(/^['"]|['"]$/g, ""));
-}
-
+function ghCallWords(argumentText) { return (argumentText.match(QUOTE_AWARE_WORD) ?? []).map((word) => word.replace(/^['"]|['"]$/g, "")); }
 function ghPositionalWords(words) {
   const positionalWords = [];
   for (let index = 0; index < words.length; index += 1) {
-    if (GH_GLOBAL_OPTION_TAKING_VALUE.test(words[index]) && positionalWords.length === 0) {
-      index += 1;
-      continue;
-    }
+    if (GH_GLOBAL_OPTION_TAKING_VALUE.test(words[index]) && positionalWords.length === 0) { index += 1; continue; }
     if (words[index].startsWith("-")) continue;
     positionalWords.push(words[index]);
   }
