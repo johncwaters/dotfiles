@@ -14,6 +14,7 @@ fi
 claudeHome="$HOME/.claude"
 codexHome="$HOME/.codex"
 agyHome="$HOME/.gemini"
+piHome="$HOME/.pi/agent"
 codexSkillsHome="$HOME/.agents"
 agySkillsHome="$agyHome/config"
 claudeSkillsDirectory="$claudeHome/skills"
@@ -341,7 +342,6 @@ convergeProfileEntryDirectory skills "Codex skill" "$codexSkillsHome"
 convergeProfileEntryDirectory skills "agy skill" "$agySkillsHome"
 installProfileSkillDependencies
 
-# Codex and agy read one global AGENTS.md with no imports, so the profile rules are rendered into it.
 renderProfileAgents() {
   local label="$1"
   local toolHome="$2"
@@ -369,6 +369,7 @@ renderProfileAgents() {
 
 renderProfileAgents "Codex AGENTS.md" "$codexHome" "$dotfilesRepo/ai/codex-tools.md"
 renderProfileAgents "agy AGENTS.md" "$agyHome" "$dotfilesRepo/ai/agy-tools.md"
+renderProfileAgents "pi AGENTS.md" "$piHome" "$dotfilesRepo/ai/pi-tools.md"
 
 retireKimi() {
   local kimiAgentsPath="$HOME/.kimi-code/AGENTS.md"
@@ -395,67 +396,7 @@ mcpPlanNeedsClaude() {
 }
 
 planMcpConvergence() {
-  node - "$profileMcpServersSource" "$@" 2>/dev/null <<'NODE'
-const fs = require('node:fs');
-const { isDeepStrictEqual } = require('node:util');
-const [declarationPath, runtimePath, managedNames, runtimeShape] = process.argv.slice(2);
-const declaredServers = fs.existsSync(declarationPath)
-  ? JSON.parse(fs.readFileSync(declarationPath, 'utf8')) : {};
-if (!declaredServers || typeof declaredServers !== 'object' || Array.isArray(declaredServers)) process.exit(1);
-let currentServers = {};
-try {
-  currentServers = JSON.parse(fs.readFileSync(runtimePath, 'utf8'))?.mcpServers ?? {};
-} catch {}
-if (!currentServers || typeof currentServers !== 'object' || Array.isArray(currentServers)) currentServers = {};
-const managedNameSet = new Set(managedNames.split('\n').filter(Boolean));
-const serverNames = new Set([...managedNameSet, ...Object.keys(declaredServers)]);
-// Shape `agy mcp add` writes; agy speaks only stdio and http, and owns `disabled` through `agy mcp enable|disable`.
-function agyServerConfig({ type, url, ...serverConfig }, currentConfig) {
-  if (type === 'sse') return undefined;
-  const transportConfig = url === undefined ? serverConfig : { serverUrl: url, ...serverConfig };
-  if (currentConfig === undefined) return { ...transportConfig, disabled: false };
-  const hasDisabledToggle = Boolean(currentConfig) && typeof currentConfig === 'object' && Object.hasOwn(currentConfig, 'disabled');
-  return hasDisabledToggle ? { ...transportConfig, disabled: currentConfig.disabled } : transportConfig;
-}
-const CODEX_TRANSPORT_KEYS = new Set(['url', 'http_headers', 'env_http_headers', 'bearer_token_env_var', 'command', 'args', 'env', 'cwd']);
-function codexServerConfig({ type, headers, ...serverConfig }, currentConfig) {
-  if (type === 'sse') return undefined;
-  if (Object.values(headers ?? {}).some(headerValue => String(headerValue).includes('${'))) return undefined;
-  const transportConfig = headers === undefined ? serverConfig : { ...serverConfig, http_headers: headers };
-  const isCurrentConfigObject = Boolean(currentConfig) && typeof currentConfig === 'object' && !Array.isArray(currentConfig);
-  const carbonUnitSettings = isCurrentConfigObject
-    ? Object.fromEntries(Object.entries(currentConfig).filter(([key]) => !CODEX_TRANSPORT_KEYS.has(key))) : {};
-  return { ...transportConfig, ...carbonUnitSettings };
-}
-const runtimeServerConfigByShape = { agy: agyServerConfig, codex: codexServerConfig };
-const plan = [];
-for (const serverName of serverNames) {
-  if (!serverName || /[\t\r\n]/.test(serverName)) process.exit(1);
-  const isDeclared = Object.hasOwn(declaredServers, serverName);
-  const isPresent = Object.hasOwn(currentServers, serverName);
-  if (!isDeclared) {
-    plan.push([serverName, isPresent ? 'remove' : 'forget', '']);
-    continue;
-  }
-  const declaredConfig = declaredServers[serverName];
-  if (!declaredConfig || typeof declaredConfig !== 'object' || Array.isArray(declaredConfig)) process.exit(1);
-  const toRuntimeConfig = runtimeServerConfigByShape[runtimeShape] ?? (config => config);
-  const serverConfig = toRuntimeConfig(declaredConfig, isPresent ? currentServers[serverName] : undefined);
-  if (serverConfig === undefined) {
-    if (isPresent && managedNameSet.has(serverName)) plan.push([serverName, 'remove', '']);
-    plan.push([serverName, 'unsupported', '']);
-    continue;
-  }
-  const matchesDeclaration = isPresent && isDeepStrictEqual(currentServers[serverName], serverConfig);
-  if (isPresent && !matchesDeclaration && !managedNameSet.has(serverName)) {
-    plan.push([serverName, 'blocked', '']);
-    continue;
-  }
-  const serverAction = isPresent ? (matchesDeclaration ? 'keep' : 'replace') : 'add';
-  plan.push([serverName, serverAction, JSON.stringify(serverConfig)]);
-}
-process.stdout.write(plan.map(entry => entry.join('\t')).join('\n'));
-NODE
+  node "$dotfilesRepo/ai/plan-mcp-convergence.mjs" "$profileMcpServersSource" "$@" 2> /dev/null
 }
 
 addRuntimeMcpServer() {
@@ -658,6 +599,25 @@ renderAgentHooks() {
   commitStagedFile "$label" "$stagedPath" "$hooksPath" "rendered"
 }
 
+piSettingsHoldEveryDefault() {
+  node -e 'const [base, saved] = process.argv.slice(1).map((filePath) => JSON.parse(require("node:fs").readFileSync(filePath, "utf8"))); process.exit(Object.keys(base).every((key) => Object.hasOwn(saved, key)) ? 0 : 1)' \
+    "$dotfilesRepo/ai/pi/settings.base.json" "$1" 2> /dev/null
+}
+
+fillMissingPiSettings() {
+  local piSettingsPath="$piHome/settings.json"
+  local savedSettingsPath=""
+  if [[ -s "$piSettingsPath" ]]; then
+    savedSettingsPath="$piSettingsPath"
+  fi
+  if [[ -n "$savedSettingsPath" ]] && piSettingsHoldEveryDefault "$savedSettingsPath"; then
+    notePresent "pi settings.json" "holds every default"
+    return 0
+  fi
+  renderJsonTemplate "pi settings.json" "$dotfilesRepo/script/lib/merge-json.mjs" \
+    "$dotfilesRepo/ai/pi/settings.base.json" "$savedSettingsPath" "$piSettingsPath"
+}
+
 renderCodexHooks() {
   local basePath="$dotfilesRepo/ai/codex-hooks.base.json"
   local declarationPath="$basePath"
@@ -829,6 +789,7 @@ renderJsonTemplate "settings.json" \
 renderCodexHooks
 renderAgyHooks
 renderAgySettings
+fillMissingPiSettings
 convergeBubblewrapUserNamespaces
 repairSyntaxEngine
 convergeMcpServers claude "MCP servers" ai-managed-mcp-servers
@@ -836,6 +797,7 @@ if command -v codex > /dev/null 2>&1; then
   convergeMcpServers codex "Codex MCP servers" ai-managed-codex-mcp-servers
 fi
 convergeFileMcpServers "agy MCP servers" "$agySkillsHome/mcp_config.json" ai-managed-agy-mcp-servers agy
+convergeFileMcpServers "pi MCP servers" "$piHome/mcp.json" ai-managed-pi-mcp-servers pi
 
 upgradeEnabledClaudePlugins() {
   [[ -n "${DOTFILES_UPGRADE:-}" ]] || return 0

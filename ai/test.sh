@@ -498,9 +498,9 @@ runTopicInstall "$stagedTopicDir" work > /dev/null
 check "work profile links its own AGENTS.md through the alias" \
   bash -c '[[ -L "$1" && "$(readlink -- "$1")" == "$2" ]]' _ \
   "$profileAgentsPath" "$sandbox/.dotfiles/profiles/work/AGENTS.md"
-for toolName in codex agy; do
-  toolHome="$sandbox/.codex"
-  [[ "$toolName" == agy ]] && toolHome="$sandbox/.gemini"
+declare -A toolHomes=([codex]="$sandbox/.codex" [agy]="$sandbox/.gemini" [pi]="$sandbox/.pi/agent")
+for toolName in "${!toolHomes[@]}"; do
+  toolHome="${toolHomes[$toolName]}"
   check "work $toolName AGENTS.md is a rendered plain file" \
     bash -c '[[ -f "$1" && ! -L "$1" ]]' _ "$toolHome/AGENTS.md"
   check "work $toolName AGENTS.md carries the shared rules, the work rules, then its tool map" \
@@ -510,9 +510,8 @@ done
 runTopicInstall "$stagedTopicDir" personal > /dev/null
 check "personal profile removes the work AGENTS.profile.md link" \
   bash -c '[[ ! -e "$1" && ! -L "$1" ]]' _ "$profileAgentsPath"
-for toolName in codex agy; do
-  toolHome="$sandbox/.codex"
-  [[ "$toolName" == agy ]] && toolHome="$sandbox/.gemini"
+for toolName in "${!toolHomes[@]}"; do
+  toolHome="${toolHomes[$toolName]}"
   check "personal $toolName AGENTS.md holds only the shared rules and its tool map" \
     bash -c 'diff -q "$1" <(cat "$2"; printf "\n"; cat "$3") > /dev/null' _ \
     "$toolHome/AGENTS.md" "$stagedRepo/ai/AGENTS.md" "$stagedRepo/ai/$toolName-tools.md"
@@ -572,6 +571,7 @@ emptyAgyConfigOutput="$(runTopicInstall "$stagedTopicDir" personal)" || true
 check "an empty agy mcp_config.json converges as an empty object instead of warning" \
   bash -c '! grep -qF "could not read mcp_config.json" <<< "$1" && node -e "process.exit(require(process.argv[1]).mcpServers ? 0 : 1)" "$2"' _ "$emptyAgyConfigOutput" "$sandbox/.gemini/config/mcp_config.json"
 rm -f "$sandbox/.gemini/config/mcp_config.json"
+source "$repoRoot/ai/test/pi.sh"
 check "a converge retires an unedited Kimi AGENTS.md render, its sidecar and its MCP state" \
   bash -c '[[ ! -e "$1/AGENTS.md" && ! -e "$1/AGENTS.md.pre-dotfiles.rendered" && ! -e "$2" ]]' _ "$sandbox/.kimi-code" "$XDG_STATE_HOME/dotfiles/ai-managed-kimi-mcp-servers"
 lockedSkillCount="$(find "$stagedTopicDir/skills" "$stagedRepo/profiles/work/skills" -mindepth 2 -maxdepth 2 -name package-lock.json | wc -l)"
