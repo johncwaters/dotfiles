@@ -4,6 +4,7 @@ import {
   BrowserCodeFailed,
   changedPathsOutside,
   EMPTY_FINDINGS,
+  isRepositoryWithoutCommits,
   isStampGate,
   parseReviewFile,
   parseStampFindings,
@@ -133,7 +134,8 @@ function writeStampOrExit(git: Git, gate: StampGate, paths: string[], findings: 
       process.exit(UI_EVIDENCE_MISSING_EXIT_CODE);
     }
     if (error instanceof GrowthFound) {
-      process.stderr.write(`GROWTH_FOUND: remove each added violation, then stamp again; a comment the operator wrote passes once the operator commits it\n${error.reasons.join("\n\n")}\n`);
+      const importHint = isRepositoryWithoutCommits(git) ? "; for an initial import of existing files into a new repo, stamp with --gate initial-import" : "";
+      process.stderr.write(`GROWTH_FOUND: remove each added violation, then stamp again; a comment the operator wrote passes once the operator commits it${importHint}\n${error.reasons.join("\n\n")}\n`);
       process.exit(GROWTH_FOUND_EXIT_CODE);
     }
     if (!(error instanceof BrowserCodeFailed)) throw error;

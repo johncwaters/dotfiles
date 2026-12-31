@@ -12,7 +12,7 @@ const MAX_BROWSER_CODE_NOTES = 20;
 export const REVIEW_GATES = ["gating-reviews"] as const;
 const LEDGER_REVIEW_GATES: readonly string[] = [...REVIEW_GATES, "converging-reviews"];
 
-export const STAMP_GATES = [...REVIEW_GATES, "releasing", "coherence-journal"] as const;
+export const STAMP_GATES = [...REVIEW_GATES, "releasing", "coherence-journal", "initial-import"] as const;
 
 export type StampGate = (typeof STAMP_GATES)[number];
 
@@ -405,20 +405,18 @@ export function recordReviewedCommit(git: Git, commit: string, stamp: StampRow):
   fs.appendFileSync(ledgerFile, `${JSON.stringify(row)}\n`);
 }
 
+export const isRepositoryWithoutCommits = (git: Git): boolean => git.isHeadUnborn() && git.run(["rev-list", "--all", "--max-count=1"]).stdout.trim() === "";
 export function writeStamp(git: Git, gate: StampGate, paths: string[], findings: StampFindings, uiEvidence: UiEvidence = { kind: "none" }, reviewRecord?: ReviewRecord): StampRow {
+  if (gate === "initial-import" && !isRepositoryWithoutCommits(git)) throw new Error("--gate initial-import is only valid on a repository with no commits yet");
   const tree = pinScopedTree(git, paths);
-  if (tree === null) {
-    throw new Error(`could not pin the tree over ${paths.join(", ")}`);
-  }
+  if (tree === null) throw new Error(`could not pin the tree over ${paths.join(", ")}`);
   const { recordedEvidence, waiverFindings } = isReviewGate(gate) ? uiEvidenceOutcome(git, paths, uiEvidence) : { waiverFindings: [] };
   if (isReviewGate(gate)) refuseUnresolvedPaths(git, paths);
   const lintNotes = isReviewGate(gate) ? refuseGrowth(git, tree) : [];
   let resolvedOwnership: Ownership | undefined;
   const ownership = () => (resolvedOwnership ??= resolveOwnership(git));
   const { failureLines, liveNotes } = isReviewGate(gate) ? browserCodeAudit(git, ownership) : { failureLines: [], liveNotes: [] };
-  if (failureLines.length > 0 && blocksBrowserCodeFailures(ownership())) {
-    throw new BrowserCodeFailed(failureLines);
-  }
+  if (failureLines.length > 0 && blocksBrowserCodeFailures(ownership())) throw new BrowserCodeFailed(failureLines);
   const preexistingFailures = [...findings.preexistingFailures, ...browserCodeNotes([...failureLines, ...liveNotes]), ...lintNotes];
   const prefix = git.run(["rev-parse", "--show-prefix"]).stdout.trim();
   const unverifiedFindings = [...findings.unverifiedFindings, ...waiverFindings];

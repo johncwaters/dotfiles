@@ -1300,3 +1300,45 @@ test("a conflict resolved by hand yields only what differs from git's replay of 
     cleanup(repo);
   }
 });
+
+test("initial-import stamps and lands an unborn repo with existing violations and UI files, then refuses once commits exist", () => {
+  const repo = makeRepo("feature");
+  const stampWithGate = (gate: string, paths: string[]) =>
+    spawnSync("node", [path.join(SKILL_DIR, "stamp.ts"), "write", "--gate", gate, "--paths", ...paths], {
+      cwd: repo,
+      encoding: "utf8",
+      env: { ...process.env, REVIEW_GATES_DIR: reviewGatesDirectory(repo) },
+    });
+  try {
+    writeFile(repo, "app.js", "// existing comment\nexport function run(ready) { if (ready) { return 1; } else { return 0; } }\n");
+    writeFile(repo, "index.html", "<!doctype html><h1>Standing Orders</h1>\n");
+
+    const reviewStamp = stampWithGate("gating-reviews", ["app.js"]);
+    assert.equal(reviewStamp.status, 32);
+    assert.match(reviewStamp.stderr, /GROWTH_FOUND/);
+    assert.match(reviewStamp.stderr, /--gate initial-import/);
+
+    const importStamp = stampWithGate("initial-import", ["."]);
+    assert.equal(importStamp.status, 0, importStamp.stderr);
+    const landed = landUnstamped(repo, ["--no-push"], VALID_MESSAGE);
+    assert.equal(landed.code, 0, landed.stderr);
+    assert.equal(landed.result.outcome, "COMMITTED");
+    assert.equal(gitOutput(repo, ["rev-list", "--count", "HEAD"]), "1");
+
+    writeFile(repo, "app.js", "export function run() { return 2; }\n");
+    const afterRootCommit = stampWithGate("initial-import", ["app.js"]);
+    assert.notEqual(afterRootCommit.status, 0);
+    assert.match(afterRootCommit.stderr, /only valid on a repository with no commits yet/);
+
+    runGit(repo, ["checkout", "-q", "--orphan", "orphan-bypass"]);
+    writeFile(repo, "orphan.js", "// comment\nexport function run(ready) { if (ready) { return 1; } else { return 0; } }\n");
+    const orphanImport = stampWithGate("initial-import", ["orphan.js"]);
+    assert.notEqual(orphanImport.status, 0);
+    assert.match(orphanImport.stderr, /only valid on a repository with no commits yet/);
+    const orphanReview = stampWithGate("gating-reviews", ["orphan.js"]);
+    assert.equal(orphanReview.status, 32);
+    assert.equal(orphanReview.stderr.includes("--gate initial-import"), false);
+  } finally {
+    cleanup(repo);
+  }
+});
