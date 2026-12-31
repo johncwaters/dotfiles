@@ -1342,3 +1342,17 @@ test("initial-import stamps and lands an unborn repo with existing violations an
     cleanup(repo);
   }
 });
+
+test("outgoingCommitLines scans a 150000-line initial commit without overflowing the call stack", () => {
+  const repo = makeRepo("feature");
+  try {
+    writeFile(repo, "large.txt", "line\n".repeat(150000));
+    runGit(repo, ["add", "large.txt"]);
+    runGit(repo, ["commit", "-qm", "chore: import large file"]);
+    const scan = new Git(repo).outgoingCommitLines(["HEAD"]);
+    assert.equal(scan.failure, null);
+    assert.equal(scan.addedLines.length >= 150000, true);
+  } finally {
+    cleanup(repo);
+  }
+});

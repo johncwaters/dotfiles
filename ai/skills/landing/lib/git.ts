@@ -407,7 +407,7 @@ export class Git {
       if (message.code !== 0) {
         return { addedLines: [], failure: message.stderr.trim() || `git log exited ${message.code}` };
       }
-      addedLines.push(...message.stdout.split("\n").map((text, index) => ({ filePath: `${shortCommit} commit message`, lineNumber: index + 1, text })));
+      for (const [index, text] of message.stdout.split("\n").entries()) addedLines.push({ filePath: `${shortCommit} commit message`, lineNumber: index + 1, text });
       if (parents.length > 1) {
         continue;
       }
@@ -415,7 +415,7 @@ export class Git {
       if (commitScan.failure !== null) {
         return commitScan;
       }
-      addedLines.push(...commitScan.addedLines.map((addedLine) => ({ ...addedLine, filePath: `${shortCommit} ${addedLine.filePath}` })));
+      for (const addedLine of commitScan.addedLines) addedLines.push({ ...addedLine, filePath: `${shortCommit} ${addedLine.filePath}` });
     }
     return { addedLines, failure: null };
   }
