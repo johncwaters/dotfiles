@@ -2,6 +2,7 @@ import { isMissingPathError, listPathWithAncestors, resolveExistingPath, validat
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { listMockupProblems } from "./mockups.ts";
 import { NO_UPSTREAM } from "./spec-location.mjs";
 
 export type Goal = {
@@ -54,6 +55,7 @@ export type Design = {
   states?: string[];
   transitions?: [string, string, string][];
   mockups?: string[];
+  mockupContent?: string;
 };
 export type Node = Goal | NonGoal | Branch | Decision | OpenQuestion | Unit | Design;
 export type EdgeKind = "blocks" | "implements" | "dependsOn" | "deferredBy";
@@ -117,7 +119,7 @@ const NODE_FIELDS = {
   decision: ["id", "kind", "question", "answer", "why", "source", "evidence", "isConstraint", "lifecycle", "mockup"],
   openQuestion: ["id", "kind", "question", "settledBy"],
   unit: ["id", "kind", "title", "reads", "changes", "checks", "checksWaiver", "serves", "covers", "budgetWaiver", "splits", "bet"],
-  design: ["id", "kind", "layer", "title", "code", "at", "states", "transitions", "mockups"],
+  design: ["id", "kind", "layer", "title", "code", "at", "states", "transitions", "mockups", "mockupContent"],
 } satisfies Record<Node["kind"], string[]>;
 const NODE_ID_PATTERNS = {
   goal: /^G1$/,
@@ -174,7 +176,7 @@ function listHexRuns(text: string): string[] {
 
 function readCitedText(node: unknown): string {
   if (!isRecord(node)) return "";
-  const citedText = node.kind === "decision" ? node.evidence : node.upstream;
+  const citedText = node.kind === "decision" ? node.evidence : node.mockupContent ?? node.upstream;
   return typeof citedText === "string" ? citedText : "";
 }
 
@@ -272,18 +274,9 @@ function changesUiPath(repoRoot: string, changedPath: string): boolean {
   return directoryHoldsUiFile(resolvedPath);
 }
 
-function validateMockupPages(value: Record<string, unknown>, subject: string, errors: string[]): void {
-  const mockupsSubject = `${subject}.mockups`;
-  if (value.layer !== "behavior") addError(errors, 1, mockupsSubject, "remove mockups, which only a behavior layer design carries");
-  const pages = value.mockups;
-  if (!Array.isArray(pages) || pages.length === 0) {
-    addError(errors, 1, mockupsSubject, "supply mockups as a non-empty array of absolute .html paths");
-    return;
-  }
-  for (const [pageIndex, page] of pages.entries()) {
-    const isHtmlFile = typeof page === "string" && path.isAbsolute(page) && page.endsWith(".html") && fs.existsSync(page);
-    if (!isHtmlFile) addError(errors, 1, `${mockupsSubject}[${pageIndex}]`, `save the mockup as an absolute path to an existing .html file beside the spec, not an image or SVG (got ${page})`);
-  }
+function validateMockups(value: Record<string, unknown>, subject: string, errors: string[], commitsCited: Set<string> | undefined): void {
+  const contentCitation = { isCited: (citedText: string) => citesSource(citedText, commitsCited, true), forms: CITATION_FORMS };
+  for (const { field, fix } of listMockupProblems(value, contentCitation)) addError(errors, 1, `${subject}.${field}`, fix);
 }
 
 function validateMachineShape(value: Record<string, unknown>, subject: string, errors: string[]): void {
@@ -319,7 +312,7 @@ export function machineText(design: Design): string {
 
 function validateNodeFields(value: Record<string, unknown>, nodeKind: Node["kind"], subject: string, errors: string[]): void {
   for (const field of NODE_FIELDS[nodeKind]) {
-    if (["id", "kind", "reads", "changes", "checks", "checksWaiver", "serves", "evidence", "isConstraint", "budgetWaiver", "splits", "bet", "risk", "criteria", "inventory", "covers", "layer", "at", "upstream", "problem", "lifecycle", "mockup", "code", "states", "transitions", "mockups"].includes(field)) continue;
+    if (["id", "kind", "reads", "changes", "checks", "checksWaiver", "serves", "evidence", "isConstraint", "budgetWaiver", "splits", "bet", "risk", "criteria", "inventory", "covers", "layer", "at", "upstream", "problem", "lifecycle", "mockup", "code", "states", "transitions", "mockups", "mockupContent"].includes(field)) continue;
     requireString(value[field], `${subject}.${field}`, errors);
   }
   validateItemIds(value, subject, errors);
@@ -388,7 +381,7 @@ function validateNodeShape(value: unknown, index: number, errors: string[], comm
     }
     if (Object.hasOwn(value, "at")) requireString(value.at, `${subject}.at`, errors);
     if (value.layer === "program" && !Object.hasOwn(value, "at")) addError(errors, 1, `${subject}.at`, "supply at, the path a program design lands in");
-    if (Object.hasOwn(value, "mockups")) validateMockupPages(value, subject, errors);
+    validateMockups(value, subject, errors, commitsCited);
     if (value.layer === "machine") {
       validateMachineShape(value, subject, errors);
       return;

@@ -105,18 +105,18 @@ test("a sliced spec is refused until its units are ticket-ready", () => {
   assertAllowed(writeSpec(spec));
 });
 
-test("a sliced spec changing a UI file is refused at any risk until a behavior design holds its HTML mockups or a decision says it has none", () => {
+test("a sliced spec changing a UI file is refused at any risk until a behavior design holds its HTML mockups or a decision says it has none, and the mockups cite real content", () => {
   const mockupPage = path.join(temporaryHome, ".agents", "specs", "repo", "graph.mockups", "list.html");
   fs.mkdirSync(path.dirname(mockupPage), { recursive: true });
   fs.writeFileSync(mockupPage, "<!DOCTYPE html>");
   fs.mkdirSync(path.join(repoRoot, "views"), { recursive: true });
   fs.writeFileSync(path.join(repoRoot, "views", "index.html.erb"), "");
-  const uiSpec = (mockups, decisionFields = {}, changedPath = "DeckList.tsx") => {
+  const uiSpec = (mockups, decisionFields = {}, changedPath = "DeckList.tsx", mockupContent = "`gh api repos/me/decks/issues`") => {
     const spec = slicedSpec();
     spec.nodes.find((node) => node.id === "U1").changes = [changedPath];
     Object.assign(spec.nodes[1], decisionFields);
     if (mockups === undefined) return spec;
-    spec.nodes.push({ id: "I1", kind: "design", layer: "behavior", title: "Deck list", code: "list, then detail", mockups });
+    spec.nodes.push({ id: "I1", kind: "design", layer: "behavior", title: "Deck list", code: "list, then detail", mockups, mockupContent });
     spec.edges.push({ from: "U1", kind: "implements", to: "I1" });
     return spec;
   };
@@ -126,6 +126,17 @@ test("a sliced spec changing a UI file is refused at any risk until a behavior d
   }
   assertAllowed(writeSpec(uiSpec(undefined, { mockup: "none" })));
   assertAllowed(writeSpec(uiSpec([mockupPage])));
+  assertAllowed(writeSpec(uiSpec([mockupPage], {}, "DeckList.tsx", "none: no deck exists yet")));
+  for (const uncitedContent of [null, "none", "sample decks"]) {
+    assert.match(denialReason(writeSpec(uiSpec([mockupPage], {}, "DeckList.tsx", uncitedContent))), /node I1\.mockupContent: draw the mockups from real content/);
+  }
+  const strayContentSpec = uiSpec([mockupPage]);
+  const strayDesign = strayContentSpec.nodes.at(-1);
+  delete strayDesign.mockups;
+  Object.assign(strayDesign, { layer: "architecture" });
+  const strayDenial = denialReason(writeSpec(strayContentSpec));
+  assert.match(strayDenial, /remove mockupContent, which only a behavior layer design carries/);
+  assert.doesNotMatch(strayDenial, /supply mockups/);
   assert.match(denialReason(writeSpec(uiSpec([mockupPage.replace(".html", ".svg")]))), /node I1\.mockups\[0\]: save the mockup as an absolute path to an existing \.html file/);
 });
 
