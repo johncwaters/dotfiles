@@ -1132,6 +1132,8 @@ test("an agent reply on a PR over 60 reader words is denied, and one with its me
     assert.equal(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), threadEnv([["me", "User", `Finding.\n\n${footer}`]])).decision, "allow", form);
     assert.equal(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), threadEnv([["sarah", "User", `I disagree. ${footer}`]])).decision, "deny", form);
     assert.equal(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), threadEnv([["greptile-apps[bot]", "Bot", "Finding."], ["sarah", "User", "This is intended."]])).decision, "deny", form);
+    assert.equal(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), threadEnv([["sarah", "User", "\u{1F916} *Agent-drafted on Sarah's behalf.*\n\nPlease move the switch."]])).decision, "allow", form);
+    assert.equal(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), threadEnv([["sarah", "User", "\u{1F916} *Agent-drafted.*\n\nPlease move the switch."], ["sarah", "User", "Actually, keep it."]])).decision, "deny", form);
     assert.equal(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository })).decision, "allow", form);
     assert.match(decisionFor(bashCall(form, withBothVoices, { cwd: replyRepository }), { ...ATTENDED, GH_STUB_THREAD: "offline" }).reason, /could not be read \(error connecting/, form);
   }

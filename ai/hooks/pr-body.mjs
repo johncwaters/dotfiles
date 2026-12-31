@@ -24,6 +24,7 @@ const PULL_COMMENTS_ENDPOINT = /^\/?repos\/([^/\s]+\/[^/\s]+)\/pulls\/\d+\/comme
 const API_HOST_PREFIX = /^https?:\/\/[^/\s]+\/(?:api\/v3\/)?/;
 const GRAPHQL_THREAD_ID = /\bpullRequestReviewThreadId\s*:\s*(?:\\?"([^"\\]+)|\$(\w+))/;
 const GRAPHQL_IN_REPLY_TO = /\binReplyTo\s*:/;
+const OPENS_WITH_ROBOT_AS_A_TEAMMATE_AGENT = /^\s*(?:\u{1F916}|:robot(?:[-_]\w+)?:)/u;
 const ENDS_WITH_AGENT_FOOTER = /<sub>[^<\n]{0,300}Not written by a human<\/sub>\s*$/i;
 const PLACEHOLDER_REPO_REASON = "names its repo through a {owner}/{repo} placeholder the hook cannot expand; write repos/<owner>/<repo> literally";
 const APPROVAL_GO_AHEAD = /\b(?:send|post|reply|respond|go ahead|yes|approved?|lgtm|looks good|ship it)\b/i;
@@ -424,7 +425,7 @@ function denyLookupFailure(subject, error) {
 function threadFeedback(target, commandDirectory) {
   const thread = readThread(target, commandDirectory);
   const isAgentPost = (comment) => comment.login === thread.viewerLogin && ENDS_WITH_AGENT_FOOTER.test(comment.body);
-  const feedback = thread.comments.filter((comment) => !comment.isBot && !isAgentPost(comment));
+  const feedback = thread.comments.filter((comment) => !comment.isBot && !isAgentPost(comment) && !OPENS_WITH_ROBOT_AS_A_TEAMMATE_AGENT.test(comment.body));
   const latest = feedback.at(-1);
   const context = latest ? collapsedText(latest.body).slice(0, CONTEXT_CHARACTERS) : "";
   return { addressees: feedback.map(({ login }) => `@${login}`), context, contextAuthor: latest && `@${latest.login}` };
@@ -471,7 +472,7 @@ export async function guardHumanFeedbackReply(toolName, toolInput, commandDirect
     denyPreToolUse(
       `This post answers ${[...new Set(addressees)].join(", ")}, so it goes out only once the carbon unit approves its exact text: a reply to a teammate is the human touch point of the review. ` +
         `Show the post without its footer on its own lines, in your reply or a Display pane view${context ? `, under the comment it answers, quoted verbatim with its author and link (the view must hold the first ${CONTEXT_CHARACTERS} characters of ${contextAuthor}'s latest comment in the thread)` : ""}, then post it once their next prompt says to (send, post, reply, go ahead, yes, approved, lgtm) and holds no word that holds it back (no, not, wait, but, instead); text they dictate in their latest prompt passes verbatim. ` +
-        "Posts that answer only bots, and the agent's own comments that mention, quote or link no one, go out without approval.",
+        "Posts that answer only bots or a teammate's agent (a comment opening with a robot emoji), and the agent's own comments that mention, quote or link no one, go out without approval.",
     );
   }
 }
