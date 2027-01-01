@@ -15,6 +15,8 @@ One parent integrates tickets in order and owns every gate. Use the generated `b
 5. A `NOT_REVIEWED` result from landing returns to step 4. Then start the next ticket.
 6. `PROMOTE_WITHHELD` on the last ticket is acted on by its `next`: fix and rerun for a blocking finding, the `gating-reviews` skill with its `commits` for commits not landed through `land.ts`. A resumed build whose tickets have all landed finishes the last ticket's landing by [`policy.afterCommit`](#landing-by-policyaftercommit).
 7. For a generated build plan, run `node <skill-dir>/coverage.ts <spec.json> --verify` in the parent after the last ticket lands, before archiving. Only run trusted checks. Show the item count, tree, dependencies and failed or missing proof in Display. Resolve failures and rerun. Report waived checks as unverified. Use worker reports for diagnosis only.
+   - The checks run in a fresh copy of the tracked files, without ignored files or `.git`, so a repo whose checks need generated ones commits an executable `script/setup`, which runs first. A command is stopped after 600 s.
+   - A ticket landed in a commit without its trailer, such as a squash, stays `pending` until `--landed <id>=<sha>` names that commit, here and in `archive.ts`.
 8. Once the intent is promoted or its PR is open, close out: run `node <skill-dir>/archive.ts <spec.json> built`, remove the scratch, worktree, and branch this run made, and report each ticket's `land.ts` outcome, the PR or promotion state, what is owed, and the next step.
 
 ## Landing by policy.afterCommit

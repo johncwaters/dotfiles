@@ -74,8 +74,9 @@ with no final period, a body saying why, then one last block of one-line trailer
 
 - `Not-tested:` for each of the stamp's `unverifiedFindings`; `Constraint:` for each of its
   `preexistingFailures`. Each live MEDIUM+ finding goes in the body.
-- `Ticket: <spec-slug>/<ticket-id>` only on the commit that lands one ticket of an intent; a
-  resumed build reads it to find the tickets left.
+- `Ticket: <spec-slug>/<ticket-id>`, one line for each ticket of an intent this commit lands, so
+  a squash repeats the lines of the commits it replaces; a resumed build reads them to find the
+  tickets left.
 - Leave out `Co-Authored-By`, and `Scope-risk`, which `land.ts` adds.
 
 Flags:

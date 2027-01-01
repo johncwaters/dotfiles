@@ -109,9 +109,12 @@ export function archiveSpec(specArgument: string | undefined, outcome: string | 
   }
 }
 
+export function parseLanded(args: string[]): Map<string, string> {
+  return new Map(args.flatMap((argument, index) => (args[index - 1] === "--landed" ? [argument.split("=") as [string, string]] : [])));
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
-  const landedPairs = process.argv.slice(4).flatMap((argument, index, rest) => (rest[index - 1] === "--landed" ? [argument.split("=") as [string, string]] : []));
-  const report = archiveSpec(process.argv[2], process.argv[3], new Date(), new Map(landedPairs));
+  const report = archiveSpec(process.argv[2], process.argv[3], new Date(), parseLanded(process.argv.slice(4)));
   process.stdout.write(`${JSON.stringify(report)}\n`);
   process.exitCode = report.outcome === "ARCHIVED" ? 0 : 1;
 }

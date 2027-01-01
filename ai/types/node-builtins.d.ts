@@ -31,6 +31,14 @@ declare module "node:child_process" {
 }
 
 declare module "node:fs" {
+  export type Stats = {
+    isFile(): boolean;
+    isDirectory(): boolean;
+    isSymbolicLink(): boolean;
+    size: number;
+    mode: number;
+    mtimeMs: number;
+  };
   const fs: {
     existsSync(path: string): boolean;
     realpathSync(path: string): string;
@@ -40,6 +48,10 @@ declare module "node:fs" {
     mkdtempSync(prefix: string): string;
     rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
     chmodSync(path: string, mode: number): void;
+    statSync(path: string | Buffer): Stats;
+    statSync(path: string | Buffer, options: { throwIfNoEntry: false }): Stats | undefined;
+    lstatSync(path: string | Buffer): Stats;
+    lstatSync(path: string | Buffer, options: { throwIfNoEntry: false }): Stats | undefined;
     openSync(path: string, flags: "r" | "w"): number;
     closeSync(fd: number): void;
   };
@@ -90,6 +102,7 @@ declare const process: {
   kill(pid: number, signal?: string): true;
   cwd(): string;
   exit(code: number): never;
+  stderr: { write(text: string): boolean };
   stdout: { write(text: string): boolean };
   stdin: AsyncIterable<Uint8Array | string>;
 };
